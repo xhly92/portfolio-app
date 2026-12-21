@@ -1,0 +1,378 @@
+{
+  "display_currency": "USD",
+  "fx": {
+    "usd_cny": "6.7038",
+    "date": "2026-12-18",
+    "source": "frankfurter"
+  },
+  "market_status": [
+    {
+      "market": "CN",
+      "label": "A股",
+      "is_open": false
+    },
+    {
+      "market": "US",
+      "label": "美股",
+      "is_open": false
+    }
+  ],
+  "total_value": "81879.30",
+  "total_cost": "71297.95",
+  "total_pnl": "10581.34",
+  "total_pnl_pct": "14.84",
+  "today_pnl": [
+    {
+      "market": "CN",
+      "label": "A股",
+      "currency": "CNY",
+      "amount": "3032.80",
+      "amount_display": "452.40",
+      "pct": "1.66"
+    },
+    {
+      "market": "US",
+      "label": "美股",
+      "currency": "USD",
+      "amount": "924.98",
+      "amount_display": "924.98",
+      "pct": "1.74"
+    }
+  ],
+  "health": {
+    "score": 80,
+    "grade": "B",
+    "grade_label": "良好",
+    "warnings": [
+      {
+        "code": "SINGLE_STOCK_CONCENTRATION",
+        "level": "red",
+        "title": "单一个股集中度偏高",
+        "message": "贵州茅台（600519）占组合 27.6%，超过 25% 的单一个股警戒线",
+        "symbols": [
+          "CN:600519"
+        ],
+        "deducted": 10
+      },
+      {
+        "code": "SINGLE_STOCK_CONCENTRATION",
+        "level": "red",
+        "title": "单一个股集中度偏高",
+        "message": "英伟达（NVDA）占组合 25.9%，超过 25% 的单一个股警戒线",
+        "symbols": [
+          "US:NVDA"
+        ],
+        "deducted": 10
+      }
+    ]
+  },
+  "allocation": {
+    "by_asset_type": [
+      {
+        "key": "STOCK",
+        "label": "股票",
+        "weight": "53.50",
+        "value": "43803.60",
+        "is_open": null
+      },
+      {
+        "key": "ETF",
+        "label": "ETF",
+        "weight": "46.50",
+        "value": "38075.69",
+        "is_open": null
+      }
+    ],
+    "by_market": [
+      {
+        "key": "US",
+        "label": "美股",
+        "weight": "66.16",
+        "value": "54173.80",
+        "is_open": false
+      },
+      {
+        "key": "CN",
+        "label": "A股",
+        "weight": "33.84",
+        "value": "27705.50",
+        "is_open": false
+      }
+    ],
+    "by_currency": [
+      {
+        "key": "USD",
+        "label": "美元",
+        "weight": "66.16",
+        "value": "54173.80",
+        "is_open": null
+      },
+      {
+        "key": "CNY",
+        "label": "人民币",
+        "weight": "33.84",
+        "value": "27705.50",
+        "is_open": null
+      }
+    ],
+    "by_sector": [
+      {
+        "key": "宽基指数",
+        "label": "宽基指数",
+        "weight": "35.18",
+        "value": "28801.76",
+        "is_open": null
+      },
+      {
+        "key": "消费",
+        "label": "消费",
+        "weight": "27.63",
+        "value": "22620.60",
+        "is_open": null
+      },
+      {
+        "key": "科技",
+        "label": "科技",
+        "weight": "25.87",
+        "value": "21183.00",
+        "is_open": null
+      },
+      {
+        "key": "债券",
+        "label": "债券",
+        "weight": "11.33",
+        "value": "9273.93",
+        "is_open": null
+      }
+    ]
+  },
+  "holdings": [
+    {
+      "id": null,
+      "symbol_key": "US:QQQ",
+      "symbol": "QQQ",
+      "market": "US",
+      "asset_type": "ETF",
+      "name": "纳指100ETF-Invesco",
+      "currency": "USD",
+      "sector": "宽基指数",
+      "quantity": "38.0000",
+      "avg_cost": "580.0000",
+      "last_price": "677.9000",
+      "prev_close": "667.3900",
+      "price_ts": "2026-12-18T21:00:02Z",
+      "price_source": "tencent",
+      "stale": false,
+      "market_value": "25760.20",
+      "market_value_display": "25760.20",
+      "weight": "31.46",
+      "pnl": "3720.20",
+      "pnl_display": "3720.20",
+      "pnl_pct": "16.88",
+      "today_pnl": "399.38",
+      "today_pnl_pct": "1.57"
+    },
+    {
+      "id": null,
+      "symbol_key": "CN:600519",
+      "symbol": "600519",
+      "market": "CN",
+      "asset_type": "STOCK",
+      "name": "贵州茅台",
+      "currency": "CNY",
+      "sector": "消费",
+      "quantity": "100.0000",
+      "avg_cost": "1500.0000",
+      "last_price": "1516.4400",
+      "prev_close": "1486.4000",
+      "price_ts": "2026-12-18T08:14:53Z",
+      "price_source": "tencent",
+      "stale": false,
+      "market_value": "151644.00",
+      "market_value_display": "22620.60",
+      "weight": "27.63",
+      "pnl": "1644.00",
+      "pnl_display": "245.23",
+      "pnl_pct": "1.10",
+      "today_pnl": "3004.00",
+      "today_pnl_pct": "2.02"
+    },
+    {
+      "id": null,
+      "symbol_key": "US:NVDA",
+      "symbol": "NVDA",
+      "market": "US",
+      "asset_type": "STOCK",
+      "name": "英伟达",
+      "currency": "USD",
+      "sector": "科技",
+      "quantity": "150.0000",
+      "avg_cost": "90.0000",
+      "last_price": "141.2200",
+      "prev_close": "137.7700",
+      "price_ts": "2026-12-18T21:00:02Z",
+      "price_source": "tencent",
+      "stale": false,
+      "market_value": "21183.00",
+      "market_value_display": "21183.00",
+      "weight": "25.87",
+      "pnl": "7683.00",
+      "pnl_display": "7683.00",
+      "pnl_pct": "56.91",
+      "today_pnl": "517.50",
+      "today_pnl_pct": "2.50"
+    },
+    {
+      "id": null,
+      "symbol_key": "US:TLT",
+      "symbol": "TLT",
+      "market": "US",
+      "asset_type": "ETF",
+      "name": "20年期以上美国国债ETF-iShares",
+      "currency": "USD",
+      "sector": "债券",
+      "quantity": "90.0000",
+      "avg_cost": "94.0000",
+      "last_price": "80.3400",
+      "prev_close": "80.2500",
+      "price_ts": "2026-12-18T21:00:02Z",
+      "price_source": "tencent",
+      "stale": false,
+      "market_value": "7230.60",
+      "market_value_display": "7230.60",
+      "weight": "8.83",
+      "pnl": "-1229.40",
+      "pnl_display": "-1229.40",
+      "pnl_pct": "-14.53",
+      "today_pnl": "8.10",
+      "today_pnl_pct": "0.11"
+    },
+    {
+      "id": null,
+      "symbol_key": "CN:510300",
+      "symbol": "510300",
+      "market": "CN",
+      "asset_type": "ETF",
+      "name": "沪深300ETF华泰柏瑞",
+      "currency": "CNY",
+      "sector": "宽基指数",
+      "quantity": "5000.0000",
+      "avg_cost": "3.9000",
+      "last_price": "4.0780",
+      "prev_close": "4.0690",
+      "price_ts": "2026-12-18T08:14:54Z",
+      "price_source": "tencent",
+      "stale": false,
+      "market_value": "20390.00",
+      "market_value_display": "3041.56",
+      "weight": "3.71",
+      "pnl": "890.00",
+      "pnl_display": "132.76",
+      "pnl_pct": "4.56",
+      "today_pnl": "45.00",
+      "today_pnl_pct": "0.22"
+    },
+    {
+      "id": null,
+      "symbol_key": "CN:511260",
+      "symbol": "511260",
+      "market": "CN",
+      "asset_type": "ETF",
+      "name": "十年国债ETF国泰",
+      "currency": "CNY",
+      "sector": "债券",
+      "quantity": "100.0000",
+      "avg_cost": "135.0000",
+      "last_price": "136.9810",
+      "prev_close": "137.1430",
+      "price_ts": "2026-12-18T08:14:58Z",
+      "price_source": "tencent",
+      "stale": false,
+      "market_value": "13698.10",
+      "market_value_display": "2043.33",
+      "weight": "2.50",
+      "pnl": "198.10",
+      "pnl_display": "29.55",
+      "pnl_pct": "1.47",
+      "today_pnl": "-16.20",
+      "today_pnl_pct": "-0.12"
+    }
+  ],
+  "portfolios": [
+    {
+      "id": "4fcb751a-b08c-4a82-98db-168e0a5027d3",
+      "name": "美股长持",
+      "base_currency": "USD",
+      "holdings_count": 3,
+      "total_value": "51763.60",
+      "total_cost": "41240.00",
+      "total_pnl": "10523.60",
+      "total_pnl_pct": "25.52",
+      "today_pnl": [
+        {
+          "market": "US",
+          "label": "美股",
+          "currency": "USD",
+          "amount": "922.28",
+          "amount_display": "922.28",
+          "pct": "1.81"
+        }
+      ],
+      "health_score": 58,
+      "health_grade": "C"
+    },
+    {
+      "id": "b6337322-74d0-4ba5-9c03-d976aaacaa70",
+      "name": "A股红利",
+      "base_currency": "CNY",
+      "holdings_count": 2,
+      "total_value": "25662.16",
+      "total_cost": "25284.17",
+      "total_pnl": "377.99",
+      "total_pnl_pct": "1.49",
+      "today_pnl": [
+        {
+          "market": "CN",
+          "label": "A股",
+          "currency": "CNY",
+          "amount": "3049.00",
+          "amount_display": "454.82",
+          "pct": "1.80"
+        }
+      ],
+      "health_score": 49,
+      "health_grade": "D"
+    },
+    {
+      "id": "0c9d47b5-6f52-401d-9fa6-6311f4ec9560",
+      "name": "股债平衡",
+      "base_currency": "CNY",
+      "holdings_count": 2,
+      "total_value": "4453.53",
+      "total_cost": "4773.78",
+      "total_pnl": "-320.25",
+      "total_pnl_pct": "-6.71",
+      "today_pnl": [
+        {
+          "market": "CN",
+          "label": "A股",
+          "currency": "CNY",
+          "amount": "-16.20",
+          "amount_display": "-2.42",
+          "pct": "-0.12"
+        },
+        {
+          "market": "US",
+          "label": "美股",
+          "currency": "USD",
+          "amount": "2.70",
+          "amount_display": "2.70",
+          "pct": "0.11"
+        }
+      ],
+      "health_score": 100,
+      "health_grade": "A"
+    }
+  ],
+  "generated_at": "2026-12-21T00:32:15.289528Z"
+}

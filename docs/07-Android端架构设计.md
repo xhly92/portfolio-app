@@ -1,0 +1,766 @@
+# 07 · Android 端架构设计（V1.0，已实现并编译通过）
+
+> 状态：**已按本稿实现并通过本机编译验证**（2026-12-21）。源码在仓库 `android/`，已构建的 debug APK 在 `dist/app-debug.apk`（`com.pfapp.portfolio`，versionName 1.0.0，minSdk 26 / targetSdk 35）。验证结果：`:app:assembleDebug` 成功；`:app:testDebugUnitTest` 26 个用例全绿（3 个测试类）。契约基线：后端 v1.0.0（`docs/openapi.json`，18 个接口 / 30 个 schema）。页面元素与字段的对应见 `03-功能说明.md` 末尾，接口细节见 `05-接口契约.md`。
+> 阅读顺序建议：先看 §1–§3 与 §14（十条不变量），再看 §16「实现落地记录（as-built）」——那里写了最终文件清单、与设计稿的偏差、以及一条命令复现构建的方法。§4/§11/§12 已按最终代码改写。
+
+## 1. 客户端定位与范围
+
+- 形态：**单用户自用客户端**，对接用户自己部署的后端（手机与服务器在同一局域网，或服务器有公网地址）。无登录/注册页，只有「服务器地址 + API Token」两个配置项。
+- 设计蓝本：用户提供的首页设计稿（我的组合 / 底部导航：组合・体检・AI 诊断・设置）。
+- 用户已拍板、**客户端必须遵守**的三条：
+  1. **今日盈亏按市场分行展示，永不相加**（A 股行显示 CNY 金额，美股行显示 USD 金额）；
+  2. 单只债券不做（没有债券类型页面、没有债券详情）；
+  3. AI 报告第一版不做（「AI 诊断」Tab 只放占位页）。
+
+### V1.0 页面范围
+
+| 页面/弹层 | 说明 | 对应接口 |
+| :--- | :--- | :--- |
+| 组合（首页 Tab） | 组合筛选条、深色总资产卡、持仓列表、添加持仓入口、下拉刷新 | overview / summary / refresh / market/refresh |
+| 体检（Tab） | 健康分环、预警列表、四组分布（自绘环形图）、单组合历史净值曲线（自绘折线） | overview / summary / snapshots |
+| AI 诊断（Tab） | 占位页（V1.1 再做） | 无 |
+| 设置（Tab） | 服务器地址、Token、测试连接、展示币种、涨跌配色、刷新全部行情、清除缓存、关于 | healthz / market/status / market/refresh |
+| 添加持仓（底部弹层） | 选组合 → 搜索标的 → 填数量/成本 → 提交 | assets/search / POST holdings |
+| 持仓详情 | 看标的与盈亏、改数量/成本、删持仓、改行业分类 | assets/{key} / PUT・DELETE holdings / PATCH assets |
+| 组合管理 | 新建、改名/改基准币种、删除 | portfolios POST/PATCH/DELETE |
+| 引导态 | 首次启动未配置服务器 / Token 失效 → 跳设置页 | — |
+
+**明确不做**：注册登录、推送通知、交易/行情详情页、K 线、AI 报告流式对话、多语言、平板适配、深色模式（V1 只做浅色主题，但颜色全部走 `MaterialTheme.colorScheme` 与自定义 token，便于后补）。
+
+## 2. 技术选型
+
+原则：**少依赖、版本保守、AI 易写对**。本环境无法编译，所以不引入可有可无的三方库。
+
+| 项 | 选择 | 版本 | 理由 |
+| :--- | :--- | :--- | :--- |
+| 语言 | Kotlin | 2.0.21 | Compose 编译器插件随 Kotlin 版本走 |
+| UI | Jetpack Compose + Material 3 | BOM 2024.12.01 | 设计稿是卡片式列表 + 少量自绘图形，Compose 合适 |
+| 架构 | UDF（单向数据流）+ MVVM | — | ViewModel 持有 `StateFlow<UiState>`，UI 只读状态、只发事件 |
+| 导航 | Navigation Compose | 2.8.5 | 底部 4 Tab + 5 个二级路由，字符串路由足够 |
+| DI | Hilt（KSP） | 2.52 | 标准方案；模块少，`@Singleton` 手写也容易改 |
+| 网络 | Retrofit + OkHttp + kotlinx.serialization | 2.11.0 / 4.12.0 / 1.7.3 | Retrofit 2.11 自带 `converter-kotlinx-serialization`，不用第三方转换器 |
+| 本地存储 | DataStore Preferences（配置）+ Room（响应缓存） | 1.1.1 / 2.6.1 | 配置是几个标量；缓存是「key → 原始 JSON」，一张表 |
+| Token 存储 | EncryptedSharedPreferences（`androidx.security:security-crypto:1.1.0-alpha06`） | — | 封装在 `TokenStore` 接口后面，想换实现只改一个类；若嫌 alpha 库麻烦可直接用 DataStore（自用可接受，需知情） |
+| 图表 | **不引库，Compose Canvas 自绘**：环形图 + 折线图各约 100 行 | — | 零依赖风险，颜色/空态/交互完全可控 |
+| 构建 | AGP 8.7.3 + Gradle 8.9 + JDK 17 + Version Catalog | — | AGP 8.7 支持 compileSdk 35、要求 Gradle ≥ 8.9、JDK 17 |
+| SDK | compileSdk 35 / targetSdk 35 / minSdk 26 | — | minSdk 26 可直接用 `java.time`，不需要 desugaring |
+| 测试 | JUnit4 + kotlinx-coroutines-test + Turbine + MockWebServer | — | 纯 JVM 单测，不依赖模拟器 |
+
+应用 ID：`com.pfapp.portfolio`（占位，正式发布前可改；改名成本 = 改 `namespace`/`applicationId` + 移动源码目录）。
+
+### 2.1 `gradle/libs.versions.toml`（骨架）
+
+```toml
+[versions]
+agp = "8.7.3"
+kotlin = "2.0.21"
+ksp = "2.0.21-1.0.28"
+hilt = "2.52"
+composeBom = "2024.12.01"
+activityCompose = "1.9.3"
+lifecycle = "2.8.7"
+navigation = "2.8.5"
+coreKtx = "1.15.0"
+datastore = "1.1.1"
+room = "2.6.1"
+retrofit = "2.11.0"
+okhttp = "4.12.0"
+kotlinxSerialization = "1.7.3"
+coroutines = "1.9.0"
+
+[libraries]
+# compose-bom / ui / ui-graphics / ui-tooling-preview / material3 / material-icons-extended
+# activity-compose / lifecycle-runtime-compose / lifecycle-viewmodel-compose / navigation-compose
+# hilt-android, hilt-compiler(ksp), hilt-navigation-compose
+# retrofit, okhttp, okhttp-logging-interceptor, converter-kotlinx-serialization, kotlinx-serialization-json
+# datastore-preferences, room-runtime, room-ktx, room-compiler(ksp)
+# coroutines-android, coroutines-test, turbine, mockwebserver, junit
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
+```
+
+Gradle 关键配置：`compileOptions` / `kotlinOptions.jvmTarget = 17`；`buildFeatures { compose = true }`；`kotlinx.serialization` 插件必须启用；Room schema 目录用 `ksp { arg("room.schemaLocation", ...) }` 或 `exportSchema = false`（V1 缓存库不需要迁移，`exportSchema = false`）。Maven 仓库：`google()`、`mavenCentral()`。
+
+### 2.2 AndroidManifest 要点
+
+- `INTERNET` 权限。
+- **允许明文 HTTP**：后端默认 `http://`，需 `android:usesCleartextTraffic="true"`（自用可接受；若上公网，应换成 `networkSecurityConfig` 只放行自有域名/局域网段）。
+- `MainActivity`：`android:exported="true"`，`theme` 用 `Theme.Material3.Light.NoActionBar` 的桥接主题；`android:windowSoftInputMode="adjustResize"`。
+- `@HiltAndroidApp class PortfolioApp : Application()`，Manifest `android:name=".PortfolioApp"`。
+- 不开 `android:allowBackup` 之外的额外权限；不需要相机/定位/存储权限。
+
+## 3. 总体架构
+
+```
+┌───────────────────────────── UI 层（feature/*/XxxScreen.kt）─────────────────────────────┐
+│  Compose Screen：只读 UiState、发送 UiEvent（onSelectPortfolio / onRefresh / onAddHolding…） │
+│  通用组件：AmountText  PnLText  MarketBadge  EmptyState  ErrorBanner  WarningCard  DonutChart  │
+└───────────────────────────────────────▲──────────────────────────┬──────────────────────────┘
+                          StateFlow<UiState>                  uiEvent / 直接调 VM 方法
+┌───────────────────────────────────────┴──────────────────────────▼──────────────────────────┐
+│                   表现层 ViewModel（feature/*/XxxViewModel.kt，@HiltViewModel）              │
+│  持有 UiState；调 Repository；管理轮询循环；把 AppError 映射成 UiMessage；发一次性事件(Snackbar)  │
+└───────────────────────────────────────▲──────────────────────────┬──────────────────────────┘
+                                    suspend 调用 / 返回 Result
+┌───────────────────────────────────────┴──────────────────────────▼──────────────────────────┐
+│  domain/repository 接口（PortfolioRepository / AssetRepository / MarketRepository）           │
+│  domain/model 纯数据类（Overview / PortfolioSummary / Holding / Health / Allocation …）       │
+└───────────────────────────────────────▲──────────────────────────┬──────────────────────────┘
+┌───────────────────────────────────────┴──────────────────────────▼──────────────────────────┐
+│ data 层                                                                                       │
+│  api/PortfolioApi.kt（Retrofit）  dto/*Dto.kt（与 openapi 同名）  mapper/DtoMappers.kt        │
+│  repository/*RepositoryImpl.kt：请求成功→写缓存；网络失败→读缓存并标记 fromCache              │
+│  local/CacheDatabase.kt（Room：cached_payload 一张表）  settings/SettingsStore.kt(DataStore)   │
+│  settings/TokenStore.kt(EncryptedSharedPreferences)                                            │
+│  network/AuthInterceptor（加 Bearer） DynamicBaseUrlInterceptor（运行时改服务器） AuthEventBus  │
+└───────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+**分层硬规则**
+
+1. **单模块** `:app`。代价是包内可见性约束靠自觉，收益是构建配置最少、AI 不容易写错依赖。代码量超过 ~80 个文件再考虑拆 `:core:network` / `:feature:*`。
+2. UI 层**不碰 DTO、不碰 Retrofit、不碰 BigDecimal 运算**（只做格式化，格式化走 `core/format`）。
+3. ViewModel 不直接 new Repository；通过 Hilt 注入接口。
+4. Repository 是唯一允许同时接触网络与缓存的地方；**缓存策略写在 Repository 里，不写在 ViewModel 里**。
+5. 没有 UseCase 层。V1 的业务逻辑 = 取数 + 组装 + 格式化，ViewModel 直接调 Repository 即可；出现跨仓库编排（如添加持仓后同时刷新 overview + summary）时再在 ViewModel 里组合。
+6. 所有 suspend 函数在 `Dispatchers.IO`（Retrofit 的 suspend 自带切线程，Room 不带 → RepositoryImpl 里用 `withContext(ioDispatcher)`，`ioDispatcher` 通过 Hilt 注入便于测试）。
+
+## 4. 包结构与文件清单（as-built）
+
+实际共 **42 个 Kotlin 主源文件（约 5800 行）+ 3 个测试文件 + 1 个测试 JSON**，包名 `com.pfapp.portfolio`，全部在 `android/app/src/main/java/com/pfapp/portfolio/` 下：
+
+```
+android/
+├── settings.gradle.kts / build.gradle.kts / gradle.properties / gradle/libs.versions.toml
+├── gradlew / gradlew.bat / gradle/wrapper/{gradle-wrapper.jar, gradle-wrapper.properties}  ← Gradle 8.9，已生成
+├── local.properties                     ← 本机 SDK 路径（机器专属，已 gitignore，不入库）
+├── .gitignore                           ← 排除 build/ .gradle/ .kotlin/ .idea/ local.properties
+└── app/
+    ├── build.gradle.kts                 ← applicationId com.pfapp.portfolio；compileSdk 35 / minSdk 26 / targetSdk 35；jvmTarget 17
+    ├── proguard-rules.pro
+    └── src/
+        ├── main/
+        │   ├── AndroidManifest.xml      ← INTERNET + usesCleartextTraffic=true；application=.PortfolioApp；MainActivity adjustResize
+        │   ├── res/values/{strings.xml(app_name=我的组合), themes.xml(Theme.PortfolioApp)}
+        │   └── java/com/pfapp/portfolio/
+        │       ├── PortfolioApp.kt                       @HiltAndroidApp
+        │       ├── MainActivity.kt                       @AndroidEntryPoint；settings 驱动主题；setContent { PortfolioAppRoot() }
+        │       ├── core/
+        │       │   ├── AppViewModel.kt                   把 AuthEventBus 暴露给根 Composable
+        │       │   ├── di/DiModules.kt                   AppModule / NetworkModule / DatabaseModule / RepositoryModule（合并为一个文件）
+        │       │   ├── event/EventBus.kt                 AuthEventBus（401，2s 去重）+ DataChangeBus（写操作后通知首页/体检静默重载）
+        │       │   ├── format/MoneyFormatter.kt          object MoneyFormatter + parsePositiveDecimal + sanitizeDecimalInput（纯函数）
+        │       │   ├── network/AppError.kt               sealed class AppError : Exception + userMessage() + ErrorMapper
+        │       │   ├── network/PortfolioApi.kt           Retrofit 接口，18 个方法（全部 suspend）
+        │       │   ├── network/RuntimeConfig.kt          RuntimeConfig（@Volatile baseUrl/token）+ DynamicBaseUrlInterceptor + AuthInterceptor + normalizeBaseUrl
+        │       │   ├── settings/SettingsStore.kt         DataStore("settings")：base_url / display_currency / red_up_green_down / selected_portfolio_id
+        │       │   ├── settings/TokenStore.kt            EncryptedSharedPreferences("pfapp_secure")：api_token
+        │       │   ├── settings/SettingsRepository.kt    合并两者 → StateFlow<AppSettings>；init 里同步 RuntimeConfig
+        │       │   └── ui/
+        │       │       ├── theme/Color.kt Theme.kt Type.kt   （LocalPnlColors + PortfolioTheme(redUpGreenDown)）
+        │       │       └── components/Components.kt Charts.kt LineChart.kt
+        │       │             （MarketBadge PnLText StatusChip FilterPill SegmentedTabs AppCard PageHeader SectionTitle
+        │       │              EmptyState Banner ErrorFull ConfirmDialog InfoRow StaleTag formatClock
+        │       │              DonutChart AllocationLegend SnapshotLineChart）
+        │       ├── domain/
+        │       │   ├── model/Models.kt                   全部领域模型（Fx MarketStatus TodayPnl Warning Health AllocationSlice Allocation
+        │       │   │                                     HoldingBasic PortfolioBrief PortfolioInfo Overview PortfolioSummary SnapshotPoint
+        │       │   │                                     AssetOption AssetDetail MarketRefreshResult MarketStatusSnapshot AppSettings Cached<T>）
+        │       │   └── repository/Repositories.kt        PortfolioRepository / AssetRepository / MarketRepository 三个接口
+        │       ├── data/
+        │       │   ├── api/Dtos.kt                       @Serializable DTO（与 openapi schema 对应，全部字段带默认值）
+        │       │   ├── mapper/DtoMappers.kt              DTO → domain（String → BigDecimal，时间 → Instant）
+        │       │   ├── local/Cache.kt                    CacheDatabase(v1, exportSchema=false) / CachedPayloadEntity / CacheDao / PayloadCache
+        │       │   └── repository/PortfolioRepositoryImpl.kt AssetAndMarketRepositories.kt
+        │       ├── navigation/
+        │       │   ├── Routes.kt                         路由常量与参数编码（Uri.encode）
+        │       │   └── AppNavHost.kt                     PortfolioAppRoot：Scaffold + NavigationBar（仅 4 个 Tab）+ NavHost + 401 处理 + data_changed/toast 回传
+        │       └── feature/
+        │           ├── home/HomeViewModel.kt HomeScreen.kt            （含 SummaryHeroCard / HoldingCard / ChipBar / PickerSheet；30s 轮询）
+        │           ├── health/HealthViewModel.kt HealthScreen.kt      （HealthScoreCard / ScoreRing / WarningCard / AllocationSection / SnapshotChartCard）
+        │           ├── holdingadd/AddHoldingViewModel.kt AddHoldingScreen.kt
+        │           ├── holdingdetail/HoldingDetailViewModel.kt HoldingDetailScreen.kt
+        │           ├── asset/AssetDetailViewModel.kt AssetDetailScreen.kt
+        │           ├── portfolio/PortfolioViewModel.kt PortfolioManageScreen.kt
+        │           ├── settings/SettingsViewModel.kt SettingsScreen.kt
+        │           └── aidiagnosis/AiDiagnosisPlaceholderScreen.kt
+        └── test/
+            ├── java/com/pfapp/portfolio/{MoneyFormatterTest, DtoMapperTest, ErrorMapperTest}.kt
+            └── resources/sample_overview.json      ← 4 持仓测试样例（total 74384.20 等，见 §11）
+```
+
+## 5. 导航与页面
+
+### 5.1 路由表（`Routes.kt`）
+
+| 路由 | 类型 | 参数 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `home` | 底部 Tab 0 | — | 我的组合 |
+| `health` | 底部 Tab 1 | — | 体检 |
+| `ai` | 底部 Tab 2 | — | 占位 |
+| `settings` | 底部 Tab 3 | — | 设置 |
+| `holding/{portfolioId}/{holdingId}` | 二级页 | 持仓主键 + 所属组合 | 持仓详情/编辑 |
+| `portfolio/manage?portfolioId={id}` | 二级页 | 可空；空=新建 | 组合管理（预置设计为一个页面） |
+| `addHolding?portfolioId={id}` | 二级页（全屏对话框样式） | 可空 | 添加持仓；为空时页内第一步先选组合 |
+| `serverConfig` | 不使用（并入 settings） | — | — |
+
+底部 Tab 用 `NavHost` 单层 + `saveState/restoreState`；二级页隐藏底部栏。`MainActivity` 从 `AuthEventBus` 收到 401 时 `navigate("settings")` 并 Snackbar「Token 已失效，请重新填写」。
+
+### 5.2 组合 Tab（首页，对照设计稿）
+
+自上而下：
+
+1. **顶栏**：左「我的组合」；中「汇率 6.7038」浅灰胶囊（取响应 `fx.usd_cny`，来自任意 overview/summary）；右「● 盘中同步中」胶囊（`marketStatus.any { it.isOpen }`，否则「休市中」）；最右圆形 `+` 按钮。设计稿里汇率与状态在标题/卡片右侧，做成同一行两组 chip。
+2. **组合筛选条**：横向滚动胶囊：`全部资产` + 各组合名（来自 overview.`portfolios[].name`）。选中项深色底白字（`#0C1321`），未选中浅灰底。选中项持久化到 `SettingsStore`（记住上次看的组合），若该组合已删除则回退「全部资产」。
+3. **总资产卡**（`SummaryHeroCard`）：深海军蓝渐变 `#12182D → #1B2639`，圆角 24dp。
+   - 第一行：`总资产净值 (USD)`（`display_currency` 放括号里）+ 右上角状态胶囊（同顶栏，绿点 `#6DE7B5`）。
+   - 第二行：大数字 `67,161.71`（34sp Bold，`fontFeatureSettings = "tnum"`），带币种符号 `$`/`¥`。
+   - 分割线后左右两栏：
+     - 左栏「今日盈亏」：**逐市场一行**，数据源 `today_pnl[]`：`A股 +¥3,032.80（+1.66%）`、`美股 +$924.98（+1.74%）`，各自着色。**不出现合计行**。若当前展示币种与原币种不同，第二行小字显示折算值：`≈ +$448.10`（取 `amount_display`，当且仅当 `display_currency != todayPnl.currency` 时显示）。
+     - 右栏「累计总收益」：`+68,410.20` 与 `(+16.4%)`（`+$`/`+¥` + `(+16.4%)`，小数位：total_pnl 2 位，total_pnl_pct 2 位）。
+   - 空组合（`holdings` 为空、无 total）：卡片显示 `—`，副文案「还没有持仓」。
+4. **持仓列表头**：`持仓标的 (4)` 与右侧 `最新价 / 盈亏`。
+5. **持仓卡**（`HoldingCard`，白卡圆角 20dp，点击进 `holding/{portfolioId}/{holdingId}`）：
+   - 第一行左：徽标（规则：`asset_type == "ETF"` → 紫底「ETF」；否则 `market == "US"` → 蓝底「US」；`CN` → 橙底「CN」）+ 粗体代码 `NVDA` + 灰字 `占比 28.5%`；
+   - 第一行右：最新价 `$128.40`（按持仓 `currency` 加符号，2 位小数）；
+   - 第二行左：`英伟达 · 150 股`（`name` · `quantity` 去尾零 + ` 股`）；若 `stale == true` 追加灰色小标签「旧价」；
+   - 第二行右：`pnl_pct` 带符号着色（`+42.10%`）。
+   - 注意：**首页「全部资产」视图的持仓是跨组合合并后的**（`id = null`），点进去不能编辑/删除单条持仓，只进标的详情（按 `symbol_key` 查 `GET /assets/{key}`），编辑请到具体组合里点。
+6. **空态/引导**：
+   - 无服务器/Token → 全屏引导「去设置」；
+   - 无组合 → 空态 + 「新建组合」按钮（打开组合管理）；
+   - 有组合无持仓 → 卡片下方空态 + 「添加第一笔持仓」；
+   - 网络失败且有缓存 → 顶部黄条「网络不可用，显示 HH:mm 的缓存数据」+ 内容照常；
+   - 网络失败且无缓存 → 全屏错误 + 重试按钮。
+7. **添加持仓**：`+` 按钮。当前选中单组合则直接带 `portfolioId` 进 `addHolding`；当前是「全部资产」则先弹底部选择器选组合，再带 `portfolioId` 进入（后端 `POST /holdings` 必须挂在某个组合下）。
+8. **下拉刷新**：`PullToRefreshBox`。全部资产 → `POST /market/refresh`（body `{}`）成功后重拉 overview；单组合 → `POST /portfolios/{id}/refresh?currency=` 直接返回新 summary，写缓存并更新 UI。刷新失败用 Snackbar 提示 `detail`。
+
+### 5.3 体检 Tab
+
+1. 顶部组合选择条（与首页同一状态：读 `SettingsStore` 的选中组合，「全部资产」对应 overview）。
+2. 数据：全部资产取 `overview.health` / `overview.allocation`；单组合取 `summary.health` / `summary.allocation`。**与首页共用 Repository 与缓存 key**，切 Tab 不重新拉（除非缓存过期或下拉刷新）。
+3. **健康分卡**：自绘 `ScoreRing`（Canvas 画 270° 圆弧，进度 = score/100，颜色按等级：A 绿/B 蓝/C 橙/D 红）；中心 `70`，右侧 `B · 良好`，下方一句「基于确定性规则计算，不构成投资建议」。`score == null`（空组合）显示 `—` + 「暂无持仓，无法体检」。
+4. **预警列表**（`WarningCard`）：每条展示 `title`、`message`、右侧 `-12 分`；红灯左边条 `#E21E47`，黄灯 `#F5A524`。按后端顺序（红灯在前）。为空且 score 存在 → 「未触发任何预警」。
+5. **资产分布**（`AllocationSection`）：`SegmentedTabs` 四组：按类型 / 按市场 / 按币种 / 按行业 → 自绘 `DonutChart` + 图例列表（label、weight%、value）。**环形图按 `value` 归一**（权重之和可能 99.99~100.01，文档 03 F-10 已注明）；以下降值排序（后端已排）。
+6. **历史净值**（`SnapshotChartCard`，仅单组合显示）：区间 chips 30 天 / 90 天 / 180 天 → `GET /portfolios/{id}/snapshots?days=&currency=`。自绘折线（`pnl_pct` 或 `total_value` 二选一？**V1 画 `total_value`，副标注区间涨跌 `pnl_pct`**），点/拖动显示十字线与 tooltip（日期 + 市值 + 盈亏%）。`points` 为空 → 「暂无历史快照（每天 05:35 自动记录）」，按钮「立即记录今日快照」→ `POST /portfolios/{id}/snapshots` → 成功后可重新拉取；`points.size == 1` 只画一个点 + 提示「快照积累中」。
+7. 下拉刷新同首页。
+
+### 5.4 添加持仓页 `addHolding`
+
+三个区块（单页，不需要多步向导）：
+
+- **组合**：只读字段显示已选组合名（从参数带入；为空时顶部出一个下拉选择组合）。
+- **搜索**：输入框。输入变化 300ms 防抖 → `GET /assets/search?q=&limit=20&with_quote=true`。结果行：徽标、`name`、`symbol_key`、`last_price`、`pct_chg`（带符号着色）。无结果 → 「没有找到，试试输入代码、中文名或拼音首字母」。请求失败 → 行内小字「搜索失败，点击重试」。选中后**收起结果、显示已选标的卡片**，可点「换一个」重选。
+- **数量与成本**：两个 `OutlinedTextField`（`KeyboardType.Decimal`，只接受数字和小数点，最多 6 位小数）。实时校验：`BigDecimal(trim) > 0` 且 ≤ 1e12，否则禁用提交并显示错误。下方按需给出「已持有该标的，再次添加将合并数量并重算加权成本」提示（从当前 summary 的 `holdings` 里查到 `symbol_key` 判断）。
+- **提交**：按钮 loading 期间禁用（`POST /holdings` 是合并语义、非幂等，**防抖必做**）。成功：Snackbar「已添加」/ `merged == true` 时「已合并到现有持仓」→ `savedStateHandle` 回传结果 → 返回首页并触发刷新。失败：展示 `detail` 原文（404/422 后端给的中文提示可直接展示）。
+- 请求体：`HoldingCreate { symbol_key, quantity, avg_cost }`，数量/成本传**字符串**（`quantity.toPlainString()`）。
+
+### 5.5 持仓详情页 `holding/{portfolioId}/{holdingId}`
+
+数据来源：当前组合 summary 里按 `holdingId` 找到该持仓（Repository 可提供 `getHolding(portfolioId, holdingId)` 从缓存 summary 取，找不到再拉 summary）；同时调 `GET /assets/{symbol_key}` 取行业、行业来源、价格时间。
+
+- 展示区：徽标 + 名称/代码、最新价（含 `price_ts` 本地时间与 `price_source`）、今日涨跌、持仓数量、成本价、市值、持仓盈亏（额与 %）、占比、行业（`sector_source == "manual"` 时加「已手动修正」标记）。
+- 操作：
+  - 「修改持仓」→ 弹层编辑 `quantity` / `avg_cost` → `PUT /portfolios/{portfolioId}/holdings/{holdingId}`，成功后刷新 summary。
+  - 「修改行业」→ 对话框输入新行业（1–64 字符）→ `PATCH /assets/{symbol_key}` body `{sector}` → 刷新。**无「恢复自动分类」接口**，提示用户手动改回。
+  - 「删除持仓」→ 二次确认（红色按钮）→ `DELETE ...`（204）→ 返回首页刷新。
+
+### 5.6 组合管理 `portfolio/manage`
+
+- 无 `portfolioId`：新建表单（名称 1–64 字符、基准币种 CNY/USD 二选一，默认 CNY）→ `POST /portfolios`。
+- 有 `portfolioId`：改名/改基准币种 → `PATCH`；删除 → 红色确认弹窗（文案写明「将同时删除该组合的持仓与历史快照，不可恢复」）→ `DELETE`（204）→ 回首页，选中项回退「全部资产」。
+
+### 5.7 设置 Tab
+
+| 区块 | 内容 | 行为 |
+| :--- | :--- | :--- |
+| 服务器 | `服务器地址` 输入框（默认值空，placeholder `http://192.168.1.10:8000`；模拟器提示 `http://10.0.2.2:8000`） | 实时校验 `HttpUrl` 可解析，保存去尾斜杠；保存后清空全部缓存（缓存数据属于旧服务器） |
+| | `API Token` 密码框（可切明文） | 存 `TokenStore` |
+| | 「测试连接」按钮 | ① `GET /healthz` 免鉴权：通=服务器在线；② `GET /api/v1/market/status` 带 Token：200=正常，401=Token 错误，其它=异常。三步结果分别提示 |
+| 展示 | 展示币种 CNY / USD | 写 `SettingsStore.currency`；所有请求的 `currency` 参数跟随 |
+| | 涨跌配色 红涨绿跌 / 绿涨红跌 | 写 `SettingsStore.redUpGreenDown`，默认红涨绿跌 |
+| 数据 | 立即刷新全部行情 | `POST /market/refresh` body `{}` → Snackbar「已更新 6 个标的，汇率已更新」或失败列表 |
+| | 清除本地缓存 | 清 Room 表 |
+| 关于 | 版本号 `BuildConfig.VERSION_NAME`、当前连接的服务器、最近一次成功刷新时间 | 只读 |
+
+401 处理：任何接口返回 401 → `AuthEventBus` 发事件 → 跳设置页 + Snackbar「登录已失效，请重新填写 Token」，错误只提示一次（同一时间透传多个 401 时去重 2 秒）。
+
+### 5.8 AI 诊断占位页
+
+居中图标 + 标题「AI 诊断」+ 正文「第一版暂不提供。后续版本将基于组合结构生成诊断建议（不构成投资建议）。」+ 次要按钮「先看看体检」→ 切到体检 Tab。
+
+## 6. 状态管理约定
+
+### 6.1 UiState 形状
+
+每个页面一个 `data class XxxUiState`，字段显式表达「初始加载 / 刷新 / 有数据 / 有错误」：
+
+```kotlin
+data class HomeUiState(
+    val initialized: Boolean = false,          // false = 还在读本地配置/缓存，显示整页 loading
+    val loading: Boolean = false,              // 首次或切换筛选的加载
+    val refreshing: Boolean = false,           // 下拉刷新中
+    val displayCurrency: String = "USD",
+    val selectedPortfolioId: String? = null,   // null = 全部资产
+    val portfolios: List<PortfolioBrief> = emptyList(),
+    val overview: Overview? = null,            // 全部资产视图数据
+    val summary: PortfolioSummary? = null,     // 单组合视图数据
+    val fromCache: Boolean = false,            // 当前展示的是缓存（显示黄条）
+    val cacheSavedAt: Long? = null,
+    val errorMessage: String? = null,          // 非空时显示错误条/错误页
+    val marketRefreshRunning: Boolean = false, // 下拉刷新请求进行中
+)
+```
+
+- 一次性提示（Snackbar）走 `Channel<UiMessage>(Channel.BUFFERED)`，`UiMessage(text)`；不要在 State 里放 `snackbarText` 再手动清空。
+- 切换筛选（点组合胶囊）：`selectedPortfolioId` 变了 → `loading = true` → 并行「上次缓存的该视图」秒显 → 拉网络 → `loading = false`。
+- 全局 `AppSettings`（服务器已配置?、Token 是否存在、币种、配色）由 `SettingsRepository.settings: StateFlow<AppSettings>` 暴露，需要它的页面 `collectAsStateWithLifecycle`。
+
+### 6.2 错误模型
+
+```kotlin
+sealed interface AppError {
+    data object Unauthorized : AppError                       // 401
+    data class NotFound(val message: String) : AppError       // 404 + detail
+    data class Validation(val message: String) : AppError     // 422，取 detail 拼接
+    data class Server(val message: String) : AppError         // 5xx / 其他 detail
+    data object Network : AppError                            // IOException / Timeout / UnknownHost
+    data class Unknown(val message: String?) : AppError
+}
+```
+
+`ErrorMapper.from(throwable)`：`AppError` 原样返回；`HttpException` 按状态码解析 `{"detail": String | Array[{msg,loc}]}`；422 数组转成「字段: 原因」；`IOException` → `Network`。**UI 展示后端 `detail` 原文**（后端给的就是中文）。
+
+### 6.3 轮询规则
+
+- 轮询在 `HomeViewModel` / `HealthViewModel` 内，由 UI 的 `repeatOnLifecycle(STARTED)` 驱动：Composable 收集一个 `pollTrigger` flow（或调用 `viewModel.startPolling()` 返回的 flow），**切后台自动停、回前台先立即拉一次再继续**。
+- 节奏：响应里 `marketStatus.any { it.isOpen } == true` → 每 **30 秒** `GET` 当前视图（overview 或 summary，带 currency）；全部休市 → **停止自动轮询**（回前台/下拉才拉）。
+- 轮询只调读接口，**不调 `POST .../refresh` 与 `POST /market/refresh`**（那会强制打外部行情源）。服务端自己每 60s 刷新行情，客户端 30s 读的是服务端缓存（TTL 75s），不会加重外部源负担。
+- 轮询失败静默（保留旧数据，不弹 Snackbar）；连续失败 3 次 → 显示黄条「同步中断」。下拉刷新失败才弹 Snackbar。
+
+```kotlin
+// ViewModel 内的轮询骨架
+fun pollFlow(): Flow<Unit> = flow {
+    while (currentCoroutineContext().isActive) {
+        emit(Unit)
+        delay(if (lastMarketOpen) 30_000 else break)   // break 直接结束 flow
+    }
+}
+// Screen 内: LaunchedEffect(Unit) { lifecycleOwner.repeatOnLifecycle(STARTED) { vm.pollFlow().collect { } } }
+```
+
+（上面是语义示意；实现时把 `flow { }` 写成 `while (isActive) { delay(interval); load(silent = true) }` 并在 Composable 的 `LaunchedEffect(selectedPortfolioId)` 中用 `repeatOnLifecycle` 包裹即可。）
+
+### 6.4 线程与副作用的通用规则
+
+- 一切 IO `suspend`；ViewModel 里只有 `viewModelScope.launch`。
+- TextField 输入状态放 Composable 的 `rememberSaveable`（纯 UI 状态）；需要参与业务校验的（搜索词）放 ViewModel（防抖在 ViewModel 里做：`MutableStateFlow<String>` + `debounce(300).distinctUntilChanged().flatMapLatest { search(it) }`）。
+- 金额的 `BigDecimal` 解析失败在 Debug 构建 `error()`，Release 构建回退 `BigDecimal.ZERO`（来自后端的数据理论上不会失败，失败说明契约变了要立刻发现）。
+
+## 7. 数据层
+
+### 7.1 `PortfolioApi.kt`（Retrofit，18 个接口全列）
+
+```kotlin
+interface PortfolioApi {
+    // 0 健康检查（免鉴权）
+    @GET("healthz") suspend fun healthz(): Map<String, String>
+
+    // 1-2 组合
+    @GET("api/v1/portfolios") suspend fun listPortfolios(@Query("currency") currency: String): PortfolioListOut
+    @POST("api/v1/portfolios") suspend fun createPortfolio(@Body body: PortfolioCreate): PortfolioOut
+    // 3 overview
+    @GET("api/v1/portfolios/overview") suspend fun overview(@Query("currency") currency: String): OverviewOut
+    // 4-5 改/删组合
+    @PATCH("api/v1/portfolios/{id}") suspend fun updatePortfolio(@Path("id") id: String, @Body body: PortfolioUpdate): PortfolioOut
+    @DELETE("api/v1/portfolios/{id}") suspend fun deletePortfolio(@Path("id") id: String)
+    // 6-7 单组合汇总 / 强制刷新
+    @GET("api/v1/portfolios/{id}/summary") suspend fun summary(@Path("id") id: String, @Query("currency") currency: String?): PortfolioSummaryOut
+    @POST("api/v1/portfolios/{id}/refresh") suspend fun refreshPortfolio(@Path("id") id: String, @Query("currency") currency: String?): PortfolioSummaryOut
+    // 8-9 快照
+    @GET("api/v1/portfolios/{id}/snapshots") suspend fun snapshots(@Path("id") id: String, @Query("days") days: Int, @Query("currency") currency: String?): SnapshotListOut
+    @POST("api/v1/portfolios/{id}/snapshots") suspend fun createSnapshot(@Path("id") id: String): SnapshotPointOut
+    // 10-12 持仓
+    @POST("api/v1/portfolios/{id}/holdings") suspend fun addHolding(@Path("id") portfolioId: String, @Body body: HoldingCreate): HoldingMutationOut
+    @PUT("api/v1/portfolios/{id}/holdings/{hid}") suspend fun updateHolding(@Path("id") portfolioId: String, @Path("hid") holdingId: String, @Body body: HoldingUpdate): HoldingMutationOut
+    @DELETE("api/v1/portfolios/{id}/holdings/{hid}") suspend fun deleteHolding(@Path("id") portfolioId: String, @Path("hid") holdingId: String)
+    // 13-15 标的
+    @GET("api/v1/assets/search") suspend fun searchAssets(@Query("q") q: String, @Query("limit") limit: Int = 20, @Query("with_quote") withQuote: Boolean = true): AssetSearchOut
+    @GET("api/v1/assets/{symbolKey}") suspend fun assetDetail(@Path("symbolKey") symbolKey: String): AssetDetailOut
+    @PATCH("api/v1/assets/{symbolKey}") suspend fun patchAssetSector(@Path("symbolKey") symbolKey: String, @Body body: AssetSectorUpdate): AssetDetailOut
+    // 16-17 市场
+    @GET("api/v1/market/status") suspend fun marketStatus(): MarketStatusOut
+    @POST("api/v1/market/refresh") suspend fun refreshMarket(@Body body: MarketRefreshRequest = MarketRefreshRequest()): MarketRefreshOut
+}
+```
+
+要点：
+- Retrofit 的 `baseUrl` 固定为占位 `http://localhost/`，真实地址由 `DynamicBaseUrlInterceptor` 重写 scheme/host/port；Path 里**不要**带 `/api/v1` 前缀重复（上面的路径相对 `localhost/` 就是完整路径）。
+- `symbolKey` 含冒号（`US:NVDA`）——Retrofit 会自动编码 `:` 为 `%3A`，FastAPI 能正确解码，无需手动处理；`@Path` 不加 `encoded = true`。
+- 返回类型不使用 `Response<T>`，让非 2xx 直接抛 `HttpException`，由 `ErrorMapper` 统一翻译。
+- `DELETE` 返回 204 无体 → 返回类型写 `Unit`（Retrofit 对 204 + Unit 正常）。
+- `RefreshMarket` 的 body 可以是 `{}`：`MarketRefreshRequest(portfolioId = null)` 序列化时 `encodeDefaults=false` 会变 `{}`，服务端接受。
+
+### 7.2 DTO 与 Domain
+
+- `Dtos.kt`：`@Serializable data class`，类名与 `openapi.json` 的 schema 同名（`OverviewOut`、`PortfolioSummaryOut`、`PortfolioBriefOut`、`HealthOut`、`WarningOut`、`AllocationOut`、`AllocationItemOut`、`TodayPnlOut`、`MarketStatusOut`、`MarketStatusItemOut`、`FxOut`、`SnapshotListOut`、`SnapshotPointOut`、`AssetSearchOut`、`AssetSearchItemOut`、`AssetDetailOut`、`MarketRefreshOut`、`HoldingOut`、`HoldingMutationOut`、`HoldingBasicOut`、`PortfolioOut`、`PortfolioCreate`、`PortfolioUpdate`、`HoldingCreate`、`HoldingUpdate`、`MarketRefreshRequest`、`AssetSectorUpdate`）。
+- **所有数字字段在 DTO 里声明为 `String`**（OpenAPI 里就是 string；null 可空的标 `String?`）。
+- `Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }`。
+- `DtoMappers.kt`：`String → BigDecimal`（`toBigDecimalOrNull()`）、`String? → BigDecimal?`；`Instant.parse(iso)` 解析 `generated_at/price_ts/created_at`（兼容 `Z` 与 `+00:00`，用 `OffsetDateTime.parse(...).toInstant()` 更稳）；`is_open` 保持 Boolean。领域模型里所有金额/数量/权重/百分比/汇率都是 `BigDecimal`，时间 `java.time.Instant`，币种/市场用 `String`（**不做 enum 强转**，后端未来加币种/行业时客户端不会崩）。
+
+领域模型（`domain/model/Models.kt` 摘要）：
+
+```kotlin
+data class Fx(val usdCny: BigDecimal, val date: String, val source: String)
+data class MarketStatus(val market: String, val label: String, val isOpen: Boolean)
+data class TodayPnl(val market: String, val label: String, val currency: String, val amount: BigDecimal, val amountDisplay: BigDecimal, val pct: BigDecimal)
+data class HoldingBasic(val id: String, val symbolKey: String, val symbol: String, val market: String,
+                        val assetType: String, val name: String, val currency: String, val sector: String?,
+                        val quantity: BigDecimal, val avgCost: BigDecimal, val lastPrice: BigDecimal,
+                        val prevClose: BigDecimal?, val priceTs: Instant?, val priceSource: String?, val stale: Boolean,
+                        val marketValue: BigDecimal, val marketValueDisplay: BigDecimal, val weight: BigDecimal,
+                        val pnl: BigDecimal, val pnlDisplay: BigDecimal, val pnlPct: BigDecimal,
+                        val todayPnl: BigDecimal?, val todayPnlPct: BigDecimal?)
+data class Warning(val code: String, val level: String, val title: String, val message: String, val symbols: List<String>, val deducted: Int)
+data class Health(val score: Int?, val grade: String?, val gradeLabel: String?, val warnings: List<Warning>)
+data class AllocationSlice(val key: String, val label: String, val weight: BigDecimal, val value: BigDecimal, val isOpen: Boolean? = null)
+data class Allocation(val byAssetType: List<AllocationSlice>, val byMarket: List<AllocationSlice>, val byCurrency: List<AllocationSlice>, val bySector: List<AllocationSlice>)
+data class PortfolioBrief(val id: String, val name: String, val baseCurrency: String, val holdingsCount: Int,
+                          val totalValue: BigDecimal, val totalCost: BigDecimal, val totalPnl: BigDecimal, val totalPnlPct: BigDecimal,
+                          val todayPnl: List<TodayPnl>, val healthScore: Int?, val healthGrade: String?)
+data class Overview(val displayCurrency: String, val fx: Fx, val marketStatus: List<MarketStatus>, val totalValue: BigDecimal,
+                    val totalCost: BigDecimal, val totalPnl: BigDecimal, val totalPnlPct: BigDecimal, val todayPnl: List<TodayPnl>,
+                    val health: Health, val allocation: Allocation, val holdings: List<HoldingBasic>, val portfolios: List<PortfolioBrief>, val generatedAt: Instant)
+data class PortfolioSummary(val portfolioId: String, val name: String, val baseCurrency: String, val displayCurrency: String, val fx: Fx,
+                            val marketStatus: List<MarketStatus>, val totalValue: BigDecimal, val totalCost: BigDecimal,
+                            val totalPnl: BigDecimal, val totalPnlPct: BigDecimal, val todayPnl: List<TodayPnl>, val health: Health,
+                            val allocation: Allocation, val holdings: List<HoldingBasic>, val generatedAt: Instant)
+data class SnapshotPoint(val date: String, val totalValue: BigDecimal, val totalCost: BigDecimal, val pnl: BigDecimal, val pnlPct: BigDecimal)
+data class AssetOption(val symbolKey: String, val symbol: String, val market: String, val assetType: String, val name: String,
+                       val pinyin: String?, val currency: String, val lastPrice: BigDecimal?, val prevClose: BigDecimal?, val pctChg: BigDecimal?)
+data class AssetDetail(val symbolKey: String, val symbol: String, val market: String, val assetType: String, val name: String,
+                       val pinyin: String?, val currency: String, val sector: String?, val sectorSource: String?,
+                       val lastPrice: BigDecimal?, val prevClose: BigDecimal?, val pctChg: BigDecimal?, val priceTs: Instant?, val priceSource: String?, val stale: Boolean)
+```
+
+（实现时以 `docs/openapi.json` 的 required 为准；`sample-overview.json` 是现成的 JSON fixture，直接拿来做映射单测。）
+
+### 7.3 Repository 约定
+
+```kotlin
+data class Cached<T>(val data: T, val fromCache: Boolean, val savedAt: Long)   // savedAt = 毫秒时间戳
+
+interface PortfolioRepository {
+    suspend fun overview(currency: String): Cached<Overview>                  // 网络失败→回退缓存；无缓存→抛 AppError
+    suspend fun summary(portfolioId: String, currency: String): Cached<PortfolioSummary>
+    suspend fun refreshOverview(currency: String): Overview                    // 下拉刷新「全部资产」：POST /market/refresh → GET overview
+    suspend fun refreshSummary(portfolioId: String, currency: String): PortfolioSummary   // POST /portfolios/{id}/refresh
+    suspend fun snapshots(portfolioId: String, days: Int, currency: String): List<SnapshotPoint>   // 不缓存（或仅内存）
+    suspend fun createSnapshot(portfolioId: String): SnapshotPoint
+    suspend fun createPortfolio(name: String, baseCurrency: String): PortfolioBrief?     // 返回创建结果；列表由下次 overview 刷新带出
+    suspend fun updatePortfolio(id: String, name: String?, baseCurrency: String?): Unit
+    suspend fun deletePortfolio(id: String): Unit
+    suspend fun addHolding(portfolioId: String, symbolKey: String, quantity: BigDecimal, avgCost: BigDecimal): Boolean // 返回 merged
+    suspend fun updateHolding(portfolioId: String, holdingId: String, quantity: BigDecimal?, avgCost: BigDecimal?): Unit
+    suspend fun deleteHolding(portfolioId: String, holdingId: String): Unit
+    suspend fun cachedSummary(portfolioId: String, currency: String): PortfolioSummary?   // 同步读缓存，给详情页/添加页秒显
+    suspend fun invalidateAll()                                                // 清缓存（切服务器时）
+}
+```
+
+- **缓存键**：`overview:{currency}`、`summary:{portfolioId}:{currency}`。
+- **写缓存**：任何成功的 overview/summary 响应（含 `refreshPortfolio` 的返回值）都覆盖对应 key。
+- **回退顺序**（`overview`/`summary`）：先尝试网络（成功→写缓存→`fromCache=false`）→ 失败且缓存存在→返回缓存 `fromCache=true`（即使失败是 401 也不回退，401 直接抛）→ 无缓存→抛 `AppError`。
+- 组合名列表（筛选条 chips）来自 `overview.portfolios`；单组合视图时 chips 用 `cachedSummary` 之外的方式拿：**Repository 额外缓存上一次 overview 的 `portfolios` 列表**（key `portfolios:{currency}`），保证首页切到单组合后筛选条不消失。下拉刷新单组合时只刷该组合。
+- 删除/更新组合等写操作成功后，主动清掉受影响缓存（`summary:{id}:*`、`overview:*`），保证下次读新数据。
+
+### 7.4 本地缓存（Room）
+
+```kotlin
+@Entity(tableName = "cached_payload")
+data class CachedPayloadEntity(
+    @PrimaryKey val cacheKey: String,   // "overview:USD" / "summary:<uuid>:USD" / "portfolios:USD"
+    val payload: String,                // 后端原始响应 JSON 文本
+    val savedAt: Long,                  // System.currentTimeMillis()
+)
+
+@Dao interface CacheDao {
+    @Query("SELECT * FROM cached_payload WHERE cacheKey = :key") suspend fun get(key: String): CachedPayloadEntity?
+    @Upsert suspend fun put(entity: CachedPayloadEntity)
+    @Query("DELETE FROM cached_payload") suspend fun clear()
+    @Query("DELETE FROM cached_payload WHERE cacheKey LIKE :prefix || '%'") suspend fun deleteByPrefix(prefix: String)
+}
+```
+
+- 存原始 JSON（DTO 序列化字符串），读出再用同一个 `Json` 反序列化为 DTO → 避免维护第二套表结构，新增字段零成本。
+- 缓存时不做 TTL：回退缓存只在网络失败时用；页面每次 `STARTED` 都会拉网络刷新，所以不需要过期判断。UI 上只要有 `fromCache` 就显示「缓存时间 HH:mm」。
+- `CacheDatabase`：`version = 1`，`exportSchema = false`。
+
+### 7.5 配置存储
+
+```kotlin
+data class AppSettings(val baseUrl: String, val hasToken: Boolean, val currency: String, val redUpGreenDown: Boolean, val selectedPortfolioId: String?)
+```
+
+- `SettingsStore`（DataStore Preferences）：`base_url`、`display_currency`（默认 `USD`，与设计稿一致）、`red_up_green_down`（默认 `true`）、`selected_portfolio_id`。
+- `TokenStore`（EncryptedSharedPreferences，文件名 `pfapp_secure`，`MasterKey.ENCRYPTION_AEAD`/`KEY_SCHEME_AES_GCM`）：`api_token`。接口：`String? get()`、`void set(String)`、`void clear()`。
+- `SettingsRepository` 合并两者暴露 `settings: StateFlow<AppSettings>`（`stateIn(scope, Eagerly, initial)`，组合两个 flow）。
+
+### 7.6 OkHttp 拦截器
+
+```kotlin
+class DynamicBaseUrlInterceptor(@Volatile var baseUrl: HttpUrl) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val req = chain.request()
+        val url = req.url.newBuilder()
+            .scheme(baseUrl.scheme).host(baseUrl.host).port(baseUrl.port)
+            .build()
+        return chain.proceed(req.newBuilder().url(url).build())
+    }
+}
+
+class AuthInterceptor(private val tokenProvider: () -> String?) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val req = chain.request()
+        val token = tokenProvider()
+        if (token.isNullOrBlank() || req.url.encodedPath == "/healthz") return chain.proceed(req)
+        return chain.proceed(req.newBuilder().header("Authorization", "Bearer $token").build())
+    }
+}
+```
+
+- 两者持有「当前值」的提供者：Hilt 里用一个 `@Singleton class RuntimeConfig`（`@Volatile var baseUrl: HttpUrl`、`@Volatile var token: String?`）作为唯一可变源；`SettingsRepository` 在 settings flow 变化时写它。OkHttp 拦截器不放协程，不 `runBlocking`。
+- OkHttpClient：`connectTimeout 10s / readTimeout 15s / writeTimeout 15s`；`retryOnConnectionFailure(true)`；Debug 构建加 `HttpLoggingInterceptor(BODY)`（但**打印前把 Authorization 头替换为 `Bearer ***`**）。
+- 401 处理：`AuthEventBus` 由 Repository 在捕获 `AppError.Unauthorized` 时调用 `authEventBus.notify()`（而不是在拦截器里判断，免得 `healthz` 之类的边界绕不清）。
+
+### 7.7 Hilt 绑定速查
+
+```kotlin
+@Module @InstallIn(SingletonComponent::class) object NetworkModule {
+    @Provides @Singleton fun json(): Json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
+    @Provides @Singleton fun okHttp(runtime: RuntimeConfig, authEventBus: AuthEventBus): OkHttpClient = ...
+    @Provides @Singleton fun retrofit(client: OkHttpClient, json: Json): Retrofit = Retrofit.Builder()
+        .baseUrl("http://localhost/")
+        .client(client)
+        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+        .build()
+    @Provides @Singleton fun api(retrofit: Retrofit): PortfolioApi = retrofit.create(PortfolioApi::class.java)
+}
+```
+`RepositoryModule` 用 `@Binds` 把 `PortfolioRepositoryImpl` 绑到 `PortfolioRepository` 等三个接口。`RuntimeConfig`、`AuthEventBus`、`CacheDatabase`、`SettingsStore`、`TokenStore` 均 `@Singleton`。
+
+## 8. 金额、精度与展示规则（最重要的一节）
+
+后端契约铁律：**所有数字都是字符串，客户端不得用 Double 参与计算**。客户端只做「解析 → 展示/着色」，**不重算**任何合计、权重、涨跌幅（一切以服务端返回为准）。
+
+| 内容 | 规则 | 示例 |
+| :--- | :--- | :--- |
+| 解析 | `str.toBigDecimalOrNull()`；失败 Debug 抛错，Release 用 `BigDecimal.ZERO` | `"1516.4400"` → `1516.4400` |
+| 大额金额（总资产、累计收益） | 千分位 + 2 位小数，`RoundingMode.HALF_UP`；不显示币种符号时币种写在标签里 | `67,161.71`，标签 `总资产净值 (USD)` |
+| 带符号金额（今日盈亏） | `+`/`-` 前缀 + 符号 + 千分位 2 位；CNY 用 `¥`，USD 用 `$`；正数必须显式 `+` | `+¥3,032.80`、`+$924.98`、`-¥3.45` |
+| 价格（持仓卡/详情/搜索结果） | 币种符号 + 2 位小数（接口给 4 位，展示截到 2 位） | `$128.40`、`¥1,520.00` |
+| 百分比 | 2 位小数 + `%`；带符号规则同上（`+42.10%`、`-3.45%`） | `+16.40%`（展示时可去尾零成 `+16.4%`，**全 App 统一：百分比固定 2 位**，设计稿 16.4% 是省了尾零，选固定 2 位更规整） |
+| 股数 | `stripTrailingZeros().toPlainString()` + ` 股` | `150.0000` → `150 股` |
+| 权重（占比） | 2 位小数 + `%`，不带符号 | `占比 28.5%`（即 `weight` 原样 2 位即可：`28.48` → `28.48%`，设计稿里 28.5% 是一位，**以接口 2 位为准**） |
+| 汇率 | 原样 4 位 | `汇率 6.7038` |
+| 着色 | `> 0` 涨色、`< 0` 跌色、`= 0` 中性灰；默认红涨绿跌：涨 `#E21E47`、跌 `#189669`；设置切「绿涨红跌」时对调。**注意：A 股惯例/设计稿是红涨绿跌** | |
+| 负号 | 用 ASCII `-`，不要用全角 `－`；`-0.00` 归一成 `0.00` | |
+
+**今日盈亏块规则（写死在组件 `TodayPnlLines` 里，全 App 唯一实现）**：
+- 输入 `List<TodayPnl>` + `displayCurrency`；**逐项渲染，不求和、不合并**。
+- 每行：`「{label} {signedSymbolAmount}（{signedPct}）」`，例：`A股 +¥3,032.80（+1.66%）`。
+- 当 `displayCurrency != item.currency` 时追加第二行小字：`≈ {amount_display 按展示币种格式化}`，例 `≈ +$448.10`。`amount_display` 只用于这一行。
+- 列表为空（理论不会，空组合时 `today_pnl=[]`）→ 不渲染该区块。
+
+**`MoneyFormatter` 纯函数清单**（`core/format/MoneyFormatter.kt`，全部可单测）：
+`formatAmount(v: BigDecimal): String`（千分位 2 位，无符号）、`formatWithSymbol(v: BigDecimal, currency: String, signed: Boolean): String`、`formatPct(v: BigDecimal, signed: Boolean): String`、`formatQuantity(v: BigDecimal): String`、`formatFx(v: BigDecimal): String`、`currencySymbol(currency: String): String`（USD `$`、CNY `¥`、其它原样代码）、`signOf(v: BigDecimal): Int`。用 `NumberFormat` 或 `DecimalFormat("#,##0.00")` 但**symbols 用 Locale.US**（避免逗号/小数点随系统语言变化）；人民币也按 `¥1,234.56` 展示（不展示「￥」全角）。
+
+## 9. 视觉规范（从设计稿取色）
+
+> 取色为像素采样近似值，最终以设计交付为准；全部集中定义在 `core/ui/theme/Color.kt`，禁止在页面里写死色值。
+
+| Token | 值 | 用途 |
+| :--- | :--- | :--- |
+| `PageBg` | `#F5F7FB` | 页面背景（非纯白） |
+| `SurfaceWhite` | `#FFFFFF` | 顶栏、持仓卡 |
+| `HeroStart` / `HeroEnd` | `#12182D` → `#1B2639` | 总资产卡对角渐变 |
+| `TextPrimary` | `#0C1323` | 标题、代码、金额 |
+| `TextSecondary` | `#6B7280` | 名称、股数、说明 |
+| `TextTertiary` | `#9CA3AF` | 占位、无数据 |
+| `UpRed` | `#E21E47` | 涨（红涨绿跌模式） |
+| `DownGreen` | `#189669` | 跌（红涨绿跌模式） |
+| `AccentGreen` | `#6DE7B5` | 「盘中同步中」圆点（深色卡上） |
+| `ChipDark` | `#0C1321` | 选中胶囊底 |
+| `ChipLight` | `#C0C7D2`（近似；实际用 `#EEF1F6` 浅灰底）配深灰字 | 未选中胶囊底 |
+| `BadgeUsBg` / `BadgeUsText` | `#ECF6FF` / `#2A66DD` | US 徽标 |
+| `BadgeCnBg` / `BadgeCnText` | `#FFFBEA` / `#D87912` | CN 徽标 |
+| `BadgeEtfBg` / `BadgeEtfText` | `#F4EBFF` / `#9239E0` | ETF 徽标 |
+| `WarningRed` / `WarningYellow` | `#E21E47` / `#F5A524` | 预警条 |
+| `BannerCache` | `#FFF7E6` 底 + `#B45309` 字 | 缓存提示条 |
+| `ErrorRed` | `#D92D20` | 错误态 |
+
+- 圆角：卡片 20–24dp，胶囊 = 高度一半，弹层顶部 24dp。页面左右边距 16dp，卡片间距 12dp，卡片内边距 16dp。
+- 字体：系统无衬线即可（中文用系统默认 PingFang/HarmonyOS Sans 回退）；数字统一 `fontFeatureSettings = "tnum"`；字号：总资产 34sp Bold、页面标题 26sp Bold、卡片标题 14sp Medium、持仓代码 17sp Bold、持仓名称 14sp、列表右侧价格 17sp Bold、涨跌幅 15sp Medium、徽标 11sp Bold、Tab 标签 11sp。
+- 组件规格：
+  - `MarketBadge(assetType, market)`：ETF → `ETF` 紫；否则 `US` 蓝 / `CN` 橙；高 ≈ 22dp，圆角 6dp。
+  - `PnLText(value, mode)`：按 `signOf` 与配色偏好取色，`tabular`。
+  - `DonutChart(slices)`：Canvas 画环（粗 22dp，中心留空显示总市值 2 行：`总市值` + 金额）；扇区颜色固定表：蓝 `#2A66DD`、橙 `#F59E0B`、紫 `#9239E0`、绿 `#189669`、青 `#0891B2`、粉 `#EC4899`、灰 `#9CA3AF`（循环，最多 8 色，超出归「其他」灰）；按 `value.toDouble()` 求比例——**此处允许 Double 仅用于画弧角度**（不参与金额展示）。
+  - `LineChart(points, valueOf, color)`：Canvas 画折线 + 渐变填充 + 端点；Y 轴 3 条网格线（最小值/中间/最大值，标签用金额格式）；X 轴首尾日期。单点画圆点。
+  - 加载态：整页用 `CircularProgressIndicator` 居中；列表刷新用顶部细进度条 / `PullToRefreshBox` 自带指示器；按钮内 loading 用 16dp 转圈替换文字。
+- 动效：默认即可（不用自定义动画，减少复杂度）。
+
+## 10. 关键场景时序
+
+1. **冷启动**：`MainActivity` → `settings` flow 首个值 → 若 `baseUrl` 空或 `!hasToken` → 进设置页（引导态）；否则 → `HomeViewModel.init` 读 `selectedPortfolioId` + `currency` → 先读 Room 缓存（有则立即渲染 + 黄条「缓存数据」）→ 并发网络 `GET overview`（有选定单组合时再 `GET summary`）→ 成功覆盖 UI 并写缓存 → `initialized=true`。
+2. **切组合胶囊**：`onSelectPortfolio(id?)` → 写 `SettingsStore.selectedPortfolioId` → `loading=true` → 先展示该视图缓存（若有）→ 网络返回 → 更新。`id == null` 只请求 `overview`；非空请求 `summary(id, currency)` 并顺带 `overview` 刷新 chips（仅当 chips 缓存缺失或超过 5 分钟，或下拉刷新时）。
+3. **切展示币种**（设置页）：`currency` 变化 → 首页/体检下一次显示时自动按新 `currency` 重拉（旧币种缓存仍保留在 Room，按 key 区分）。
+4. **下拉刷新**：见 §5.2 第 8 条；期间 `refreshing=true`；完成后 Snackbar（若 `MarketRefreshOut.failed` 非空：`部分标的刷新失败：NVDA`）。
+5. **添加持仓**：见 §5.4；成功后返回首页，`HomeViewModel` 刷新当前视图（若当前为「全部资产」调 `overview`，若为单组合调 `summary`；若在「全部资产」下添加后想保持当前筛选，就留在原筛选）。
+6. **删除/改持仓/改行业**：操作成功 → 刷新对应 `summary`（清缓存再拉）→ 返回上一页时首页自动是最新的（因为缓存被覆盖）。
+7. **体检页首次进入**：若首页已加载过 overview/summary（Repository 内存里保留最近一次成功结果 `@Singleton` 的 `lastOverview` / `lastSummary` Map），直接展示不再发请求；否则走与首页相同的 `overview`/`summary`。
+8. **401**：任意请求抛 `AppError.Unauthorized` → Repository 调 `AuthEventBus.notify()` → `MainActivity` 的 `LaunchedEffect` 收集 → `navController.navigate("settings")` + Snackbar。
+
+## 11. 测试策略与结果（as-built）
+
+纯 JVM 单测，不需要模拟器。`./gradlew :app:testDebugUnitTest` → **26 个用例全部通过**（3 个测试类）。未引入 MockWebServer/Turbine/ViewModel 单测（原计划的 `PortfolioApiTest` / `HomeViewModelTest` / `HealthViewModelTest` 顺延到 V1.1）。
+
+| 测试文件 | 用例数 | 内容 |
+| :--- | :---: | :--- |
+| `MoneyFormatterTest` | 10 | `formatAmount`（千分位、2 位 HALF_UP、-0.001→`0.00` 归一）；`formatWithSymbol`（`$`/`¥`/未知币种、正负号、0）；`formatPct`（带符号）；`formatQuantity`（去尾零）；`formatFx`（4 位）；`parsePositiveDecimal` 合法/非法边界（0、负数、`1e3`、`.5`、7 位小数、13 位整数、逗号）；`sanitizeDecimalInput`（只留数字与一个小数点、整数 ≤12 位、小数 ≤6 位） |
+| `DtoMapperTest` | 6 | 解析 `src/test/resources/sample_overview.json`（**合成的 4 持仓样例**：QQQ / NVDA / 600519 / 511010）→ `OverviewOutDto.toDomain()`；断言 `totalValue=74384.20`、`totalCost=59829.52`、`totalPnl=14554.68`、`totalPnlPct=24.33`、`fx.usdCny=7.24`、`marketOpen=true`；`todayPnl` 两条且分开（CN `CNY 3004.00 / display 448.10 / 2.02%`，US `USD 922.28 / 922.28 / 1.81%`）；`health.score=70 / grade=B / 良好 / 3 条 warnings 扣分 [12,10,8]`；`byAssetType` ETF `41.11/30580.60`、STOCK `58.89/43803.60`；`byMarket` US `69.59/51763.60`、CN `30.41/22620.60`；`bySector` 4 组（宽基指数 `34.63` 等）；持仓 QQQ `weight=34.63 / pnlPct=35.58 / marketValueDisplay=25760.00`，600519 `marketValue=163773.00 / display=22620.60 / weight=30.41`；`portfolios[]` 简要 1 条 |
+| `ErrorMapperTest` | 10 | 用 `okhttp3.Response.error(code, body)` 构造 `HttpException`：401→`Unauthorized`（文案含 Token）；404 带 `{"detail":"组合不存在"}`→`NotFound`，无 body→`NotFound("资源不存在")`；422 FastAPI 数组 detail→`Validation("quantity: 输入应大于 0；avg_cost: 字段必填")`，`loc=["body"]` 时剥掉 body 前缀；500 空 body→`Server("服务器错误（500）")`；502 带 detail→`Server(detail)`；`IOException`→`Network`；其他异常→`Unknown(msg)`；`parseDetail` 空串/非 JSON/无 detail 键/正常 detail 四种输入 |
+
+> 说明：仓库里的 `docs/sample-overview.json` 是后端真实跑出的 3 组合 7 持仓样例（total `81879.30`），与单测 fixture（4 持仓、total `74384.20`）**不是同一份**，不要混用数值。
+
+## 12. 构建、验证与环境记录（as-built）
+
+**已在用户本机 Windows 上真实构建通过**（2026-12-21），不再是「只能写不能编」：
+
+| 项 | 实际值 |
+| :--- | :--- |
+| 构建机 | 用户本机 Windows（PowerShell 7），工程目录 `D:\Project\Test1\android`（由用户用 Android Studio 新建的模板工程 `C:\Users\xhly9\AndroidStudioProjects\MyComposeApp` 拷贝而来；原模板工程已按要求删除；2026-12-21 工程整体迁至 D 盘 `D:\Project\Test1`，C 盘旧工程副本已删除） |
+| JDK | Android Studio 自带 JBR（OpenJDK 21.0.10），`JAVA_HOME='D:\Software\Android Studio\jbr'`；**注意 PATH 上的默认 java 是 JDK 1.8，不能用于 Gradle** |
+| Android SDK | `C:\Users\xhly9\AppData\Local\Android\Sdk`；本轮新装 `cmdline-tools;latest`（commandlinetools-win-11076708）、`platforms;android-35`、`build-tools;35.0.0`（`androidx.core:core-ktx:1.15.0` 要求 compileSdk 35） |
+| Gradle | 8.9（`gradle-wrapper.properties` 已生成，`validateDistributionUrl=false`，因 wrapper 生成时校验发行版 URL 失败用了 `--no-validate-url`）；本机 `~/.gradle` 已有 8.9 发行版与大部分依赖缓存 |
+| 复现命令（Windows PowerShell） | `$env:JAVA_HOME='D:\Software\Android Studio\jbr'; cd <工程根>; .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain` |
+| 结果 | `BUILD SUCCESSFUL`；单测 **26/26 passed**（0 failed / 0 skipped）；产物 `app/build/outputs/apk/debug/app-debug.apk`（12,860,900 字节），仓库另存一份 `dist/app-debug.apk` |
+| 机器专属文件 | `android/local.properties`（`sdk.dir=...`）只在构建机存在，不入库；换机器在 Android Studio 打开工程会自动生成 |
+
+**给别人/别的机器怎么跑**：
+1. 用 Android Studio（Ladybug 2024.2+，自带 JDK 17+）直接 `Open` 仓库里的 `android/` 目录，等 Sync 完成后 Run；或
+2. 命令行：装 JDK 17+、Android SDK（`platforms;android-35` + `build-tools;35.0.0`），在 `android/` 下建一个 `local.properties` 写 `sdk.dir=<你的 SDK 路径>`，然后 `./gradlew :app:assembleDebug`（Linux/macOS）或 `gradlew.bat :app:assembleDebug`（Windows）。
+3. 真机安装：`adb install -r dist/app-debug.apk`（或把 APK 传到手机直接安装，需允许「安装未知来源应用」）。
+4. 首次打开 → 底部「设置」→ 填服务器地址（模拟器用 `http://10.0.2.2:8000`；真机填电脑局域网 IP 如 `http://192.168.1.10:8000`，手机与电脑同一 Wi-Fi）+ API Token → 「测试连接」显示成功 → 回首页。
+
+**实现时踩到的编译问题（后来者注意）**：
+- `Text(...)`  composable **没有** `fontFeatureSettings` 参数（那是 `TextStyle` 的属性），传了会报 "None of the following candidates is applicable"；已全部移除，等宽数字样式如需恢复请用 `style = TextStyle(fontFeatureSettings = "tnum")`。
+- `AppError` 必须是 `Throwable` 子类（`sealed class AppError(message: String?) : Exception(message)`）才能被 `throw` 和 `catch (e: AppError)`；写成 `sealed interface` 编译不过。
+- Kotlin 委托属性（`val state by ...`）在 `when` 分支里做 smart cast 会报错，先把 `state.xxx` 取到局部 `val` 再用。
+- Retrofit 接口里的 DTO 名称要和 `Dtos.kt` 完全一致（`OverviewOutDto` / `AssetDetailOutDto` / `AssetSearchOutDto` / `HoldingMutationOutDto` / `MarketStatusOutDto` / `PortfolioOutDto` / `PortfolioListOutDto` / `PortfolioSummaryOutDto` / `SnapshotListOutDto` / `SnapshotPointOutDto`），没有 `XxxDto` 简写别名。
+- `parsePositiveDecimal` 正则 `^\d{1,12}(\.\d{1,6})?$`：整数最多 12 位，所以 `1000000000000`（13 位）不合法，上限是 `999999999999.999999`。
+
+### 12.1 真机联调：不依赖电脑局域网的测试方式
+
+App 的「服务器地址」就是一个普通 URL（`normalizeBaseUrl` 支持 `http://` 和 `https://`，Manifest 已放行明文 + 系统信任 HTTPS 证书），所以**只要后端有一个手机能访问到的地址**即可，不要求手机和电脑在同一 Wi-Fi：
+
+| 方式 | 做法 | 适用 / 注意 |
+| :--- | :--- | :--- |
+| **A. 公网隧道（推荐，零局域网、零电脑依赖）** | 在后端所在 Linux 机器（云主机 / 任意有公网的 Linux、macOS、WSL）上：后端 `uvicorn app.main:app --host 127.0.0.1 --port 8000` 跑起来后执行 `backend/scripts/public_tunnel.sh start`，脚本用 SSH 反向隧道（`ssh -R 80:localhost:8000 nokey@localhost.run`）拿回一个 `https://<随机>.app.lhr.life` 公网地址并打印出来。手机设置页填这个地址 + API Token。 | 手机 4G/5G 或任意 Wi-Fi 都能测；免费隧道无 SLA、域名可能轮换/断线，断了重新 `start` 拿新地址填进设置页即可。也可换 `cloudflared tunnel --url http://127.0.0.1:8000 --no-autoupdate`（部分网络下 Cloudflare 快速隧道会返回 502，此时用脚本的 SSH 隧道）。**注意 Token 等同于访问口令，别把地址+Token 发给别人；测完可停止隧道。** |
+| **B. USB 线 + adb reverse（不用 Wi-Fi，但需要插着电脑）** | 手机开「开发者选项 → USB 调试」，USB 连电脑；电脑上后端跑在 8000 端口，然后 `adb reverse tcp:8000 tcp:8000`；App 设置页服务器地址填 `http://127.0.0.1:8000`。 | 完全不经过局域网/路由器；但依赖电脑和 USB 线，且后端必须在电脑上运行。`adb` 在 `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`。 |
+| **C. 正式方案：后端部署到公网服务器** | 用 `backend/docker-compose.yml`（FastAPI + PostgreSQL + Redis）部署到有公网 IP/域名的 VPS，前置 Nginx + HTTPS 证书，设置强随机 `API_TOKEN` 与关闭 `/docs`。App 设置页填 `https://你的域名` + Token。 | 长期使用、不依赖任何开发机；需要一台云服务器和域名（可选）。 |
+
+操作步骤（以方式 A 为例）：
+1. 服务端确认：`curl https://<公网地址>/healthz` 返回 `{"status":"ok"}`；`curl -H "Authorization: Bearer <token>" https://<公网地址>/api/v1/market/status` 返回汇率与市场状态。
+2. 手机安装 `dist/app-debug.apk` → 首次启动在首页引导里点「去设置」（或底部「设置」）→ 服务器地址填 `https://<公网地址>`，API Token 填后端 `API_TOKEN` → 点「测试连接」→ 显示「连接成功」→ 回首页。若提示「服务器可达，但 Token 无效或未填写」说明地址通、Token 不对。
+3. 空库首次打开是空态：先到「组合」点「＋」新建组合（基准币种 CNY 或 USD 都行），再在首页点「+ 添加持仓」搜索标的录入（A 股：代码/中文名/拼音首字母，如 `600519`、`茅台`、`gzmt`；美股：`NVDA`、`QQQ`）。
+
+## 13. 里程碑与工作量
+
+| 阶段 | 内容 | 产出文件 |
+| :--- | :--- | :--- |
+| M1 骨架 + 网络 + 设置 + 首页只读 | Gradle 配置、主题、导航、`core/network`、`data` 全部、设置页（含测试连接）、首页（全部资产 + 单组合、下拉刷新、缓存回退、轮询） | ~22 个 kt + 3 个构建文件 |
+| M2 体检 Tab + 快照曲线 | `ScoreRing`、`WarningCard`、`DonutChart`、`SnapshotChartCard`、`LineChart` | ~7 个 kt |
+| M3 持仓与组合 CRUD | 添加持仓页（防抖搜索）、持仓详情（改/删/改行业）、组合管理（新建/改名/删除） | ~6 个 kt |
+| M4 打磨与测试 | 空态/错误态/引导态补齐、Snackbar 文案、单测 6 个文件、Accessibility contentDescription | 测试文件 |
+
+## 14. 给实现 AI 的 10 条不变量（Android 版）
+
+1. 金额/数量/权重/百分比/汇率：DTO 是 `String`，领域是 `BigDecimal`，**任何地方都不许 `toDouble()` 参与展示或计算**（唯一例外：Canvas 画弧/画线的坐标归一化）。
+2. 今日盈亏：`TodayPnlLines` 逐市场渲染，**不加总、不平均、不改币种**；折算值只出现在 `amount_display` 的 `≈` 小字里。
+3. 后端返回什么就展示什么：客户端**不重算** total、权重、pnl、健康分；只做格式化与着色。
+4. 红 = 涨、绿 = 跌是**默认**（与设计稿一致），设置里可切「绿涨红跌」；颜色只能从 `theme/Color.kt` 取。
+5. `POST /portfolios/{id}/holdings` 是**合并**语义、不幂等：提交按钮 loading 期间必须禁用，防抖 300ms 搜索也不能触发提交。
+6. `refresh` 类接口（`POST .../refresh`、`POST /market/refresh`）只用于**用户主动下拉/按钮**；自动轮询只调 GET。
+7. 写操作成功后必须让受影响缓存失效或覆盖；切换服务器地址必须清空全部缓存与内存态。
+8. 筛选条「全部资产」走 `overview`（`holdings[].id` 为 null，只读）；单组合走 `summary`（可编辑）。不要把两者字段混用。
+9. 401 → `AuthEventBus` → 设置页 + 一次 Snackbar；不要弹全局阻塞弹窗。
+10. 改任何接口/字段前先看 `docs/openapi.json` 与 `docs/05-接口契约.md` §6 的契约变更规则；后端若加字段，客户端的 `ignoreUnknownKeys = true` 不会崩，但新字段要出现在 UI 必须同步更新 `Dtos.kt` 与 `DtoMappers.kt`。
+
+## 15. 与后端契约/原方案的差异备忘
+
+- 原方案提到 Android 端 SSE（AI 报告流式）→ **V1 无 AI 报告，客户端没有任何 SSE/WebSocket**，全部是普通 REST + 客户端轮询。
+- 后端 `GET /portfolios/overview` 同时返回 `portfolios[]` 简要汇总，所以筛选条 chips 不需要单独调 `GET /portfolios`（该接口保留，客户端仅在需要时可用）。
+- 后端没有「恢复自动行业分类」接口，客户端的行业修正只做「设置成某个字符串」，没有重置按钮。
+- 后端 `POST /portfolios/{id}/snapshots` 生成的是**今天**的快照且用当日已缓存/最新价，客户端「立即记录今日快照」按钮不传任何参数。
+- `docs/04-数据模型.md` 的 6 张表是服务端表；客户端本地只有 `cached_payload` 一张表，不存业务主数据、不做离线写入队列。
+
+## 16. 实现落地记录（as-built，2026-12-21）
+
+本节记录最终代码与上文设计稿的**有意偏差 / 落地细节**，以代码为准。
+
+### 16.1 依赖与构建配置（实际采用）
+
+| 项 | 实际值 |
+| :--- | :--- |
+| 插件 | AGP 8.7.3、Kotlin 2.0.21、KSP 2.0.21-1.0.28、Hilt 2.52、kotlinx.serialization 插件 |
+| Compose | BOM 2024.12.01（material3 1.3.1，`PullToRefreshBox` 需 `@OptIn(ExperimentalMaterial3Api::class)`）、activity-compose 1.9.3、navigation-compose 2.8.5、lifecycle 2.8.7（runtime-compose / viewmodel-compose / runtime-compose `collectAsStateWithLifecycle`）、material-icons（core 图标集，未用 extended） |
+| 数据 | Retrofit 2.11.0 + `com.squareup.retrofit2:converter-kotlinx-serialization:2.11.0`（`asConverterFactory`）、OkHttp 4.12.0 + logging-interceptor、kotlinx-serialization-json 1.7.3、coroutines 1.9.0、datastore-preferences 1.1.1、Room 2.6.1（KSP）、security-crypto 1.1.0-alpha06、core-ktx 1.15.0 |
+| 测试 | junit 4.13.2、kotlinx-coroutines-test 1.9.0 |
+| SDK / 编译 | compileSdk 35 / targetSdk 35 / minSdk 26；`jvmTarget = 17`；`buildFeatures { compose = true; buildConfig = true }`；`testOptions.unitTests.isReturnDefaultValues = true`；`packaging.resources.excludes += META-INF/{AL2.0,LGPL2.1}` |
+| Json | `Json { ignoreUnknownKeys = true; coerceInputValues = true }`（未用实验性 `explicitNulls`） |
+| 应用标识 | applicationId / namespace `com.pfapp.portfolio`；app_name「我的组合」；versionName "1.0.0"（`BuildConfig.VERSION_NAME` 在设置页「关于」展示） |
+
+### 16.2 与设计稿的结构差异
+
+- **DI**：设计稿的 `di/AppModule|NetworkModule|DatabaseModule|RepositoryModule` 合并为 `core/di/DiModules.kt` 一个文件；`@IoDispatcher` 限定符定义在 `data/local/Cache.kt`。
+- **事件总线**：`core/event/EventBus.kt` 一个文件放 `AuthEventBus`（暴露 `events: SharedFlow<Unit>` + `notifyUnauthorized()`，2 秒内去重）与 `DataChangeBus`（写操作/清缓存后通知首页与体检静默重载）。
+- **错误模型**：`core/network/AppError.kt` 一个文件含 `AppError`（`sealed class ... : Exception`）、`userMessage()`、`ErrorMapper`（401→Unauthorized；404→NotFound；422→Validation，解析 FastAPI `detail` 数组并拼 `field: msg`；其余→Server；`IOException`→Network；其他→Unknown）。
+- **网络**：`core/network/RuntimeConfig.kt` 一个文件含 `RuntimeConfig`、`DynamicBaseUrlInterceptor`、`AuthInterceptor`（`/healthz` 不带 Token）与 `normalizeBaseUrl(raw): String?`（用户可只填 `192.168.1.10:8000`，自动补 `http://` 与末尾 `/`）。Retrofit 的 baseUrl 固定占位 `http://localhost/`，真实地址运行时由拦截器重写 scheme/host/port。
+- **Room 缓存**：`data/local/Cache.kt` 一个文件；单表 `cached_payload(cacheKey PK, payload, savedAt)`，`PayloadCache` 负责 JSON 序列化存取。缓存键：`overview:{currency}`、`summary:{portfolioId}:{currency}`、`portfolios:{currency}`。`PortfolioRepositoryImpl` 的 `overview()/summary()` 网络失败时回退缓存（`Cached(fromCache=true, savedAt=...)`），**401 不回退直接抛**；网络成功同时把 `overview.portfolios` 写入 `portfolios:{currency}`；写操作成功后 `deleteByPrefix` 失效相关键；`create/update/deletePortfolio` 失效 `summary:{id}:`、`overview:`、`portfolios:`。
+- **UI 组件**：设计稿的分散组件合并到三个文件：`Components.kt`（MarketBadge / PnLText / StatusChip / FilterPill / SegmentedTabs / AppCard / PageHeader / SectionTitle / EmptyState / Banner / ErrorFull / ConfirmDialog / InfoRow / StaleTag / formatClock）、`Charts.kt`（DonutChart / AllocationLegend，Canvas 自绘）、`LineChart.kt`（SnapshotLineChart，Canvas 自绘 + 点选 tooltip）。
+- **二次确认对话框**：`ConfirmDialog` 在 `Components.kt` 内；删除持仓/删除组合使用它。
+- **页面命名**：`holdingadd/AddHoldingScreen.kt`（不是 Sheet，是独立路由页）、`portfolio/PortfolioManageScreen.kt`、`holdingdetail/HoldingDetailScreen.kt`、`asset/AssetDetailScreen.kt`、`settings/SettingsScreen.kt`、`aidiagnosis/AiDiagnosisPlaceholderScreen.kt`。
+- **导航**（`navigation/Routes.kt` + `AppNavHost.kt`）：
+  - 四个 Tab 路由：`home` / `health` / `ai` / `settings`；底部 `NavigationBar` 只在四个 Tab 路由显示（二级页隐藏）。Tab 切换：`popUpTo(graph.findStartDestination().id){saveState=true}; launchSingleTop=true; restoreState=true`。
+  - 二级页：`addHolding?portfolioId={portfolioId}`（nullable String，默认 null）、`holding/{portfolioId}/{holdingId}`、`asset/{symbolKey}`、`portfolio/manage?portfolioId={portfolioId}`（nullable，默认 null，null 表示新建）。参数用 `Uri.encode` 编码。
+  - 二级页操作成功 → `previousBackStackEntry.savedStateHandle.set("data_changed", true)` 与 `set("toast", "...")` → `popBackStack()`；首页 `HomeScreen` 通过 `entry.savedStateHandle.getStateFlow(...)` 收 flag，展示 Snackbar 并 `onEventsConsumed()` 清掉。
+  - 401：`AppViewModel` 暴露 `authEventBus.events` → `PortfolioAppRoot` 的 `LaunchedEffect` 收到后 `navigate(settings)`（tab 方式）+ Snackbar「登录已失效，请重新填写 Token」。
+- **HomeScreen 签名**：`HomeScreen(onOpenSettings, onOpenAddHolding:(String)->Unit, onOpenManagePortfolios:(String?)->Unit, onOpenHolding:(String,String)->Unit, onOpenAsset:(String)->Unit, dataChanged:Boolean, toastMessage:String?, onEventsConsumed:()->Unit, modifier, vm)`；`HomeViewModel` 另外提供 `onScreenShown()`（从二级页回来时静默刷新）与 `pollOnce()`（30s 前台轮询，只调 GET overview/summary）。
+- **HealthScreen 签名**：`HealthScreen(onOpenSettings, modifier, vm)`；`HealthViewModel` 提供 `onScreenShown()`、`selectPortfolio(id)`、`selectDays(days)`（30/90/180）、`recordSnapshot()`（`POST snapshots` 后重拉列表）、`refresh()`（`POST refresh`）、`pollOnce()`。
+- **设置 → 主题联动**：`MainActivity` 注入 `SettingsRepository`，`PortfolioTheme(redUpGreenDown = settings.redUpGreenDown)` 包住 `PortfolioAppRoot()`，配色切换即时生效（`LocalPnlColors` 通过 `staticCompositionLocalOf` 下发，所有 PnL 文本用 `LocalPnlColors.current.colorFor(value)` 或 `PnLText`）。
+- **添加持仓**（`AddHoldingViewModel`）：`start(preferredPortfolioId)` 取 `portfolios(currency) ?: overview(currency).data.portfolios` 并读 `cachedSummary` 的 holdings 得 `existingSymbolKeys` → 选中已在持仓里的标的时提示「当前组合已持有该标的：再次添加会合并数量，并按加权平均重算成本价」；搜索 `queryFlow.debounce(300).distinctUntilChanged().collectLatest`；`submit()` 在 `submitting` 时忽略重复点击，成功回调 `onSuccess(merged: Boolean)` → toast「已合并到现有持仓」/「已添加持仓」。
+- **持仓详情**（`HoldingDetailViewModel`）：`SavedStateHandle` 取 `portfolioId`/`holdingId`；先 `cachedSummary ?: summary` 找持仓，再 `assetRepository.detail(symbolKey)` 补充行业/行情时间/来源；`updateHolding(quantity?, avgCost?, onDone)` 仅提交有改动的字段（null=不改），成功后重拉 summary；`deleteHolding(onDeleted)`；`updateSector(sector, onDone)` 调 `PATCH /assets/{symbolKey}` 并更新 detail（行业来源为 `manual` 时 UI 标「（手动修正）」）。
+- **资产管理页**（`AssetDetailViewModel`）：用于「全部资产」视图里 `id=null` 的合并持仓——只读 + 「修改行业分类」；不提供改数量/成本（提示用户到具体组合里的持仓详情修改）。
+- **组合管理**（`PortfolioViewModel`）：`portfolioId` 为空=新建（默认基准币种 CNY）；非空=编辑（从 `portfolios(currency)` 预填）；名称 trim 后 1..64 字符；删除前 `ConfirmDialog` 警告「将同时删除该组合的全部持仓与历史快照，且不可恢复」，删除成功后若 `settings.selectedPortfolioId == id` 则置空。
+- **设置**（`SettingsViewModel`）：保存/测试连接前先 `persistConnection()`：`normalizeBaseUrl` 校验 → `setBaseUrl`（地址变化则 `portfolioRepository.invalidateAll()`）→ 若 token 输入框非空则保存并清空输入框；测试连接 = 保存连接 + `marketRepository.healthz()` + `marketRepository.status()`（401 → 「服务器可达，但 Token 无效或未填写」；网络失败 → 「无法连接服务器，请检查地址与网络」）；「立即刷新全部行情」→ `POST /market/refresh`（`refreshAll(null)`）→ 失效缓存 + `DataChangeBus.notifyChanged()` → Snackbar「已刷新 N 个标的」；「清除本地缓存」→ `invalidateAll()` + 通知刷新。
+- **AI 诊断 Tab**：`AiDiagnosisPlaceholderScreen(onOpenHealth)` 静态占位页（文案：第一版暂不提供，后续版本将基于组合结构/集中度/资产配置生成诊断建议，不构成投资建议；按钮「先看看组合体检」）。
+
+### 16.3 数据层实现要点（给改接口的人）
+
+- `PortfolioRepositoryImpl.call { }`：捕获 `Throwable` → `ErrorMapper.from(t, json)` → 若 `Unauthorized` 则 `authEventBus.notifyUnauthorized()` → `throw e`；其余 Repository 的私有 helper `apiCall` 同逻辑（`AssetAndMarketRepositories.kt`）。
+- `PortfolioRepository.refreshOverview(currency)` 返回 `Pair<Cached<Overview>, MarketRefreshResult>`（先 `POST /market/refresh`，再 `GET /portfolios/overview`）；`refreshSummary(portfolioId,currency)` 调 `POST /portfolios/{id}/refresh?currency=` 并写回缓存。`cachedSummary` / `portfolios` 为同步读 Room 缓存的挂起函数（不触网）。
+- `MarketRepository.healthz()` 调 `GET healthz`；`status()` 调 `GET /api/v1/market/status` → `MarketStatusSnapshot`；`refreshAll(portfolioId: String? = null)` 调 `POST /api/v1/market/refresh`（body `{}` 或 `{portfolio_id}`）。
+- 所有 DTO 数值字段均为 `String`，`DtoMappers` 统一 `toBigDecimalOrNull()`（缺失/空为 null，`dec()` 缺省 `BigDecimal.ZERO`）；时间用 `OffsetDateTime.parse(...).toInstant()`，失败回退 `Instant.parse`，再失败为 null。
+
+### 16.4 已知待办（Android 侧）
+
+1. 尚未在真机/模拟器上做 UI 手测（本轮只完成编译 + JVM 单测）；首次真机联调重点看：主题跟随系统暗色（当前 `PortfolioTheme` 固定浅色）、软键盘遮挡、长列表滚动性能。
+2. 规划中的 `PortfolioApiTest`（MockWebServer 校验 Authorization 头/路径编码/DynamicBaseUrl 重写）与 `HomeViewModelTest`/`HealthViewModelTest`（假 Repository + 协程测试）未写，列入 V1.1。
+3. 未做深色模式、未做 App 图标定制（目前用系统默认图标）、未做 R8 混淆（release 默认不混淆）。
+4. `HomeScreen`/`HealthScreen` 的前台轮询写在 `LaunchedEffect` + `lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED)` 内：`while (isActive) { delay(30_000); vm.pollOnce() }`；`pollOnce()` 自己判断是否盘中/是否有 loading 再决定调哪个 GET，App 退到后台（< STARTED）自动暂停——未引入 WorkManager。

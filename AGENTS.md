@@ -1,0 +1,119 @@
+# AGENTS.md — 给 AI 协作者的入口
+
+本仓库是「跨市场投资组合管理 App（A 股 + 美股）」的代码仓。**先读本文件，再按 §5 的索引去读对应文档。**
+当前后端可用（`backend/`，Python FastAPI，V1.0）；**Android 客户端（`android/`，Kotlin 2.0 + Compose + Hilt + Retrofit + Room）已全部实现，并在用户本机 Windows 上编译通过、26 个 JVM 单测全绿、产出 debug APK（`dist/app-debug.apk`）**。
+
+## 1. 30 秒了解
+
+- **做什么**：给个人投资者管理 A 股 + 美股多个组合；按汇率折算总资产；确定性计算健康分与红灯/黄灯预警；每日快照。
+- **不做什么（用户已明确拍板，别自作主张加回来）**：单只债券模型、AI 诊断报告（含 `ai_reports` 表、SSE、BYOK）、把今日盈亏跨市场合并成一个数。
+- **技术栈**：Python 3.12 / FastAPI / SQLAlchemy 2.0 async / SQLite（本地默认）或 PostgreSQL 16（生产）/ Redis（可选，默认进程内 TTL 缓存）/ APScheduler（进程内）/ httpx / pytest。
+- **外部数据源（只有后端能访问）**：腾讯行情 `qt.gtimg.cn`（A 股 + 美股批量报价，唯一主源）、腾讯 SmartBox `smartbox.gtimg.cn`（搜索联想）、Frankfurter `api.frankfurter.dev`（USD/CNY 日频汇率）、Finnhub（可选，美股兜底，需 `FINNHUB_API_KEY`）。
+- **状态**：后端 v1.0.0，38 个 pytest 全绿，真实行情端到端跑通（3 组合 7 持仓）。`docs/openapi.json` 为最新契约。
+- **Android 端状态**：v1.0.0 代码完成（42 个 Kotlin 主源文件 ≈5800 行 + 3 个测试类），`:app:assembleDebug` 成功、`:app:testDebugUnitTest` 26/26 通过；包名 `com.pfapp.portfolio`，应用名「我的组合」，minSdk 26 / compileSdk & targetSdk 35 / jvmTarget 17；尚未做真机 UI 手测。
+
+## 2. 常用命令（都在 `backend/` 下执行）
+
+```bash
+pip install -r requirements.txt                                  # 依赖
+pytest -q                                                        # 38 个测试，不触网（假 provider），约 1s
+uvicorn app.main:app --port 8000                                 # 起服务；默认 SQLite：backend/data/portfolio.db
+API_TOKEN=demo-token uvicorn app.main:app --port 8000            # 本地演示用 token
+python scripts/demo_flow.py --base-url http://127.0.0.1:8000 --token demo-token   # 真实行情端到端（幂等）
+curl -s http://127.0.0.1:8000/openapi.json -o ../docs/openapi.json               # 改了接口后重导契约
+```
+
+- 停止本地服务：`for p in $(pgrep -f "[u]vicorn app.main"); do kill $p; done`（不要用 `pkill -f "uvicorn app.main:app"`，会把当前 shell 也杀掉）。
+- 环境里可能没有 venv：创建 `python3 -m venv .venv && source .venv/bin/activate`。
+- `docker compose up -d --build` 用于生产（Postgres + Redis），但本开发环境没有 Docker，未实测。
+
+## 2.1 Android 常用命令（都在 `android/` 下执行）
+
+**本机（Windows，用户电脑）构建**：默认 PATH 上的 java 是 JDK 1.8 不可用，必须先设 `JAVA_HOME` 指向 Android Studio 自带 JBR；Android SDK 在 `C:\Users\xhly9\AppData\Local\Android\Sdk`（已装 android-35 + build-tools 35.0.0），`local.properties` 只在构建机存在（gitignore）。
+
+```powershell
+$env:JAVA_HOME='D:\Software\Android Studio\jbr'
+cd <repo>/android
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain   # 26 tests + debug APK（app/build/outputs/apk/debug/app-debug.apk）
+```
+
+**任意机器（Linux/macOS/Windows）**：装 JDK 17+ 与 Android SDK（`platforms;android-35`、`build-tools;35.0.0`），写 `android/local.properties` 的 `sdk.dir=...`，然后 `./gradlew :app:assembleDebug` 或 `gradlew.bat :app:assembleDebug`；或用 Android Studio（Ladybug 2024.2+）直接 Open `android/` 目录。
+
+- 真机安装与首次配置：`adb install -r dist/app-debug.apk` → 底部「设置」填服务器地址（模拟器 `http://10.0.2.2:8000`；真机 `http://<电脑局域网IP>:8000`）+ API Token → 测试连接。
+- 改 Android 代码前**必读** `docs/07-Android端架构设计.md`（重点 §14 十条不变量 与 §16 实现落地记录）。
+- **真机联调（不依赖电脑局域网）**：后端跑起来后执行 `backend/scripts/public_tunnel.sh start` 拿公网 HTTPS 地址（手机 4G/5G 直连）；详见 `docs/07-Android端架构设计.md` §12.1（还列了 `adb reverse` 与公网服务器部署两种方式）。
+
+## 3. 不可破坏的不变量（改代码前必读）
+
+1. **精度**：金额/价格/股数/汇率/权重一律 `Decimal` + 库内 `NUMERIC(18,6)`，禁止 float；JSON 输出是**字符串**。
+2. **今日盈亏按市场分开**：`today_pnl[]` 里 CN→CNY、US→USD，永不相加；`amount_display` 只是展示折算。
+3. **`symbol_key`** 全局唯一：`CN:600519` / `US:NVDA` / `US:BRK.B`（大写，前缀只有 CN/US）。映射到腾讯代码：`sh/sz + 代码`、`"us" + 大写代码`；**腾讯对美股代码大小写敏感**（`usNVDA` 可以，`usnvda` 不行），已有回归测试锁住。
+4. **外部行情只在服务端拉**，客户端严禁直连；行情源通过 `QuoteProvider` 协议可替换，按列表顺序降级。
+5. **轮询只刷「有持仓 + 该市场处于交易时段」的标的**；休市 0 外部请求。轮询 60s、缓存 TTL 75s、快照 05:35、汇率 06:05（均北京时间）。
+6. **体检规则常量在 `app/services/scoring.py::ScoringConfig`**，改阈值/扣分必须同步改 `tests/test_scoring.py`、`tests/test_compute.py` 与 `docs/03-功能说明.md` §F-11。「其他/未分类、宽基指数、债券」不参与行业集中度（R3）。
+7. **鉴权 = 单用户 Token**（`Authorization: Bearer <API_TOKEN>`，或 `X-API-Token`）；服务端不接受客户端传 `user_id`；所有查询按 `user_id` 过滤。
+8. **计算与 IO 分离**：数学逻辑写成纯函数（`compute_summary`、`merge_views_by_symbol`、`evaluate`、`parse_tencent_response`、`parse_smartbox_response`），新逻辑同样处理；`create_app()` 支持注入假 provider，测试不触网。
+9. **时间戳**：库内和输出统一 UTC；SQLite 读回 naive，用 `portfolio_service.as_utc()` 修正；写入前 `.astimezone(timezone.utc)`。
+10. **契约变更流程**：改 `schemas.py` → `pytest` → 重导 `docs/openapi.json` → 更新 `docs/03-功能说明.md` 与 `docs/05-接口契约.md` → 在 `docs/06-决策与限制.md` 变更日志记一行。
+
+## 4. 目录速览
+
+```
+portfolio-app/
+├── AGENTS.md                     ← 本文件（AI 入口）
+├── README.md                     ← 人类快速上手
+├── dist/app-debug.apk            ← 已构建的 Android debug APK（v1.0.0，约 12.9 MB，本地自用）
+├── android/                      ← Android 客户端（Kotlin 2.0 + Compose + Hilt + Retrofit + Room）
+│   ├── app/src/main/java/com/pfapp/portfolio/   core / domain / data / feature / navigation（详见 docs/07 §4）
+│   ├── app/src/test/             ← MoneyFormatterTest / DtoMapperTest / ErrorMapperTest + sample_overview.json（26 用例）
+│   ├── gradlew / gradlew.bat / gradle/wrapper/   ← Gradle 8.9 wrapper（已生成；local.properties 机器专属、不入库）
+│   └── app/build.gradle.kts / gradle/libs.versions.toml
+├── docs/
+│   ├── 01-项目说明.md             ← 定位、范围、技术栈、数据源、口径速览、术语
+│   ├── 02-架构设计.md             ← 分层、数据流、适配层字段表、调度、缓存、部署、扩展指南
+│   ├── 03-功能说明.md             ← F-01 ~ F-17 每个功能的规则/公式/字段/边界 + 页面映射
+│   ├── 04-数据模型.md             ← 6 张表结构、枚举、PG DDL、时间与数值约定
+│   ├── 05-接口契约.md             ← 18 个接口逐条说明、curl 示例、Android 对接清单
+│   ├── 06-决策与限制.md           ← ADR、踩坑记录、已知限制、冒烟清单、V1.1 待办、变更日志
+│   ├── 07-Android端架构设计.md   ← Android 客户端方案稿：技术选型、包结构、页面、数据层、金额规则、构建路径
+│   ├── openapi.json               ← 机器可读契约（字段类型以它为准）
+│   └── sample-overview.json       ← 真实行情 overview 响应样例
+└── backend/
+    ├── app/
+    │   ├── main.py                ← create_app() + lifespan（建表→种子用户→缓存→http→providers→scheduler）
+    │   ├── config.py              ← Settings（.env / 环境变量）
+    │   ├── db.py / models.py / schemas.py / deps.py / cache.py / container.py / api_helpers.py / timeutil.py
+    │   ├── scheduler.py           ← tick_market_refresh(60s) / refresh_fx_job(06:05) / snapshot_job(05:35)
+    │   ├── routers/               ← portfolios.py / holdings.py / assets.py / market.py
+    │   └── services/
+    │       ├── providers/         ← base.py(Quote/协议) tencent.py finnhub.py fx_frankfurter.py
+    │       ├── market_service.py  ← 缓存优先报价、降级链、_persist_quotes、remember_assets、get_fx_usd_cny
+    │       ├── search_service.py  ← parse_smartbox_response + 本地合并排序
+    │       ├── scoring.py         ← ScoringConfig / WeightItem / evaluate（纯函数）
+    │       ├── portfolio_service.py ← compute_summary(纯函数) / build_summary / build_overview / take_snapshot
+    │       └── sector.py          ← classify_sector / guess_asset_type（启发式映射表）
+    ├── tests/                     ← conftest(假源) + test_tencent_parse / test_smartbox_parse / test_scoring /
+    │                                 test_compute / test_api / test_scheduler（共 38 个）
+    ├── scripts/demo_flow.py       ← 真实行情演示脚本
+    ├── requirements.txt / .env.example / Dockerfile / docker-compose.yml / pytest.ini
+    └── data/                      ← 本地 SQLite（gitignore）
+```
+
+## 5. 按任务找文档
+
+| 你要做的事 | 先读 |
+| :--- | :--- |
+| 第一次接触项目 / 想知道范围与边界 | `docs/01-项目说明.md` |
+| 改后端代码 / 加模块 / 换数据源 | `docs/02-架构设计.md`（§4 数据流、§5 适配层、§10 扩展指南） |
+| 实现/验收某个功能、写 Android 页面 | `docs/03-功能说明.md`（含字段字典与页面↔接口对照） |
+| 改表 / 写查询 | `docs/04-数据模型.md` |
+| 联调 / 写客户端网络层 | `docs/05-接口契约.md` + `docs/openapi.json` + `docs/sample-overview.json` |
+| 写/改 Android 代码 | `docs/07-Android端架构设计.md`（先读 §2 技术选型、§4 as-built 文件清单、§7 数据层、§8 金额规则、§14 十条不变量、§16 实现落地记录）；源码在 `android/` |
+| 想知道「为什么是这样」/ 踩过什么坑 | `docs/06-决策与限制.md`（§1 ADR、§2 踩坑、§3 限制、§5 V1.1） |
+| 要上生产 | `docs/06-决策与限制.md` §4 冒烟清单 |
+
+## 6. 当前下一步
+
+- **Android 端已落地并可编译**：源码在 `android/`（单模块 `:app`，包名 `com.pfapp.portfolio`），最近一次验证 `:app:testDebugUnitTest` 26/26 通过、`:app:assembleDebug` 成功（2026-12-21，用户本机 Windows）。实现细节与设计稿的偏差见 `docs/07-Android端架构设计.md` §16；已知待办见 §16.4（真机手测、MockWebServer/ViewModel 单测、深色模式、App 图标、R8）。
+- **云主机（vm）没有 Android SDK / JDK 17，仍然不能编译 Android**；源码修改只能在有 SDK 的机器上验证，改完记得同步回本仓库 `android/`（排除 `build/`、`.gradle/`、`.kotlin/`、`.idea/`、`local.properties`）。
+- 后端 V1.1 待办优先级见 `docs/06-决策与限制.md` §5。

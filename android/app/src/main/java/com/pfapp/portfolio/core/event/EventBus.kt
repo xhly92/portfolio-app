@@ -1,0 +1,35 @@
+package com.pfapp.portfolio.core.event
+
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** 任意接口返回 401 时由 Repository 触发；MainActivity 收到后跳设置页并提示一次 */
+@Singleton
+class AuthEventBus @Inject constructor() {
+    private val _events = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val events: SharedFlow<Unit> = _events.asSharedFlow()
+
+    @Volatile
+    private var lastNotifiedAt = 0L
+
+    fun notifyUnauthorized() {
+        val now = System.currentTimeMillis()
+        if (now - lastNotifiedAt < 2000L) return
+        lastNotifiedAt = now
+        _events.tryEmit(Unit)
+    }
+}
+
+/** 设置页刷新全部行情 / 清缓存后广播，首页与体检页收到后静默重拉 */
+@Singleton
+class DataChangeBus @Inject constructor() {
+    private val _events = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val events: SharedFlow<Unit> = _events.asSharedFlow()
+
+    fun notifyChanged() {
+        _events.tryEmit(Unit)
+    }
+}

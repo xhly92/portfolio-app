@@ -1,0 +1,230 @@
+package com.pfapp.portfolio.data.mapper
+
+import com.pfapp.portfolio.data.api.AllocationItemOutDto
+import com.pfapp.portfolio.data.api.AllocationOutDto
+import com.pfapp.portfolio.data.api.AssetDetailOutDto
+import com.pfapp.portfolio.data.api.AssetSearchItemOutDto
+import com.pfapp.portfolio.data.api.FxDto
+import com.pfapp.portfolio.data.api.HealthOutDto
+import com.pfapp.portfolio.data.api.HoldingViewDto
+import com.pfapp.portfolio.data.api.MarketRefreshOutDto
+import com.pfapp.portfolio.data.api.MarketStatusItemOutDto
+import com.pfapp.portfolio.data.api.MarketStatusOutDto
+import com.pfapp.portfolio.data.api.OverviewOutDto
+import com.pfapp.portfolio.data.api.PortfolioBriefOutDto
+import com.pfapp.portfolio.data.api.PortfolioOutDto
+import com.pfapp.portfolio.data.api.PortfolioSummaryOutDto
+import com.pfapp.portfolio.data.api.SnapshotPointOutDto
+import com.pfapp.portfolio.data.api.TodayPnlOutDto
+import com.pfapp.portfolio.data.api.WarningOutDto
+import com.pfapp.portfolio.domain.model.Allocation
+import com.pfapp.portfolio.domain.model.AllocationSlice
+import com.pfapp.portfolio.domain.model.AssetDetail
+import com.pfapp.portfolio.domain.model.AssetOption
+import com.pfapp.portfolio.domain.model.Fx
+import com.pfapp.portfolio.domain.model.Health
+import com.pfapp.portfolio.domain.model.HoldingBasic
+import com.pfapp.portfolio.domain.model.MarketRefreshResult
+import com.pfapp.portfolio.domain.model.MarketStatus
+import com.pfapp.portfolio.domain.model.MarketStatusSnapshot
+import com.pfapp.portfolio.domain.model.Overview
+import com.pfapp.portfolio.domain.model.PortfolioBrief
+import com.pfapp.portfolio.domain.model.PortfolioInfo
+import com.pfapp.portfolio.domain.model.PortfolioSummary
+import com.pfapp.portfolio.domain.model.SnapshotPoint
+import com.pfapp.portfolio.domain.model.TodayPnl
+import com.pfapp.portfolio.domain.model.Warning
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.OffsetDateTime
+
+private fun String?.dec(): BigDecimal = this?.toBigDecimalOrNull() ?: BigDecimal.ZERO
+
+private fun String?.decOrNull(): BigDecimal? = this?.toBigDecimalOrNull()
+
+private fun String?.instantOrNull(): Instant? {
+    if (this.isNullOrBlank()) return null
+    return runCatching { OffsetDateTime.parse(this).toInstant() }
+        .recoverCatching { Instant.parse(this) }
+        .getOrNull()
+}
+
+// ---------- Fx / 市场 ----------
+
+fun FxDto.toDomain(): Fx = Fx(usdCny = usdCny.dec(), date = date, source = source)
+
+fun MarketStatusItemOutDto.toDomain(): MarketStatus = MarketStatus(market = market, label = label, isOpen = isOpen)
+
+fun MarketStatusOutDto.toDomain(): MarketStatusSnapshot = MarketStatusSnapshot(
+    fx = fx.toDomain(),
+    markets = marketStatus.map { it.toDomain() },
+    serverTime = serverTime.instantOrNull(),
+)
+
+fun MarketRefreshOutDto.toDomain(): MarketRefreshResult = MarketRefreshResult(
+    updated = updated,
+    failed = failed,
+    fxUpdated = fxUpdated,
+)
+
+// ---------- 汇总/体检/分布 ----------
+
+fun TodayPnlOutDto.toDomain(): TodayPnl = TodayPnl(
+    market = market,
+    label = label,
+    currency = currency,
+    amount = amount.dec(),
+    amountDisplay = amountDisplay.dec(),
+    pct = pct.dec(),
+)
+
+fun WarningOutDto.toDomain(): Warning = Warning(
+    code = code,
+    level = level,
+    title = title,
+    message = message,
+    symbols = symbols,
+    deducted = deducted,
+)
+
+fun HealthOutDto.toDomain(): Health = Health(
+    score = score,
+    grade = grade,
+    gradeLabel = gradeLabel,
+    warnings = warnings.map { it.toDomain() },
+)
+
+fun AllocationItemOutDto.toDomain(): AllocationSlice = AllocationSlice(
+    key = key,
+    label = label,
+    weight = weight.dec(),
+    value = value.dec(),
+    isOpen = isOpen,
+)
+
+fun AllocationOutDto.toDomain(): Allocation = Allocation(
+    byAssetType = byAssetType.map { it.toDomain() },
+    byMarket = byMarket.map { it.toDomain() },
+    byCurrency = byCurrency.map { it.toDomain() },
+    bySector = bySector.map { it.toDomain() },
+)
+
+fun HoldingViewDto.toDomain(): HoldingBasic = HoldingBasic(
+    id = id,
+    symbolKey = symbolKey,
+    symbol = symbol,
+    market = market,
+    assetType = assetType,
+    name = name,
+    currency = currency,
+    sector = sector,
+    quantity = quantity.dec(),
+    avgCost = avgCost.dec(),
+    lastPrice = lastPrice.dec(),
+    prevClose = prevClose.decOrNull(),
+    priceTs = priceTs.instantOrNull(),
+    priceSource = priceSource,
+    stale = stale,
+    marketValue = marketValue.dec(),
+    marketValueDisplay = marketValueDisplay.dec(),
+    weight = weight.dec(),
+    pnl = pnl.dec(),
+    pnlDisplay = pnlDisplay.dec(),
+    pnlPct = pnlPct.dec(),
+    todayPnl = todayPnl.decOrNull(),
+    todayPnlPct = todayPnlPct.decOrNull(),
+)
+
+fun PortfolioBriefOutDto.toDomain(): PortfolioBrief = PortfolioBrief(
+    id = id,
+    name = name,
+    baseCurrency = baseCurrency,
+    holdingsCount = holdingsCount,
+    totalValue = totalValue.dec(),
+    totalCost = totalCost.dec(),
+    totalPnl = totalPnl.dec(),
+    totalPnlPct = totalPnlPct.dec(),
+    todayPnl = todayPnl.map { it.toDomain() },
+    healthScore = healthScore,
+    healthGrade = healthGrade,
+)
+
+fun PortfolioOutDto.toDomain(): PortfolioInfo = PortfolioInfo(
+    id = id,
+    name = name,
+    baseCurrency = baseCurrency,
+    createdAt = createdAt.instantOrNull(),
+)
+
+fun OverviewOutDto.toDomain(): Overview = Overview(
+    displayCurrency = displayCurrency,
+    fx = fx.toDomain(),
+    marketStatus = marketStatus.map { it.toDomain() },
+    totalValue = totalValue.dec(),
+    totalCost = totalCost.dec(),
+    totalPnl = totalPnl.dec(),
+    totalPnlPct = totalPnlPct.dec(),
+    todayPnl = todayPnl.map { it.toDomain() },
+    health = health.toDomain(),
+    allocation = allocation.toDomain(),
+    holdings = holdings.map { it.toDomain() },
+    portfolios = portfolios.map { it.toDomain() },
+    generatedAt = generatedAt.instantOrNull(),
+)
+
+fun PortfolioSummaryOutDto.toDomain(): PortfolioSummary = PortfolioSummary(
+    portfolio = portfolio.toDomain(),
+    displayCurrency = displayCurrency,
+    fx = fx.toDomain(),
+    marketStatus = marketStatus.map { it.toDomain() },
+    totalValue = totalValue.dec(),
+    totalCost = totalCost.dec(),
+    totalPnl = totalPnl.dec(),
+    totalPnlPct = totalPnlPct.dec(),
+    todayPnl = todayPnl.map { it.toDomain() },
+    health = health.toDomain(),
+    allocation = allocation.toDomain(),
+    holdings = holdings.map { it.toDomain() },
+    generatedAt = generatedAt.instantOrNull(),
+)
+
+// ---------- 快照 / 标的 ----------
+
+fun SnapshotPointOutDto.toDomain(): SnapshotPoint = SnapshotPoint(
+    date = date,
+    totalValue = totalValue.dec(),
+    totalCost = totalCost.dec(),
+    pnl = pnl.dec(),
+    pnlPct = pnlPct.dec(),
+)
+
+fun AssetSearchItemOutDto.toDomain(): AssetOption = AssetOption(
+    symbolKey = symbolKey,
+    symbol = symbol,
+    market = market,
+    assetType = assetType,
+    name = name,
+    pinyin = pinyin,
+    currency = currency,
+    lastPrice = lastPrice.decOrNull(),
+    prevClose = prevClose.decOrNull(),
+    pctChg = pctChg.decOrNull(),
+)
+
+fun AssetDetailOutDto.toDomain(): AssetDetail = AssetDetail(
+    symbolKey = symbolKey,
+    symbol = symbol,
+    market = market,
+    assetType = assetType,
+    name = name,
+    pinyin = pinyin,
+    currency = currency,
+    sector = sector,
+    sectorSource = sectorSource,
+    lastPrice = lastPrice.decOrNull(),
+    prevClose = prevClose.decOrNull(),
+    pctChg = pctChg.decOrNull(),
+    priceTs = priceTs.instantOrNull(),
+    priceSource = priceSource,
+    stale = stale,
+)

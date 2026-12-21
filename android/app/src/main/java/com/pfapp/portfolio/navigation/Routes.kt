@@ -1,0 +1,28 @@
+package com.pfapp.portfolio.navigation
+
+import android.net.Uri
+
+object Routes {
+    const val HOME = "home"
+    const val HEALTH = "health"
+    const val AI = "ai"
+    const val SETTINGS = "settings"
+
+    const val ADD_HOLDING_PATTERN = "addHolding?portfolioId={portfolioId}"
+    const val HOLDING_DETAIL_PATTERN = "holding/{portfolioId}/{holdingId}"
+    const val ASSET_DETAIL_PATTERN = "asset/{symbolKey}"
+    const val PORTFOLIO_MANAGE_PATTERN = "portfolio/manage?portfolioId={portfolioId}"
+
+    val bottomTabRoutes = setOf(HOME, HEALTH, AI, SETTINGS)
+
+    fun addHolding(portfolioId: String?): String =
+        if (portfolioId.isNullOrBlank()) "addHolding" else "addHolding?portfolioId=${Uri.encode(portfolioId)}"
+
+    fun holdingDetail(portfolioId: String, holdingId: String): String =
+        "holding/${Uri.encode(portfolioId)}/${Uri.encode(holdingId)}"
+
+    fun assetDetail(symbolKey: String): String = "asset/${Uri.encode(symbolKey)}"
+
+    fun portfolioManage(portfolioId: String?): String =
+        if (portfolioId.isNullOrBlank()) "portfolio/manage" else "portfolio/manage?portfolioId=${Uri.encode(portfolioId)}"
+}

@@ -1,0 +1,96 @@
+{
+  "display_currency": "USD",
+  "fx": {"usd_cny": "7.24", "date": "2026-12-18", "source": "test"},
+  "market_status": [
+    {"market": "CN", "label": "A股", "is_open": false},
+    {"market": "US", "label": "美股", "is_open": true}
+  ],
+  "total_value": "74384.20",
+  "total_cost": "59829.52",
+  "total_pnl": "14554.68",
+  "total_pnl_pct": "24.33",
+  "today_pnl": [
+    {"market": "CN", "label": "A股", "currency": "CNY", "amount": "3004.00", "amount_display": "448.10", "pct": "2.02"},
+    {"market": "US", "label": "美股", "currency": "USD", "amount": "922.28", "amount_display": "922.28", "pct": "1.81"}
+  ],
+  "health": {
+    "score": 70,
+    "grade": "B",
+    "grade_label": "良好",
+    "warnings": [
+      {"code": "CONCENTRATION", "level": "yellow", "title": "单一持仓集中", "message": "600519 占比 30.41%，超过 25%", "symbols": ["600519"], "deducted": 12},
+      {"code": "CONCENTRATION", "level": "yellow", "title": "单一持仓集中", "message": "NVDA 占比 28.48%，超过 25%", "symbols": ["NVDA"], "deducted": 10},
+      {"code": "DEFENSIVE", "level": "yellow", "title": "防御资产不足", "message": "债券类资产占比偏低", "symbols": [], "deducted": 8}
+    ]
+  },
+  "allocation": {
+    "by_asset_type": [
+      {"key": "ETF", "label": "ETF", "weight": "41.11", "value": "30580.60"},
+      {"key": "STOCK", "label": "股票", "weight": "58.89", "value": "43803.60"}
+    ],
+    "by_market": [
+      {"key": "US", "label": "美股", "weight": "69.59", "value": "51763.60"},
+      {"key": "CN", "label": "A股", "weight": "30.41", "value": "22620.60"}
+    ],
+    "by_currency": [
+      {"key": "USD", "label": "美元", "weight": "69.59", "value": "51763.60"},
+      {"key": "CNY", "label": "人民币", "weight": "30.41", "value": "22620.60"}
+    ],
+    "by_sector": [
+      {"key": "broad_index", "label": "宽基指数", "weight": "34.63", "value": "25760.00"},
+      {"key": "consumer", "label": "消费", "weight": "30.41", "value": "22620.60"},
+      {"key": "tech", "label": "科技", "weight": "28.48", "value": "21183.60"},
+      {"key": "bond", "label": "债券", "weight": "6.48", "value": "4820.00"}
+    ]
+  },
+  "holdings": [
+    {
+      "id": "h-qqq", "symbol_key": "US:QQQ", "symbol": "QQQ", "market": "US", "asset_type": "ETF",
+      "name": "Invesco QQQ ETF", "currency": "USD", "sector": "宽基指数",
+      "quantity": "50", "avg_cost": "380.00", "last_price": "515.20", "prev_close": "510.00",
+      "price_ts": "2026-12-18T15:00:00-05:00", "price_source": "stooq", "stale": false,
+      "market_value": "25760.00", "market_value_display": "25760.00", "weight": "34.63",
+      "pnl": "6760.00", "pnl_display": "6760.00", "pnl_pct": "35.58",
+      "today_pnl": "260.00", "today_pnl_pct": "1.02"
+    },
+    {
+      "id": "h-nvda", "symbol_key": "US:NVDA", "symbol": "NVDA", "market": "US", "asset_type": "STOCK",
+      "name": "英伟达", "currency": "USD", "sector": "科技",
+      "quantity": "120", "avg_cost": "110.00", "last_price": "176.53", "prev_close": "174.20",
+      "price_ts": "2026-12-18T15:00:00-05:00", "price_source": "stooq", "stale": false,
+      "market_value": "21183.60", "market_value_display": "21183.60", "weight": "28.48",
+      "pnl": "7983.60", "pnl_display": "7983.60", "pnl_pct": "60.48",
+      "today_pnl": "279.60", "today_pnl_pct": "1.34"
+    },
+    {
+      "id": "h-moutai", "symbol_key": "CN:600519", "symbol": "600519", "market": "CN", "asset_type": "STOCK",
+      "name": "贵州茅台", "currency": "CNY", "sector": "消费",
+      "quantity": "100", "avg_cost": "1300.00", "last_price": "1637.73", "prev_close": "1605.50",
+      "price_ts": "2026-12-18T15:00:00+08:00", "price_source": "tencent", "stale": false,
+      "market_value": "163773.00", "market_value_display": "22620.60", "weight": "30.41",
+      "pnl": "33773.00", "pnl_display": "4664.78", "pnl_pct": "25.98",
+      "today_pnl": "3223.00", "today_pnl_pct": "2.01"
+    },
+    {
+      "id": "h-bond", "symbol_key": "CN:511010", "symbol": "511010", "market": "CN", "asset_type": "ETF",
+      "name": "国债ETF", "currency": "CNY", "sector": "债券",
+      "quantity": "300", "avg_cost": "115.00", "last_price": "116.32", "prev_close": "116.20",
+      "price_ts": "2026-12-18T15:00:00+08:00", "price_source": "tencent", "stale": false,
+      "market_value": "34896.00", "market_value_display": "4820.00", "weight": "6.48",
+      "pnl": "396.00", "pnl_display": "54.70", "pnl_pct": "1.15",
+      "today_pnl": "36.00", "today_pnl_pct": "0.10"
+    }
+  ],
+  "portfolios": [
+    {
+      "id": "p1", "name": "全部资产", "base_currency": "USD", "holdings_count": 4,
+      "total_value": "74384.20", "total_cost": "59829.52", "total_pnl": "14554.68", "total_pnl_pct": "24.33",
+      "today_pnl": [
+        {"market": "CN", "label": "A股", "currency": "CNY", "amount": "3004.00", "amount_display": "448.10", "pct": "2.02"},
+        {"market": "US", "label": "美股", "currency": "USD", "amount": "922.28", "amount_display": "922.28", "pct": "1.81"}
+      ],
+      "health_score": 70, "health_grade": "B"
+    }
+  ],
+  "generated_at": "2026-12-18T15:05:00+08:00"
+}
