@@ -1,6 +1,7 @@
 package com.pfapp.portfolio.core.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,10 +27,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,11 +49,16 @@ import com.pfapp.portfolio.core.ui.theme.BadgeUsBg
 import com.pfapp.portfolio.core.ui.theme.BadgeUsText
 import com.pfapp.portfolio.core.ui.theme.BannerCacheBg
 import com.pfapp.portfolio.core.ui.theme.BannerCacheText
+import com.pfapp.portfolio.core.ui.theme.CardBorder
 import com.pfapp.portfolio.core.ui.theme.ChipDark
 import com.pfapp.portfolio.core.ui.theme.ChipLightBg
+import com.pfapp.portfolio.core.ui.theme.ErrorBg
 import com.pfapp.portfolio.core.ui.theme.ErrorRed
+import com.pfapp.portfolio.core.ui.theme.LocalAppColors
 import com.pfapp.portfolio.core.ui.theme.LocalPnlColors
+import com.pfapp.portfolio.core.ui.theme.OnChipDark
 import com.pfapp.portfolio.core.ui.theme.PrimaryBlue
+import com.pfapp.portfolio.core.ui.theme.SurfaceWhite
 import com.pfapp.portfolio.core.ui.theme.TextOnDarkMuted
 import com.pfapp.portfolio.core.ui.theme.TextPrimary
 import com.pfapp.portfolio.core.ui.theme.TextSecondary
@@ -109,39 +117,57 @@ fun PnLText(
     )
 }
 
-/** 盘中同步中 / 休市中 胶囊 */
+/**
+ * 盘中同步中 / 休市中 胶囊（v1.19.0 白底版）：
+ * 盘中 = 绿点 + 淡绿底 + 淡绿描边 + 深绿文字；
+ * 休市 = 浅灰底 + 极淡描边 + 灰字 + 灰点。
+ */
 @Composable
-fun StatusChip(isOpen: Boolean, onDark: Boolean = false, modifier: Modifier = Modifier) {
-    val bg = if (onDark) Color.White.copy(alpha = 0.10f) else ChipLightBg
-    val textColor = if (onDark) Color(0xFFE6EAF2) else TextSecondary
-    val dotColor = if (isOpen) (if (onDark) Color(0xFF6DE7B5) else com.pfapp.portfolio.core.ui.theme.DownGreen) else TextTertiary
+fun StatusChip(isOpen: Boolean, onDark: Boolean = true, modifier: Modifier = Modifier) {
+    val colors = LocalAppColors.current
+    val bg = if (isOpen) colors.liveDot.copy(alpha = 0.12f) else colors.chipLightBg
+    val border = if (isOpen) colors.liveDot.copy(alpha = 0.26f) else colors.cardBorder
+    val textColor = if (isOpen) colors.textPrimary else colors.textSecondary
+    val dotColor = if (isOpen) colors.liveDot else colors.textTertiary
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(999.dp))
             .background(bg)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .border(1.dp, border, RoundedCornerShape(999.dp))
+            .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+        StatusDot(color = dotColor)
         Spacer(Modifier.width(5.dp))
-        Text(if (isOpen) "盘中同步中" else "休市中", color = textColor, fontSize = 12.sp, maxLines = 1)
+        Text(if (isOpen) "盘中同步中" else "休市中", color = textColor, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
-/** 胶囊筛选条里的一枚 */
+/**
+ * 胶囊筛选条里的一枚（v1.19.0 白底 Coolapk 风格）：
+ * 选中 = 墨黑胶囊 #111827 + 白字 SemiBold；未选中 = 浅灰底 #F3F4F6 + 灰字（强调绿只留给主按钮和 Dock 选中态）。
+ */
 @Composable
 fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = LocalAppColors.current
+    val shape = RoundedCornerShape(999.dp)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) ChipDark else ChipLightBg)
+            .clip(shape)
+            .background(
+                brush = if (selected) SolidColor(colors.chipDark) else SolidColor(colors.chipLightBg),
+                shape = shape,
+            )
+            .glassEdge(cornerRadius = 999.dp, strength = 0.55f)
+            .border(1.dp, Color.Transparent, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            color = if (selected) Color.White else TextPrimary,
-            fontSize = 14.sp,
+            color = if (selected) colors.onChipDark else colors.textSecondary,
+            fontSize = 12.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -157,11 +183,13 @@ fun SegmentedTabs(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = LocalAppColors.current
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(50))
-            .background(ChipLightBg)
+            .background(colors.chipLightBg)
+            .glassEdge(cornerRadius = 999.dp, strength = 0.45f)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -171,14 +199,14 @@ fun SegmentedTabs(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(50))
-                    .background(if (selected) ChipDark else Color.Transparent)
+                    .background(if (selected) colors.chipDark else Color.Transparent)
                     .clickable { onSelect(index) }
                     .padding(vertical = 7.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
-                    color = if (selected) Color.White else TextSecondary,
+                    color = if (selected) colors.onChipDark else colors.textSecondary,
                     fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
@@ -188,20 +216,25 @@ fun SegmentedTabs(
     }
 }
 
-/** 白色圆角卡片容器 */
+/**
+ * 通用卡片容器（v1.19.0 纯白 Coolapk 风格）：委托 [LiquidGlassCard]，
+ * 20dp 圆角 + 纯白底 + 极淡边框 + 轻投影 + 边缘玻璃高光 / 滑动迎光。
+ */
 @Composable
 fun AppCard(
     modifier: Modifier = Modifier,
     corner: Dp = 20.dp,
+    onClick: (() -> Unit)? = null,
+    contentPadding: Dp = 12.dp,
     content: @Composable () -> Unit,
 ) {
-    Surface(
+    LiquidGlassCard(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(corner),
-        color = Color.White,
-        shadowElevation = 0.dp,
+        corner = corner,
+        contentPadding = contentPadding,
+        onClick = onClick,
     ) {
-        Box(Modifier.padding(16.dp)) { content() }
+        content()
     }
 }
 
@@ -227,7 +260,7 @@ fun PageHeader(title: String, modifier: Modifier = Modifier, onBack: (() -> Unit
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier = modifier, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+    Text(text, modifier = modifier, style = com.pfapp.portfolio.core.ui.theme.ObsidianType.SectionTitle, color = TextPrimary)
 }
 
 @Composable
@@ -252,7 +285,7 @@ fun EmptyState(
             Button(
                 onClick = onAction,
                 shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = OnChipDark),
             ) { Text(actionText) }
         }
     }
@@ -266,7 +299,8 @@ fun Banner(message: String, modifier: Modifier = Modifier, isError: Boolean = fa
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (isError) Color(0xFFFDECEA) else BannerCacheBg)
+            .background(if (isError) ErrorBg else BannerCacheBg)
+            .glassEdge(cornerRadius = 12.dp, strength = 0.5f)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -361,4 +395,4 @@ fun StaleTag(modifier: Modifier = Modifier) {
 fun formatClock(millis: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(millis))
 
 /** 深色卡片上的浅色小字颜色（供 hero 卡使用） */
-val HeroMuted: Color = TextOnDarkMuted
+val HeroMuted: Color @Composable @ReadOnlyComposable get() = LocalAppColors.current.textOnDarkMuted

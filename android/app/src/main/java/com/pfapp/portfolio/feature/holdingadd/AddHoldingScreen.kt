@@ -51,14 +51,17 @@ import com.pfapp.portfolio.core.ui.components.AppCard
 import com.pfapp.portfolio.core.ui.components.FilterPill
 import com.pfapp.portfolio.core.ui.components.MarketBadge
 import com.pfapp.portfolio.core.ui.components.PageHeader
+import com.pfapp.portfolio.core.ui.components.glassEdge
 import com.pfapp.portfolio.core.ui.components.PnLText
 import com.pfapp.portfolio.core.ui.theme.BannerCacheBg
 import com.pfapp.portfolio.core.ui.theme.BannerCacheText
 import com.pfapp.portfolio.core.ui.theme.ChipDark
+import com.pfapp.portfolio.core.ui.theme.DividerColor
 import com.pfapp.portfolio.core.ui.theme.ErrorRed
 import com.pfapp.portfolio.core.ui.theme.PageBg
 import com.pfapp.portfolio.core.ui.theme.TextPrimary
 import com.pfapp.portfolio.core.ui.theme.TextSecondary
+import com.pfapp.portfolio.core.ui.theme.OnChipDark
 import com.pfapp.portfolio.domain.model.AssetOption
 
 @Composable
@@ -71,7 +74,7 @@ fun AddHoldingScreen(
     val state by vm.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.start(portfolioId) }
 
-    Scaffold(containerColor = PageBg) { padding ->
+    Scaffold(containerColor = Color.Transparent) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -137,7 +140,7 @@ fun AddHoldingScreen(
                             Column {
                                 state.results.forEachIndexed { index, item ->
                                     if (index > 0) {
-                                        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFF0F2F6)))
+                                        Box(Modifier.fillMaxWidth().height(1.dp).background(DividerColor))
                                     }
                                     AssetResultRow(item = item, onClick = { vm.selectAsset(item) })
                                 }
@@ -194,6 +197,7 @@ fun AddHoldingScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(BannerCacheBg)
+                            .glassEdge(cornerRadius = 12.dp, strength = 0.5f)
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                         Text(
@@ -214,10 +218,10 @@ fun AddHoldingScreen(
                     enabled = state.canSubmit,
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                     shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = OnChipDark),
                 ) {
                     if (state.submitting) {
-                        CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                        CircularProgressIndicator(Modifier.size(20.dp), color = OnChipDark, strokeWidth = 2.dp)
                     } else {
                         Text("添加持仓", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }

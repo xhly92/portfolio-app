@@ -30,6 +30,7 @@ data class SettingsUiState(
     val tokenInput: String = "",
     val currency: String = "USD",
     val redUpGreenDown: Boolean = true,
+    val themeMode: String = "system",
     val testing: Boolean = false,
     val testOk: Boolean? = null,
     val testMessage: String? = null,
@@ -68,6 +69,7 @@ class SettingsViewModel @Inject constructor(
                 hasToken = s.hasToken,
                 currency = s.currency,
                 redUpGreenDown = s.redUpGreenDown,
+                themeMode = s.themeMode,
             )
         }
     }
@@ -86,6 +88,10 @@ class SettingsViewModel @Inject constructor(
 
     fun onRedUpGreenDownChange(v: Boolean) {
         viewModelScope.launch { settingsRepository.setRedUpGreenDown(v) }
+    }
+
+    fun onThemeModeChange(v: String) {
+        viewModelScope.launch { settingsRepository.setThemeMode(v) }
     }
 
     /** 校验并保存输入框里的服务器地址与 Token；地址发生变化时清空本地缓存。返回是否成功。 */

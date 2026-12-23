@@ -1,51 +1,90 @@
 package com.pfapp.portfolio.core.ui.theme
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import java.math.BigDecimal
 
-/** 涨跌配色：默认红涨绿跌（与 A 股习惯和设计稿一致），设置页可切换为绿涨红跌 */
-data class PnlColors(val up: Color, val down: Color) {
+/** 涨跌配色：默认红涨绿跌（与 A 股习惯和设计稿一致），设置页可切换为绿涨红跌；[flat] 为持平颜色 */
+data class PnlColors(val up: Color, val down: Color, val flat: Color = LightAppColors.textSecondary) {
     fun colorFor(value: BigDecimal): Color = when {
         value.signum() > 0 -> up
         value.signum() < 0 -> down
-        else -> TextSecondary
+        else -> flat
     }
 }
 
-val LocalPnlColors = staticCompositionLocalOf { PnlColors(up = UpRed, down = DownGreen) }
+val LocalPnlColors = androidx.compose.runtime.staticCompositionLocalOf {
+    PnlColors(up = LightAppColors.upRed, down = LightAppColors.downGreen)
+}
 
+/** 纯白 + 边缘玻璃浅色 Material 配色 */
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF2A66DD),
-    onPrimary = Color.White,
-    secondary = Color(0xFF0C1321),
-    onSecondary = Color.White,
-    background = PageBg,
-    onBackground = TextPrimary,
-    surface = SurfaceWhite,
-    onSurface = TextPrimary,
-    surfaceVariant = ChipLightBg,
-    onSurfaceVariant = TextSecondary,
-    outline = Color(0xFFC5CAD4),
-    outlineVariant = DividerColor,
-    error = ErrorRed,
+    primary = LightAppColors.brandSky,
+    onPrimary = LightAppColors.onChipDark,
+    secondary = LightAppColors.textPrimary,
+    onSecondary = LightAppColors.onChipDark,
+    background = LightAppColors.pageBg,
+    onBackground = LightAppColors.textPrimary,
+    surface = LightAppColors.surface,
+    onSurface = LightAppColors.textPrimary,
+    surfaceVariant = LightAppColors.chipLightBg,
+    onSurfaceVariant = LightAppColors.textSecondary,
+    surfaceContainer = Color.White,
+    surfaceContainerHigh = Color.White,
+    surfaceContainerHighest = Color(0xFFF7F8FA),
+    outline = Color(0xFFD5D9E0),
+    outlineVariant = LightAppColors.dividerColor,
+    error = LightAppColors.errorRed,
     onError = Color.White,
 )
 
+/** 深色 Material 配色（对话框、BottomSheet、输入框、Snackbar 等 Material 组件跟随） */
+private val DarkColors = darkColorScheme(
+    primary = DarkAppColors.brandSky,
+    onPrimary = DarkAppColors.onChipDark,
+    secondary = DarkAppColors.textPrimary,
+    onSecondary = DarkAppColors.onChipDark,
+    background = DarkAppColors.pageBg,
+    onBackground = DarkAppColors.textPrimary,
+    surface = DarkAppColors.surface,
+    onSurface = DarkAppColors.textPrimary,
+    surfaceVariant = DarkAppColors.chipLightBg,
+    onSurfaceVariant = DarkAppColors.textSecondary,
+    surfaceContainer = DarkAppColors.surface,
+    surfaceContainerHigh = Color(0xFF1A202A),
+    surfaceContainerHighest = Color(0xFF1F2530),
+    outline = Color(0xFF3A4352),
+    outlineVariant = DarkAppColors.dividerColor,
+    error = DarkAppColors.errorRed,
+    onError = Color(0xFF1A0B0B),
+)
+
+/**
+ * 全局主题：支持浅色 / 深色两套完整色板（v1.20.0）。
+ * [darkTheme] 由 MainActivity 根据设置（跟随系统 / 浅色 / 深色）解析后传入。
+ */
 @Composable
-fun PortfolioTheme(redUpGreenDown: Boolean = true, content: @Composable () -> Unit) {
-    val pnl = if (redUpGreenDown) {
-        PnlColors(up = UpRed, down = DownGreen)
-    } else {
-        PnlColors(up = DownGreen, down = UpRed)
-    }
-    CompositionLocalProvider(LocalPnlColors provides pnl) {
+fun PortfolioTheme(
+    darkTheme: Boolean = false,
+    redUpGreenDown: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    val colors = if (darkTheme) DarkAppColors else LightAppColors
+    val pnl = PnlColors(
+        up = if (redUpGreenDown) colors.upRed else colors.downGreen,
+        down = if (redUpGreenDown) colors.downGreen else colors.upRed,
+        flat = colors.textSecondary,
+    )
+    CompositionLocalProvider(
+        LocalAppColors provides colors,
+        LocalPnlColors provides pnl,
+    ) {
         MaterialTheme(
-            colorScheme = LightColors,
+            colorScheme = if (darkTheme) DarkColors else LightColors,
             typography = PortfolioTypography,
             content = content,
         )

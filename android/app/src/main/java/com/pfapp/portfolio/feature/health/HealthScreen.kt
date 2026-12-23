@@ -19,11 +19,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -55,6 +60,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.pfapp.portfolio.core.format.MoneyFormatter
+import com.pfapp.portfolio.core.ui.components.GlassScrollTracker
 import com.pfapp.portfolio.core.ui.components.AllocationLegend
 import com.pfapp.portfolio.core.ui.components.AppCard
 import com.pfapp.portfolio.core.ui.components.Banner
@@ -66,12 +72,14 @@ import com.pfapp.portfolio.core.ui.components.SectionTitle
 import com.pfapp.portfolio.core.ui.components.SegmentedTabs
 import com.pfapp.portfolio.core.ui.components.SnapshotLineChart
 import com.pfapp.portfolio.core.ui.components.StatusChip
+import com.pfapp.portfolio.core.ui.components.glassEdge
 import com.pfapp.portfolio.core.ui.components.formatClock
 import com.pfapp.portfolio.core.ui.theme.DividerColor
 import com.pfapp.portfolio.core.ui.theme.DownGreen
 import com.pfapp.portfolio.core.ui.theme.ErrorRed
 import com.pfapp.portfolio.core.ui.theme.PageBg
 import com.pfapp.portfolio.core.ui.theme.PrimaryBlue
+import com.pfapp.portfolio.core.ui.theme.SurfaceWhite
 import com.pfapp.portfolio.core.ui.theme.TextPrimary
 import com.pfapp.portfolio.core.ui.theme.TextSecondary
 import com.pfapp.portfolio.core.ui.theme.TextTertiary
@@ -90,6 +98,7 @@ import java.math.BigDecimal
 fun HealthScreen(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
     vm: HealthViewModel = hiltViewModel(),
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -111,26 +120,46 @@ fun HealthScreen(
         }
     }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, containerColor = PageBg, modifier = modifier) { padding ->
+    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, containerColor = Color.Transparent, modifier = modifier) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
                 !state.initialized -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                state.unconfigured -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    EmptyState(
-                        title = "还没有连接服务器",
-                        subtitle = "请先在「设置」页填写服务器地址和 API Token",
-                        actionText = "去设置",
-                        onAction = onOpenSettings,
-                    )
+                state.unconfigured -> Column(Modifier.fillMaxSize()) {
+                    if (onBack != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 6.dp)
+                                .height(44.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = TextPrimary)
+                            }
+                        }
+                    }
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        EmptyState(
+                            title = "还没有连接服务器",
+                            subtitle = "请先在「设置」页填写服务器地址和 API Token",
+                            actionText = "去设置",
+                            onAction = onOpenSettings,
+                        )
+                    }
                 }
                 else -> Column(Modifier.fillMaxSize()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp)
+                            .padding(start = if (onBack != null) 4.dp else 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp)
                             .height(44.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (onBack != null) {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = TextPrimary)
+                            }
+                        }
                         Text("组合体检", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                         Spacer(Modifier.weight(1f))
                         StatusChip(isOpen = state.marketOpen)
@@ -183,8 +212,11 @@ private fun HealthContent(
     val health = state.health
     val allocation = state.allocation
     val warnings = health?.warnings ?: emptyList()
+    val listState = rememberLazyListState()
+    GlassScrollTracker(listState)
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -257,6 +289,7 @@ private fun HealthScoreCard(health: Health?, empty: Boolean, holdingsCount: Int)
     }
 }
 
+@Composable
 private fun gradeColor(grade: String?): Color = when (grade) {
     "A" -> DownGreen
     "B" -> PrimaryBlue
@@ -267,6 +300,7 @@ private fun gradeColor(grade: String?): Color = when (grade) {
 
 @Composable
 private fun ScoreRing(score: Int?, color: Color, diameter: Dp = 116.dp) {
+    val trackColor = DividerColor
     Box(Modifier.size(diameter), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(diameter)) {
             val stroke = 11.dp.toPx()
@@ -274,7 +308,7 @@ private fun ScoreRing(score: Int?, color: Color, diameter: Dp = 116.dp) {
             val arcSize = Size(size.width - stroke, size.height - stroke)
             val topLeft = Offset(inset, inset)
             drawArc(
-                color = DividerColor,
+                color = trackColor,
                 startAngle = 135f,
                 sweepAngle = 270f,
                 useCenter = false,
@@ -315,7 +349,8 @@ private fun WarningCard(w: Warning) {
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color.White),
+            .background(SurfaceWhite)
+            .glassEdge(cornerRadius = 16.dp, strength = 0.8f),
     ) {
         Box(
             Modifier

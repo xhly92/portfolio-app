@@ -11,6 +11,24 @@ from decimal import Decimal, InvalidOperation
 import httpx
 
 FRANKFURTER_LATEST_URL = "https://api.frankfurter.dev/v1/latest"
+FRANKFURTER_RANGE_URL = "https://api.frankfurter.dev/v1/{start}..{end}"
+
+
+def parse_range_response(payload: dict) -> dict[date, Decimal]:
+    """解析区间历史汇率响应 {"rates": {"2026-01-02": {"CNY": 7.07}, ...}} → {date: Decimal}。"""
+    out: dict[date, Decimal] = {}
+    rates = payload.get("rates") or {}
+    if not isinstance(rates, dict):
+        return out
+    for day, value in rates.items():
+        try:
+            rate = Decimal(str(value["CNY"]))
+            d = date.fromisoformat(day)
+        except (KeyError, TypeError, ValueError, InvalidOperation):
+            continue
+        if rate > 0:
+            out[d] = rate
+    return out
 
 
 class FrankfurterFxProvider:
@@ -36,3 +54,20 @@ class FrankfurterFxProvider:
         if rate <= 0:
             return None
         return rate, rate_date
+
+    async def fetch_usd_cny_history(self, start: date, end: date) -> dict[date, Decimal] | None:
+        """区间日频汇率（仅工作日有值）。失败返回 None。"""
+        if start > end:
+            return {}
+        try:
+            resp = await self._client.get(
+                FRANKFURTER_RANGE_URL.format(start=start.isoformat(), end=end.isoformat()),
+                params={"base": "USD", "symbols": "CNY"},
+                timeout=10.0,
+                follow_redirects=True,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        except (httpx.HTTPError, ValueError):
+            return None
+        return parse_range_response(data)

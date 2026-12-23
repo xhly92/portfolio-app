@@ -50,6 +50,7 @@ import com.pfapp.portfolio.core.ui.components.SegmentedTabs
 import com.pfapp.portfolio.core.ui.theme.ChipDark
 import com.pfapp.portfolio.core.ui.theme.DownGreen
 import com.pfapp.portfolio.core.ui.theme.ErrorRed
+import com.pfapp.portfolio.core.ui.theme.OnChipDark
 import com.pfapp.portfolio.core.ui.theme.PageBg
 import com.pfapp.portfolio.core.ui.theme.TextSecondary
 import com.pfapp.portfolio.core.ui.theme.TextTertiary
@@ -64,7 +65,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
         vm.messages.collect { snackbarHostState.showSnackbar(it) }
     }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, containerColor = PageBg) { padding ->
+    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, containerColor = Color.Transparent) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -123,7 +124,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                                 enabled = !state.testing,
                                 modifier = Modifier.weight(1f).height(46.dp),
                                 shape = RoundedCornerShape(50),
-                                colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = Color.White),
+                                colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = OnChipDark),
                             ) { Text("保存") }
                             OutlinedButton(
                                 onClick = vm::testConnection,
@@ -151,6 +152,18 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                     Column {
                         SectionTitle("显示")
                         Spacer(Modifier.height(10.dp))
+                        Text("外观", fontSize = 13.sp, color = TextSecondary)
+                        Spacer(Modifier.height(6.dp))
+                        SegmentedTabs(
+                            options = listOf("跟随系统", "浅色", "深色"),
+                            selectedIndex = when (state.themeMode) {
+                                "light" -> 1
+                                "dark" -> 2
+                                else -> 0
+                            },
+                            onSelect = { vm.onThemeModeChange(when (it) { 1 -> "light"; 2 -> "dark"; else -> "system" }) },
+                        )
+                        Spacer(Modifier.height(14.dp))
                         Text("展示币种（总资产、市值等统一折算为）", fontSize = 13.sp, color = TextSecondary)
                         Spacer(Modifier.height(6.dp))
                         SegmentedTabs(
@@ -179,10 +192,10 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                             enabled = !state.refreshingAll,
                             modifier = Modifier.fillMaxWidth().height(46.dp),
                             shape = RoundedCornerShape(50),
-                            colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = Color.White),
+                            colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = OnChipDark),
                         ) {
                             if (state.refreshingAll) {
-                                CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                                CircularProgressIndicator(Modifier.size(18.dp), color = OnChipDark, strokeWidth = 2.dp)
                             } else {
                                 Text("立即刷新全部行情")
                             }

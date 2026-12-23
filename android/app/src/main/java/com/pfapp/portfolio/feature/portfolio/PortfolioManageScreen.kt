@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -31,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -44,6 +46,7 @@ import com.pfapp.portfolio.core.ui.theme.ErrorRed
 import com.pfapp.portfolio.core.ui.theme.PageBg
 import com.pfapp.portfolio.core.ui.theme.TextSecondary
 import com.pfapp.portfolio.core.ui.theme.TextTertiary
+import com.pfapp.portfolio.core.ui.theme.OnChipDark
 
 @Composable
 fun PortfolioManageScreen(
@@ -60,7 +63,7 @@ fun PortfolioManageScreen(
         vm.messages.collect { snackbarHostState.showSnackbar(it) }
     }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, containerColor = PageBg) { padding ->
+    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, containerColor = Color.Transparent) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -100,6 +103,7 @@ fun PortfolioManageScreen(
                                 fontSize = 12.sp,
                                 color = TextTertiary,
                             )
+                            Spacer(Modifier.height(14.dp))
                         }
                     }
                     val err = state.error
@@ -113,10 +117,10 @@ fun PortfolioManageScreen(
                         enabled = !state.saving && state.name.trim().isNotEmpty(),
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                         shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = OnChipDark),
                     ) {
                         if (state.saving) {
-                            CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                            CircularProgressIndicator(Modifier.size(20.dp), color = OnChipDark, strokeWidth = 2.dp)
                         } else {
                             Text(if (vm.isEdit) "保存修改" else "创建组合", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         }

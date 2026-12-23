@@ -201,13 +201,17 @@ android/
 
 | 路由 | 类型 | 参数 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `home` | 底部 Tab 0 | — | 我的组合 |
-| `health` | 底部 Tab 1 | — | 体检 |
-| `ai` | 底部 Tab 2 | — | 占位 |
+| `home` | 底部 Tab 0 | — | 我的组合（总资产卡下方含「组合体检」入口卡 → `health`） |
+| `assets` | 底部 Tab 1 | — | 家庭资产总览（v2.0.0 起替换原「体检」Tab） |
+| `ai` | 底部 Tab 2 | — | 占位（「先看看体检」→ `navigate("health")`） |
 | `settings` | 底部 Tab 3 | — | 设置 |
+| `health` | 二级页（v2.0.0 起） | — | 组合体检，左上角返回（`onBack`）；从首页体检卡进入 |
+| `assets/detail` | 二级页 | — | 资产明细（分组卡片 + 投资只读 + 编辑弹层） |
+| `assets/trend` | 二级页 | — | 净资产趋势（月度快照折线 + 列表） |
 | `holding/{portfolioId}/{holdingId}` | 二级页 | 持仓主键 + 所属组合 | 持仓详情/编辑 |
 | `portfolio/manage?portfolioId={id}` | 二级页 | 可空；空=新建 | 组合管理（预置设计为一个页面） |
 | `addHolding?portfolioId={id}` | 二级页（全屏对话框样式） | 可空 | 添加持仓；为空时页内第一步先选组合 |
+| `performance?portfolioId={id}` | 二级页（v1.10.0 起） | 可空；空=全部资产 | 收益走势（日/周/月/年 切换），首页总资产卡片点击进入 |
 | `serverConfig` | 不使用（并入 settings） | — | — |
 
 底部 Tab 用 `NavHost` 单层 + `saveState/restoreState`；二级页隐藏底部栏。`MainActivity` 从 `AuthEventBus` 收到 401 时 `navigate("settings")` 并 Snackbar「Token 已失效，请重新填写」。
@@ -293,7 +297,14 @@ android/
 
 ### 5.8 AI 诊断占位页
 
-居中图标 + 标题「AI 诊断」+ 正文「第一版暂不提供。后续版本将基于组合结构生成诊断建议（不构成投资建议）。」+ 次要按钮「先看看体检」→ 切到体检 Tab。
+居中图标 + 标题「AI 诊断」+ 正文「第一版暂不提供。后续版本将基于组合结构生成诊断建议（不构成投资建议）。」+ 次要按钮「先看看体检」→ 导航到二级页 `health`（可返回）。
+
+### 5.9 收益走势页 `performance?portfolioId={id}`（v1.10.0 新增，v1.11.0 改为按持仓成本价）
+
+- **入口**：首页顶部总资产卡片 `SummaryHeroCard` 整卡可点击（底部有「收益走势（日/周/月/年） ›」提示），传入 `state.selectedPortfolioId`；`null` = 全部资产。
+- **布局**（`feature/performance/PerformanceScreen.kt`）：`PageHeader("收益走势")` → 组合名/「全部资产」+ 币种胶囊 → 固定标题「持仓收益率（按成本价）」+ 大号收益率 `range_return_pct`（`LocalPnlColors` 着色，按持仓成本价计的累计收益率）+ 「累计收益 `range_return`」→ `SegmentedTabs("日","周","月","年")` → 当前档位走势说明（最近交易日分时走势 / 近 1 周走势 / 近 1 月走势 / 近 1 年走势）→ `AppCard` 内图表 / 加载转圈 / 错误+重试 / 「暂无走势数据」→ 区间 `start_date → end_date` → 底部口径说明（收益率 =（持仓市值 + 已实现盈亏）÷ 持仓成本 − 1）。
+- **图表**（`core/ui/components/ReturnRateChart.kt`，仿 `SnapshotLineChart` Canvas 自绘）：纵轴为 `return_pct`（相对成本价的累计收益率，0% 线 = 持平成本），线色按收益率正负取 `LocalPnlColors`；顶部显示选中点（或最新点）的 `label + return_pct + 市值`，左上/左下为最高/最低、底部首末 label；点按按 x 比例取最近点，再点取消选中。
+- **状态**（`PerformanceViewModel`）：`SavedStateHandle["portfolioId"]`（空白视为全部资产）；等 `SettingsRepository.settings.loaded` 后按当前展示币种请求 `PortfolioRepository.performanceCurve(portfolioId, range, currency)`；默认 `range=month`；`selectRange()` 清空曲线再拉，旧响应按 `range/currency` 比对丢弃；组合名从 `PortfolioRepository.portfolios(currency)` 缓存里按 id 匹配。接口失败不读缓存，`points.size < 2` 视为无数据。
 
 ## 6. 状态管理约定
 
@@ -584,6 +595,8 @@ class AuthInterceptor(private val tokenProvider: () -> String?) : Interceptor {
 ## 9. 视觉规范（从设计稿取色）
 
 > 取色为像素采样近似值，最终以设计交付为准；全部集中定义在 `core/ui/theme/Color.kt`，禁止在页面里写死色值。
+>
+> **深色模式（v1.13.0）**：`Color.kt` 定义 `LightAppColors` / `DarkAppColors` 两套 `AppColors`（浅色值同上表；深色 pageBg `#0E1117`、surface `#171B24`、textPrimary `#E8ECF4`、chipDark 改为品牌蓝 `#3D7BFF` 等），通过 `LocalAppColors` 下发，并用同名 `@Composable getter`（`PageBg`/`SurfaceWhite`/`TextPrimary` …）保持原有调用点不变；`PortfolioTheme(darkTheme = isSystemInDarkTheme())` 同时切换 `LocalPnlColors` 与 Material3 `darkColorScheme`。Canvas/WebView 等非 composable 处需在进入前 hoist 成局部变量；文章页 WebView 用 `isAlgorithmicDarkeningAllowed`(API 33+)/`forceDark`(API 29–32) 让网页变深。
 
 | Token | 值 | 用途 |
 | :--- | :--- | :--- |
@@ -764,3 +777,174 @@ App 的「服务器地址」就是一个普通 URL（`normalizeBaseUrl` 支持 `
 2. 规划中的 `PortfolioApiTest`（MockWebServer 校验 Authorization 头/路径编码/DynamicBaseUrl 重写）与 `HomeViewModelTest`/`HealthViewModelTest`（假 Repository + 协程测试）未写，列入 V1.1。
 3. 未做深色模式、未做 App 图标定制（目前用系统默认图标）、未做 R8 混淆（release 默认不混淆）。
 4. `HomeScreen`/`HealthScreen` 的前台轮询写在 `LaunchedEffect` + `lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED)` 内：`while (isActive) { delay(30_000); vm.pollOnce() }`；`pollOnce()` 自己判断是否盘中/是否有 loading 再决定调哪个 GET，App 退到后台（< STARTED）自动暂停——未引入 WorkManager。
+
+## 17. v2.0.0 家庭资产模块落地记录（as-built，2026-12-22）
+
+设计与界面标注见 `docs/09-家庭资产模块设计.md`；接口见 `docs/05` §8；表结构见 `docs/04` §9。
+
+### 17.1 导航与入口
+
+- `Routes.kt`：新增 `ASSETS="assets"`、`ASSET_DETAIL="assets/detail"`、`ASSET_TREND="assets/trend"`；`bottomTabRoutes = {HOME, ASSETS, AI, SETTINGS}`。
+- `AppNavHost.kt`：底部 Tab `组合(Home) / 资产(List) / AI 诊断(Star) / 设置(Settings)`；`HEALTH` 从 Tab 路由改为二级 `composable(Routes.HEALTH)`，`HealthScreen(onOpenSettings, onBack = { navController.popBackStack() })`；`HomeScreen` 新增 `onOpenHealth = { navController.navigate(Routes.HEALTH) }`；`AiDiagnosisPlaceholderScreen.onOpenHealth` 改为 `navigate(Routes.HEALTH)`；新增 `ASSETS` / `ASSET_DETAIL` / `ASSET_TREND` 三个 composable（明细页「查看组合」会先 `popBackStack()` 再 `navigateTab(HOME)`）。
+- `HealthScreen`：新增 `onBack: (() -> Unit)? = null`，标题行左侧在有 `onBack` 时显示返回 `IconButton`（未配置服务器分支同样带返回）。
+- `HomeScreen`：新增 `onOpenHealth` 参数并透传 `HomeContent`；`SummaryHeroCard` 之后、仅 `!empty` 时插入 `item(key="health_entry") { HealthEntryCard(health = state.overview?.health ?: state.summary?.health, onClick = onOpenHealth) }`。环颜色 `gradeColor`：A `DownGreen`、B `PrimaryBlue`、C `WarningYellow`、D `UpRed`。
+
+### 17.2 数据层
+
+- DTO（`data/api/Dtos.kt`）：`FamilyAssetItemOutDto` / `FamilyAssetCategoryOutDto` / `FamilyAssetInvestmentOutDto` / `FamilyAssetHintsOutDto` / `FamilyAssetSummaryOutDto` / `FamilyAssetItemDto` / `FamilyAssetSnapshotOutDto` / `FamilyAssetSnapshotListOutDto`（Retrofit 路径 `/api/v1/family-assets/...`，`@Body` 用 `FamilyAssetItemDto`）。
+- 领域（`domain/model/Models.kt`）：`enum class FamilyAssetCategory(key,label,isLiability)`，`fromKey`、`manualCategories = [CASH, BIG_ASSET, OTHER, LIABILITY]`；`FamilyAssetItem`、`FamilyAssetCategorySummary`、`FamilyAssetSnapshot`、`FamilyAssetSummary`（`isEmpty`、`category(key)`、`itemsOf(cat)`）。
+- `FamilyAssetRepository`（`domain/repository/Repositories.kt`）+ `FamilyAssetRepositoryImpl`（`data/repository/FamilyAssetRepositoryImpl.kt`，`@Singleton`）：`summary(): Cached<FamilyAssetSummary>` 缓存键 `familyAssets:summary`，写操作 `createItem/updateItem/deleteItem` 成功后失效前缀 `familyAssets:` 并 `dataChangeBus.notifyChanged()`；`snapshots(limit=24)` 不缓存。Hilt 绑定在 `core/di/DiModules.kt::RepositoryModule`。
+
+### 17.3 页面层（`feature/familyasset/`）
+
+- `FamilyAssetViewModel`（`@HiltViewModel`）：`FamilyAssetUiState { initialized, loading, refreshing, saving, unconfigured, summary, fromCache, cacheSavedAt, errorMessage }`；监听 `settingsRepository.settings`（配置变化/首次 loaded 时 load，未配置清空并 `unconfigured=true`）、`dataChangeBus.events`（静默 reload）；`load()` 先读 `cachedSummary()` 秒显再 `summary()`；`onScreenShown()`、`reload()`、`refresh()`、`saveItem(editingId?, category, name, amount, currency, note)`（`saving` 防抖，消息通道 `messages` 发「已添加/已保存/保存失败：…」）、`deleteItem(id)`。
+- `FamilyAssetComponents.kt`：`EditTarget(item?, category)`、`categoryColor(key)`、`formatMonthLabel("2026-12")`、`MASK="••••••"`、`NetWorthHeroCard`、`AssetCompositionCard`（含 `CompositionBar`）、`CategoryRowsCard`、`TrendEntryCard`、`EmptyGuideCard`、`AddItemButton`、`FamilyAssetEditSheet`（`ModalBottomSheet`，名称/分类胶囊（编辑只读）/金额 `sanitizeDecimalInput+parsePositiveDecimal`/CNY·USD 胶囊/口径灰字/备注/错误提示/删除+保存按钮）、`NetWorthLineChart`（Canvas 折线 + 渐变填充 + 末点圆点）。
+- `FamilyAssetScreen.kt`：顶部「家庭资产」+「隐藏金额/显示金额」胶囊（`rememberSaveable` 仅本页生效）；状态分支同首页（未初始化/未配置/ErrorFull/loading/PullToRefreshBox）；LazyColumn：Hero → 空态引导卡 或（有房无贷 Banner → 构成卡 → 分类明细卡 → 趋势入口 → 添加按钮 → 脚注）；分类明细点投资行 `onOpenPortfolios`，其余 `onOpenDetail`。
+- `FamilyAssetDetailScreen.kt`：自绘顶栏（返回 +「资产明细」+「＋ 添加」）；复用 `FamilyAssetViewModel`；按 `FamilyAssetCategory.entries` 渲染：投资 → `InvestmentGroupCard`（只读，点击 `onOpenPortfolios`），其余 → `CategoryGroupCard`（合计 + `ItemRow` 列表或「还没有记录 ＋ 添加」，点击条目弹编辑）；底部添加按钮；`ConfirmDialog` 删除确认；编辑弹层「删除」→ 进入确认。
+- `FamilyAssetTrendScreen.kt`：内含 `FamilyAssetTrendViewModel`（`load()` 调 `repository.snapshots(24)`）；顶栏返回；空态 / 错误重试 / 图表卡（近 N 个月、最新净资产、本月变动、`NetWorthLineChart`、起止月份）/ 每月快照倒序列表（首期显示「首期」）/ 脚注。
+- 校验：重新跑 `$env:JAVA_HOME='D:\Software\Android Studio\jbr'; cd D:\Project\Test1\android; .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain` 成功（仅 `Icons.Filled.ArrowBack` / `Icons.Filled.List` 的 AutoMirrored 弃用警告）。
+
+## 18. v1.18.0 Obsidian Glass 深色玻璃拟态改版记录（2026-12-22）
+
+设计稿来源 `docs/design/`（`README_AI_HANDOFF.md` / `04_design_tokens.json` / `05_ui_component_tree_for_ai.json` / `01_design_preview.html`）。本次**只改展示层（主题、共享组件、首页与家庭资产页布局）**，ViewModel、领域模型、Repository、接口契约、业务计算全部未改。
+
+### 18.1 主题与依赖
+- `gradle/libs.versions.toml` + `app/build.gradle.kts`：新增 `dev.chrisbanes.haze:haze:1.1.1`（API 31+ 背景模糊；<31 降级为半透明渐变底，不调用 hazeChild）。versionCode 25、versionName 1.18.0。
+- `core/ui/theme/Color.kt`：`DarkAppColors` 换成 Obsidian 深色色板（pageBg #070B14 / surface #0F172A / heroStart #1E2D4A / heroEnd #0E1626 / upRed #FB7185 / downGreen #34D399 / brandSky #38BDF8 / brandDeep #2A82E4 / glass* 半透明玻璃层 / aurora* 极光 / rim* 镜面描边 / risk* 预警条 / badge* 标的徽标 / chartColors 8 色）；`LightAppColors` 保留但 Theme 固定深色（`darkTheme = true` 默认值）。
+- `core/ui/theme/Type.kt`：新增 `TNUM_FEATURE = "tnum"` 与 `TextStyle.tnum()`，`PortfolioTypography` 全部加等宽数字；新增 `ObsidianType`（PageTitle 26 / HeroInteger 36 / HeroDecimal 21 / HeroCurrency 23 / SectionTitle 15 / CardTitle 14.5 / MetricValue 14.5 Bold 等）。
+- `core/ui/theme/Theme.kt`：默认深色 + `PnlColors` 默认 Dark（红涨绿跌不变量不变）。
+
+### 18.2 共享组件（`core/ui/components/Glass.kt` 新建）
+- `LocalHazeState` / `rememberBackdropBlurEnabled()`；`AmbientAuroraBackground`：pageBg + 三团 radial 极光（蓝 / 青 / 靛，低透明度渐变到同色 alpha 0），作为全屏唯一 haze source。
+- `LiquidGlassCard`：普通卡（glassCard 底 + 竖向镜面描边 + blur 18dp）/ hero 卡（渐变玻璃底 + 对角描边 + shadow 14dp + blur 24dp）；`SDK_INT < 31` 或 `LocalHazeState == null` 时只画半透明渐变，不注册 hazeChild（满足 haze「source 与 child 不能互为祖先/后代」硬约束：source 只在根布局，卡片一律是兄弟节点的 child）。
+- `FloatingGlassBottomNav` + `GlassNavItem` + `GlassIcons`（自绘 ImageVector：Portfolio / Assets / Sparkle / Settings / Eye / EyeOff / Info / Plus / Sliders）。
+- 小件：`GlassCapsule`、`GlassCircleIconButton`、`PnLPill`、`StatusDot`、`brandGradientBrush()`、`allocationGradient(index)`、`tagColorFor(kind)`。
+- `Components.kt`：`StatusChip` / `FilterPill` 改 Obsidian 玻璃胶囊；`AppCard` 改为委托 `LiquidGlassCard`；`SectionTitle` 用 `ObsidianType.SectionTitle`。
+- `navigation/AppNavHost.kt`：根 `Box` 放 `AmbientAuroraBackground(haze)` + 透明 `Scaffold`；底部导航改 `FloatingGlassBottomNav`（悬浮、高 64dp、圆角 32dp）；Tab 页 LazyColumn 底部 padding 104dp 避免被 Dock 遮挡。二级页面 Scaffold 全部改透明（Article 文章 WebView 页保留不透明底）。
+
+### 18.3 首页「我的组合」（`feature/home/HomeScreen.kt` 展示层重构，签名与逻辑不变）
+- 顶栏：PageTitle + FX 玻璃胶囊（USD/CNY）+ 圆形「＋」玻璃按钮；组合筛选左横滑 `FilterPill`、右侧「管理」。
+- `SummaryHeroCard`：hero 玻璃卡（24dp / 20dp），主金额 ¥ + 整数 36sp + 小数弱化；0.5dp 分隔；左列「今日盈亏」（逐市场分列不相加）+ 右列「累计总收益」，各带涨跌幅胶囊。
+- `HealthEntryCard`：「组合体检」+ 54dp 渐变环 + 等级徽章 + 预警摘要 + 「查看体检 ›」。
+- 持仓标的合并为单张玻璃卡：左徽标+代码 / 占比+权重条；右市值 + 今日贡献；行间 0.5dp 分隔；排序仍为「市值 · 今日贡献」。
+- 已实现盈亏压成一行「已实现盈亏 ⓘ …金额 修改」，ⓘ 展开深色玻璃 tooltip。
+- 持仓动态：标题 + 筛选胶囊（全部/新闻/社区/评级/分红/风险）+ 紧凑风险预警条（体检 warnings：rgba(251,113,133,.09) 底、1dp 描边、3dp #F43F5E 竖条、「风险」标签、标题、体检›）；体检类 warning 不再在统一资讯流里重复出现，「提醒」类 warning 保留在流内；统一资讯流单卡 + 0.5dp 分隔；展开/收起与免责声明保留。
+
+### 18.4 家庭资产（`feature/familyasset/`）
+- `FamilyAssetComponents.kt`：`NetWorthHeroCard`（家庭净资产 (CNY) + 本月变动胶囊 + 主金额整数/小数拆分 + 三列指标 1.35 : 0.95 : 0.9 权重、第三列右对齐、11.5sp 标签 / 14.5sp Bold tnum 值）；`AssetCompositionCard`（210dp 发光环形图：20dp 环宽、8° 间隙、圆头、每段渐变 + 外晕，单段整圈 sweep 渐变；环心「总资产」+ 紧凑金额；结构化图例：色点 + 类别名 + 占比胶囊 + 紧凑金额 + 4dp 占比进度条）；`CategoryRowsCard`（玻璃卡 + 36dp 分类图标块 14% 底色 + 名称/占比 + 金额 + 原有子行明细，新增可选 `onOpenAll` 显示「查看全部 ›」）；`TrendEntryCard`、`EmptyGuideCard`、`AddItemButton`（品牌渐变胶囊）、`FamilyAssetEditSheet`（逻辑与校验原样）、`NetWorthLineChart` 适配新主题。
+- `FamilyAssetScreen.kt`：透明 Scaffold，移除 PageBackdrop；顶栏 PageTitle + 隐私玻璃胶囊（Eye/EyeOff 图标 + 隐藏金额/显示金额，`rememberSaveable` 仅本页生效）；内容底部 padding 104dp、节距 16dp；分类明细卡右上「查看全部 ›」→ `onOpenDetail`。
+
+### 18.5 校验
+- `:app:testDebugUnitTest :app:assembleDebug` 成功，38 个 JVM 单测全绿；APK 已复制到 `dist/app-debug.apk`（versionCode 25 / versionName 1.18.0）。
+- 未在真机/模拟器手测：重点看 Android 12+ 玻璃模糊性能与返回手势下的 Dock 位置、Android 8–11 降级观感、极长金额（¥ 整数 36sp）是否截断。
+### 18.6 v1.18.1 动态液态玻璃升级（2026-12-22）
+在 §18 静态玻璃基础上补齐 iOS 26「Liquid Glass」的动态质感（仅 `core/ui/components/Glass.kt` + 新增 `LiquidGlass.kt`，业务代码零改动）：
+- **`LiquidGlass.kt`（新建）**：`rememberDeviceTilt()` 监听加速度计（低通平滑、无传感器/模拟器恒为 0，`DisposableEffect` 注销）；`rememberLiquidGlassDynamics(trackTouch)` 汇总倾斜、按压弹簧（`spring(dampingRatio=0.42)` 欠阻尼回弹）与扫光相位（10.5s 循环，每张卡随机相位错开）；`Modifier.liquidTouch(state)` 只观察不消费指针事件，记录触点位置与按下状态（放在 `clickable` 之后的内层，滚动/点击不受影响）；`DrawScope.drawLiquidGlassOverlay(...)` 统一绘制液态玻璃表面叠层：① 厚度体积感（靠光侧通透/背光侧压暗）② 贴边三层内反射光晕（14/9/5dp 递减）+ 1.2dp 锐利镜面边 + 青/品红色散 ③ 随倾斜漂移的环境柔光团 ④ 斜向缓慢流动的扫光带 + 锐利高光线 ⑤ 触点「液滴」光晕（白 + 品牌蓝径向渐变，随弹簧消散）。所有逐帧数值只在 `graphicsLayer`/`drawBehind` 绘制阶段读取，不触发重组。
+- **`Glass.kt`**：`AmbientAuroraBackground` 三团极光加入缓慢漂移 + 呼吸缩放 + 一颗游走青色光球 + 16 个微闪星点（24s 循环，给 Haze 模糊提供持续流动的背景）；`LiquidGlassCard` 接入倾斜反光/扫光/按压回弹（scaleX 0.982 / scaleY 0.968）/触点光晕，点击改用 `indication = null` 的自定义按压反馈；`FloatingGlassBottomNav` 激活胶囊改为 `animateDpAsState` 弹簧滑动（damping 0.62）、选中图标放大回弹，Dock 本体也有扫光与倾斜反光；`GlassCapsule`、`GlassCircleIconButton` 增加按压回弹（`clickable(indication = null)`）与液态叠层。
+- 版本：versionCode 26 / versionName 1.18.1；`:app:testDebugUnitTest :app:assembleDebug` 成功，38 个 JVM 单测全绿，APK 已更新到 `dist/app-debug.apk`。
+- 真机注意：倾斜反光依赖加速度计（模拟器恒定不动）；若低端机帧率吃紧，可把 `LiquidGlass.kt` 中 `rememberDeviceTilt` 的 `SENSOR_DELAY_UI` 调低或去掉扫光动画。
+### 18.7 v1.18.2 去掉流动扫光，改为「滚动穿过玻璃」的动态模糊（2026-12-22）
+- **去掉自走的流动光**：`LiquidGlass.kt` 删除扫光带相位（`rememberInfiniteTransition` / `sheen`）与 `drawLiquidGlassOverlay` 中的斜向扫光带，只保留交互驱动的效果（倾斜反光、按压液滴光晕与弹簧回弹）；`AmbientAuroraBackground` 恢复静止三团极光（去掉漂移 / 呼吸 / 游走光球 / 星点）；倾斜值量化到两位小数，静止时不产生逐帧重绘。
+- **滚动穿过玻璃的动态模糊**：`Glass.kt` 新增 `LocalContentHazeState`——以页面内容层（`AppNavHost` 中 `NavHost` 的 `Modifier.haze(contentHazeState)`）为第二 Haze 源，与极光源互为兄弟节点（互不为祖先，满足 Haze 约束）：
+  - 新增 `GlassScrollHeader(scrolled, …)`：吸顶玻璃标题栏，`hazeChild` 实时模糊从下方滚过的卡片 / 文字；列表在顶部时完全透明（`scrolled=false` 与极光无缝），一开始滚动 240ms 淡入 46% 页底色与底边高光，底部圆角 28dp。
+  - `FloatingGlassBottomNav` 改用内容源（无该源时退回极光源），模糊半径 28dp、底色透明度 0.58；滚动时列表卡片从 Dock 下方穿过被实时晕开。
+  - `HomeScreen` / `FamilyAssetScreen` 重排为 `Box { 滚动内容(带 header 高度 topInset) + GlassScrollHeader{ 标题栏内容 } }`，`LazyListState` 提升到页面层驱动 `scrolled`；家庭资产的缓存 Banner 移入列表首项随列表滚动。页面逻辑、ViewModel、数据层未改。
+- 版本：versionCode 27 / versionName 1.18.2；`:app:testDebugUnitTest :app:assembleDebug` 成功，38 个 JVM 单测全绿，APK 已更新到 `dist/app-debug.apk`。
+- **滚动速度驱动的「迎光」与惯性（同一 v1.18.2 追加）**：`LiquidGlass.kt` 新增 `GlassScrollState`（全局滚动速度，px/frame）、`LocalGlassScrollState`、`GlassScrollTracker(listState)`（`withFrameNanos` 逐帧采样 `LazyListState` 可见项偏移，平滑 + 0.78/帧 衰减，停手即归零）；`AppNavHost` 创建并下发，`HomeScreen` / `FamilyAssetScreen` / `HealthScreen` 三个 LazyColumn 接入。玻璃卡片在 `graphicsLayer` 中按速度做轻微纵向拉伸（±2%）与滞后位移（±6px，像被列表「带了一下」）；`drawLiquidGlassOverlay` 的光线方向、柔光团位置随滚动方向偏移，迎向滚动方向的边泛起速度驱动的高光带（上滑亮上边、下滑亮下边，停下即消失）；Dock 随滚动轻微压扁（scaleY −4.5%）并上浮 2.5dp，停下回位。
+- **边缘收细**：内反射光晕 14 / 9 / 5dp → 6 / 3 / 1.5dp，镜面细边 1.2dp → 0.8dp，卡片描边 1dp → 0.75dp，Dock 描边 0.8dp，边缘更利落。
+- 追加后重新校验：`:app:testDebugUnitTest :app:assembleDebug` 成功，38 个 JVM 单测全绿，APK 已更新到 `dist/app-debug.apk`。
+### 18.8 v1.18.3 启动闪退修复（2026-12-22）
+- 根因：§18.7 把 `contentHazeState` 的 `Modifier.haze(...)`（Haze blur source）挂在 `NavHost` 上，而吸顶玻璃标题栏 `GlassScrollHeader`（`hazeChild(contentHazeState)`）位于 `NavHost` 内部 —— 成为 source 的后代，触发 Haze 运行时硬约束 `IllegalArgumentException: Layout nodes using Modifier.haze and Modifier.hazeChild can not be descendants of each other`，启动进入首页第一帧即崩溃。
+- 修复：`AppNavHost` 去掉 NavHost 上的 `.haze(contentHazeState)`；`Glass.kt` 新增 `Modifier.glassContentHazeSource()`（仅 API 31+ 且存在 contentHaze 时挂 `Modifier.haze(contentHaze)`），改由 `HomeScreen` / `FamilyAssetScreen` 的 `LazyColumn` 本体作为内容源；吸顶标题栏（同级兄弟）与悬浮 Dock（NavHost 之外）仍是 `hazeChild`，满足「source 与 child 互不为祖先/后代」。其余来源（极光 `hazeState`）不变。
+- 校验：`:app:testDebugUnitTest :app:assembleDebug` 成功，38 个 JVM 单测全绿；versionCode 28 / versionName 1.18.3，APK 已更新到 `dist/app-debug.apk`。
+### 18.9 v1.18.4 标题栏离状态栏太远（重复状态栏 inset）修复（2026-12-22）
+- 根因：`AppNavHost` 外层 `Scaffold` 的 `innerPadding` 已包含状态栏 + 导航栏 inset（`NavHost` 上做了 `padding(innerPadding)`），但页面内部的 `Scaffold`（HomeScreen / FamilyAssetScreen 等，均为默认 `contentWindowInsets = systemBars`）又各自加了一遍状态栏 inset —— 两层叠加，标题栏比正常位置低了约一个状态栏高度。
+- 修复：`AppNavHost` 中 `NavHost` 的 modifier 改为 `Modifier.padding(innerPadding).consumeWindowInsets(innerPadding)`（`androidx.compose.foundation.layout.consumeWindowInsets`）。外层已处理的 inset 被消费后，内层 `Scaffold` 计算 `innerPadding` 时自动扣减为 0，全 App 只保留一层状态栏 / 导航栏留白；`ArticleScreen`（本来就 `contentWindowInsets = 0` 依赖外层）与无 `Scaffold` 的页面不受影响。
+- 校验：`:app:testDebugUnitTest :app:assembleDebug` 成功，38 个 JVM 单测全绿；versionCode 29 / versionName 1.18.4，APK 已更新到 `dist/app-debug.apk`。
+### 19. v1.19.0 纯白 + 边缘玻璃改版（参考酷安 App，2026-12-22）
+- 视觉方向：废弃 Obsidian 深色极光，改为**纯白背景 #FFFFFF + 白色卡片 + 清爽绿强调色 #16A34A**（酷安式干净扁平）；玻璃质感只保留在**边缘**。
+- 主题：`Color.kt` 重写为唯一浅色色板（`LightAppColors`，`DarkAppColors` 指向同一份；hero/card/dock 底色都是白，aurora 全透明）；`Theme.kt` 固定使用 `lightColorScheme`（绿 primary、白 surface），弹窗/底部面板同步变浅色；`brandGradientBrush` 改绿渐变 `#2BB673 → #16A34A`，`allocationGradient` 改浅→本色（白底更清透）。
+- 卡片（`Glass.kt` `LiquidGlassCard`）：去掉 Haze 实时模糊与强投影，纯白底 + 0.7dp 极淡边框 + 轻投影（2~4dp）；滚动不再拉伸变形，只保留极轻位移（`sv*0.04`）与按压回弹。
+- 底部 Dock（`FloatingGlassBottomNav`）：与普通卡片同款白色胶囊 + 极淡边框 + 轻投影（去掉 28dp 模糊 / 玻璃深底）；选中胶囊为浅绿白小胶囊，弹簧滑向选中项；列表滚动时 Dock 边缘迎光并轻微上浮（`scaleY 1-0.02k`）。
+- 边缘玻璃叠层（`LiquidGlass.kt` `drawLiquidGlassOverlay` 重写）：只画贴边效果——背光侧极淡冷灰厚度影、2.2/1.1dp 两层内反射（白 → 冷蓝 `#60A5FA` → 淡紫 → 品牌绿微色散）+ 0.6dp 镜面边、滑动时迎风边冷色高光带（`0.18*|scrollNorm|`）、按压处很淡的白/绿光斑。
+- 吸顶标题栏（`GlassScrollHeader`）：改为直角、18dp 轻模糊、滚动态淡入白色 78% 底 + 0.8dp 浅灰分隔线；背景 `AmbientAuroraBackground` 只画纯白。
+- 其余组件：`StatusChip`/`FilterPill`/`GlassCapsule`/`tagColorFor` 改浅色参数；`HomeScreen`、`FamilyAssetComponents` 中面向深底的白色/深蓝硬编码（分隔线、进度条轨道、tooltip、图表轨道、面板拖条等）改为浅色 token。
+- 校验：`:app:testDebugUnitTest :app:assembleDebug` 成功，38 个 JVM 单测全绿；versionCode 30 / versionName 1.19.0，APK 已更新到 `dist/app-debug.apk`。
+### 19.1 v1.19.1 卡片上边线 / 底部 Dock 玻璃 / 整屏滑到状态栏（2026-12-22）
+- 卡片边线：`LiquidGlassCard` 与 Dock 的边框渐变顶部由纯白改为 `#DDE1E7 → #E6E9EE → CardBorder`，主资产卡等顶部卡片的白底上边框清晰可见。
+- 底部 Dock 玻璃：重新挂上 `hazeChild`（10dp 轻模糊，内容层 `LocalContentHazeState` 为源），底色改 72% 透明白 `0xB8FFFFFF`，列表从 Dock 下方滑过时可见被模糊的淡影；`drawLiquidGlassOverlay` 滑动迎光带基础强度提到 0.26（Dock strength 1.45），滚动时 Dock 顶部/底部边缘泛起明显冷色/淡绿高光带，并轻微压扁上浮（`scaleY 1-0.03k`、`-1.5dp`）。
+- 整屏滚动到状态栏：`AppNavHost` 外层 `Scaffold` 的 `contentWindowInsets` 改为 `WindowInsets.navigationBars`（顶部状态栏不再由外层留白）；`HomeScreen` / `FamilyAssetScreen` 的 `Scaffold` 设 `contentWindowInsets = WindowInsets(0,0,0,0)` 整屏延伸到状态栏下，`GlassScrollHeader` 内容加 `statusBarsPadding` 且滚动时底边加冷色/淡绿动态高光带（受 `GlassScrollState` 速度驱动）；`MainActivity` 用 `SystemBarStyle.light` 固定状态栏深色图标；`ArticleScreen` 恢复默认 insets，`PerformanceScreen` / `AiDiagnosisPlaceholderScreen` 补 `statusBarsPadding`。
+- 校验：构建成功，38 个 JVM 单测全绿；versionCode 31 / versionName 1.19.1，APK 已更新到 `dist/app-debug.apk`。
+### 19.2 v1.19.2 收敛绿色强调色 + 持仓右侧改现价/涨跌幅（2026-12-22）
+- 降低绿色占比：`ChipDark` 改墨黑 `#111827`（主按钮、分段选中、空白态按钮变中性墨色），`PrimaryBlue` 改链接蓝 `#2563EB`（文字链接、确认按钮、净值和得分图表）；筛选胶囊 / 分类选择胶囊选中态改墨黑胶囊；首页排序选中改深色文字、健康徽章改蓝、权重条改蓝渐变；绿色只保留在「＋」圆钮、绿色渐变主 CTA（开始盘点 / 添加条目 / 保存）与底部 Dock 选中态。
+- 首页「持仓标的」行右侧：由「市值 + 今日贡献」改为「当前股价（`holding.lastPrice`，按币种符号格式化）+ 今日涨跌幅（`holding.todayPnlPct`，红涨绿跌着色）」，无涨跌幅数据显示「—」。
+- 校验：构建成功，38 个 JVM 单测全绿；versionCode 32 / versionName 1.19.2，APK 已更新到 `dist/app-debug.apk`。
+### 19.3 v1.19.3 配色收敛为「黑白灰 + 单一蓝」（2026-12-22）
+- 问题：绿色品牌色与 A 股「绿跌」语义冲突，再叠加蓝链接、彩色徽标、多色图表、红绿胶囊，整体偏乱。
+- 新配色规则：界面结构全部黑白灰（#111827 / #6B7280 / #9CA3AF / #F3F4F6 / #E8EAEE / #FFFFFF）；**蓝色 #2563EB 是唯一功能强调色**（文字链接、确认按钮、盘中状态、净值/得分图表、主按钮为墨黑渐变 #111827→#374151、Dock 选中胶囊浅灰白）；**红/绿只用于涨跌数据**（红涨 #E21E47 / 绿跌 #0E9F6E），风险标签仍用红、提醒用琥珀色。
+- 具体：`brandSky` 改墨黑 #111827（+圆钮、Dock 激活图标）、`brandDeep` #374151、`brandGradientBrush` 墨黑渐变、`primaryBlue` #2563EB、`liveDot` #2563EB、三大市场徽标（US/CN/ETF）与分红标签统一浅灰底深灰字、`chartColors`/`ChartPalette` 统一蓝色系 + 灰阶、信息流标签除风险/提醒外统一灰底、体检 A 级改墨黑、Dock 选中胶囊改中性灰白、玻璃叠层色散只保留冷蓝。
+- 校验：构建成功，38 个 JVM 单测全绿；versionCode 33 / versionName 1.19.3，APK 已更新到 `dist/app-debug.apk`。
+### 19.4 v1.19.4 Hero 金额统一色 / 半透明 Dock / 整卡边缘按压反馈（2026-12-22）
+- Hero 主金额：`textDecimal` 由 0x99111827 改实色 #111827，`$` / `¥` 币种符号由 0.68 透明度改 TextPrimary，整数、小数、符号完全同色（首页总资产、家庭资产净值卡）。
+- 底部 Dock 改半透明白（0x99FFFFFF ≈ 60%，Haze 模糊 16dp），内容从下方滑过时透出模糊淡影。
+- 按压反馈：`drawLiquidGlassOverlay` 点击时先铺一层整卡冷灰压暗 + 顶部高光（由卡片 `clip(shape)` 裁成圆角、覆盖到卡片边缘），再叠加扩散到整卡的触点液滴光斑；`InvestmentGroupCard` 改走 `AppCard(onClick=…)` 统一液态按压反馈，不再用默认水波纹。
+- 构建成功，38 单测全绿；versionCode 34 / versionName 1.19.4。
+### 19.5 v1.19.5 资产构成卡改回实心饼图（2026-12-22）
+- 按用户要求把「资产构成」卡从环形图 + 图例进度条改回实心饼图：扇区内白色粗体百分比（17sp Bold），扇区外细引导线（#B8C0CC）+ 彩色圆点 + 类别名 / 金额（左右两侧排布并自动避让重叠）；去掉了环心「总资产」和下方图例进度条。
+- 分类配色对齐截图：现金 = 蓝 #2563EB，投资 = 橙 #F59E0B，大额资产 #60A5FA，其他 #94A3B8（`categoryColor` 同步，分类明细图标胶囊一致）。
+- 圆形界面 `CompositionDonut` / `CompositionLegendRow` 移除，改为 `CompositionPie`（Canvas，TextMeasurer 绘制文字，支持隐藏金额、任意分类数、防标签重叠）。
+- 构建成功，38 单测全绿；versionCode 35 / versionName 1.19.5。
+### 19.6 v1.19.6 底部 Dock 对齐酷安风格 / 强调色统一墨黑（2026-12-22）
+- Dock：参照酷安 App 悬浮底栏——乳白半透明胶囊（0xB8FFFFFF ≈ 72%）+ 20dp Haze 实时模糊，选中项为半透明灰胶囊（0xE6E8EAEE → 0xE0DBDFE5，0.5dp 顶部白色高光边、极轻投影），未选中文字/图标 #4B5563，选中 = 墨黑 SemiBold。
+- 强调色统一墨黑：`primaryBlue`/`accentGreen`/`glowBlue`/`liveDot` 全部改 #111827（链接「查看全部 › / 编辑 / 添加 / 查看体检 ›」、确认按钮、盘中状态文字与圆点、隐私胶囊激活态、体检得分环与权重条改为黑/灰渐变、巡检 B 级徽章改墨黑）；图表（资产饼图蓝/橙）与涨跌红绿保留。
+- 构建成功，38 单测全绿；versionCode 36 / versionName 1.19.6。
+### 19.7 v1.19.7 滑动玻璃效果覆盖全部组件（2026-12-22）
+- 新增 `Modifier.glassEdge(cornerRadius, strength, …)`：把 `drawLiquidGlassOverlay`（边缘内反射 + 滚动迎光高光带 + 按压铺满整面的反馈）封装成可复用 Modifier，由 `LocalGlassScrollState.velocity` 驱动、`clip(shape)` 裁成圆角。
+- 已补齐到所有此前只有纯色底的自绘组件：筛选胶囊 `FilterPill`、分段控件底 `SegmentedTabs`、顶部提示条 `Banner`、首页风险预警条 `RiskAlertBanner`、已实现盈亏说明浮层、体检警示卡 `WarningCard`、`FeedCard`、家庭资产涨幅胶囊、编辑面板只读分类框、加仓合并提示条。
+- 现在卡片（LiquidGlassCard）、吸顶标题栏、底部 Dock、圆形 ＋ 按钮、GlassCapsule、所有胶囊/提示条/警示条在列表滑动时都有同一套随速度变化且被圆角裁边的玻璃边缘与迎光效果。
+- 构建成功，38 单测全绿；versionCode 37 / versionName 1.19.7。
+### 19.7 v1.19.7 滑动玻璃效果覆盖全部组件（2026-12-22）
+- 新增 `Modifier.glassEdge(cornerRadius, strength, …)`：把 `drawLiquidGlassOverlay`（边缘内反射 + 滚动迎光高光带 + 按压铺满整面的反馈）封装成可复用 Modifier，由 `LocalGlassScrollState.velocity` 驱动、`clip(shape)` 裁成圆角。
+- 已补齐到所有此前只有纯色底的自绘组件：筛选胶囊 `FilterPill`、分段控件底 `SegmentedTabs`、顶部提示条 `Banner`、首页风险预警条 `RiskAlertBanner`、已实现盈亏说明浮层、体检警示卡 `WarningCard`、`FeedCard`、家庭资产涨幅胶囊、编辑面板只读分类框、加仓合并提示条。
+- 现在卡片（LiquidGlassCard）、吸顶标题栏、底部 Dock、圆形 ＋ 按钮、GlassCapsule、所有胶囊/提示条/警示条在列表滑动时都有同一套随速度变化且被圆角裁边的玻璃边缘与迎光效果。
+- 构建成功，38 单测全绿；versionCode 37 / versionName 1.19.7。
+### 19.8 v1.19.8 流畅度优化 / 持仓去徽标 / 风险可忽略（2026-12-22）
+- 流畅度：
+  - 设备倾斜传感器由每张玻璃卡各自注册改为全局单例 `SharedDeviceTilt`（全 App 一个加速度计监听，25Hz 采样 + 0.008 死区，静止时不写 State），消除滚动与切页时大量监听器注册/注销与每帧全屏重绘。
+  - `GlassScrollState.onFrame` 将滚动速度量化到 0.5px/帧，速度变化很小时不写 State，减少滑动时所有玻璃组件的无效重绘；卡片 `graphicsLayer` 去掉随滚动速度每帧更新的 `translationY`。
+  - Haze 模糊降耗：标题栏 18dp→12dp、Dock 20dp→14dp，关闭 noiseFactor。
+- 首页持仓标的行去掉市场徽标（US/CN/ETF 字样），只保留代码、占比进度条、现价与今日涨跌。
+- 风险预警条：在「全部」筛选下每条右侧新增「忽略」按钮；点击后该风险（按 `code|title` 记录到 SharedPreferences `home_risk_prefs`）不再出现在「全部」下；切到「风险」筛选页仍展示全部风险且不显示忽略按钮。风险数据与体检逻辑未改动。
+- 构建成功，38 单测全绿；versionCode 38 / versionName 1.19.8。
+### 20.0 v1.20.0 深色模式适配 + 滚动流畅度深度优化（2026-12-22）
+- 深色模式（含新闻页）：
+  - `Color.kt` 新增完整 `DarkAppColors`（深灰蓝底 #0B0E13 / 卡片 #14181F / 浅色文字 #F3F4F6 / 深色卡片边 / 深色 Dock 与选中胶囊 / 涨跌色提亮），并新增 `onChipDark`、`cardBorderTop/Mid`、`navPillStart/End/Highlight` 等 token；`Theme.kt` 按 `darkTheme` 动态提供浅色 / 深色 `AppColors` 与对应 Material `lightColorScheme` / `darkColorScheme`。
+  - 设置页「显示」新增「外观：跟随系统 / 浅色 / 深色」，持久化到 DataStore `theme_mode`（`SettingsStore` / `SettingsRepository` / `SettingsViewModel`）。
+  - `MainActivity` 解析外观模式（跟随系统时用 `isSystemInDarkTheme()`），通过 `enableEdgeToEdge` 动态切换状态栏 / 导航栏深浅图标。
+  - 全项目硬编码浅色（白字配深底、#F0F2F5 轨道、#111827 选中胶囊、#FFFFFF 浮层等）统一替换为主题 token；品牌渐变按钮 / 选中胶囊文字改用 `OnChipDark` 以适配深色模式。
+  - 新闻/文章页 `ArticleScreen`：外壳底色与文字使用 token；WebView 背景随主题切换，API 33+ 用 `isAlgorithmicDarkeningAllowed`、API 29~32 用 `forceDark`、API 26~28 注入兜底深色 CSS（深底浅字），切换主题即时刷新。
+- 滚动 / 切页流畅度（针对 v1.19.8 仍卡顿的问题）：
+  - 彻底移除运行时 Haze 实时模糊：页面内容层不再挂 `haze` 源、吸顶标题栏与底部 Dock 不再挂 `hazeChild`（`glassContentHazeSource()` 变为 no-op），标题栏改为轻量半透明底色 + 细分隔线，Dock 改为纯主题色胶囊；消除每帧对滚动内容的 RenderEffect 模糊开销。
+  - 去掉所有逐帧驱动的重绘：`LiquidGlassCard` / `glassEdge` / `GlassCapsule` / `GlassCircleIconButton` 不再读取 `GlassScrollState.velocity` 与设备倾斜（`rememberDeviceTilt` 恒为 0、不再注册加速度计），`GlassScrollTracker` 不再每帧 `withFrameNanos` 轮询写入速度；滑动时列表项不再每帧重绘。
+  - 去掉 `LiquidGlassCard`、`GlassCapsule`、`GlassCircleIconButton` 的 `graphicsLayer` 离屏层，Dock 去掉随滚动速度更新的缩放/位移图层；保留卡片阴影、边缘玻璃静态叠层与按压反馈。
+  - 首页「社区」筛选与其它分类一样默认折叠 5 条（点「展开全部」再渲染），避免一次组合 50~150 条社区帖导致长列表卡顿。
+  - 首页权重条 / 体检得分环 / 提示浮层等硬编码浅色同步改为主题 token。
+- 构建成功，38 单测全绿；versionCode 39 / versionName 1.20.0；产物 `dist/app-debug.apk`。
+
+### 20.1 v1.20.1 恢复玻璃效果 + 修复滑动 / 切页卡顿与首帧闪动（2026-12-22）
+- 保留玻璃效果（回应「不要把玻璃效果去掉」）：
+  - 恢复页面内容层 Haze 源（glassContentHazeSource()）与吸顶标题栏 / 底部 Dock 的 hazeChild 实时模糊；标题栏仅在滚动真正开始后挂 blur，Dock 半透明（0.88 alpha）模糊半径统一降到 10dp，避免不必要的 RenderEffect。
+  - 卡片 / 玻璃边缘恢复滑动迎光与按压玻璃叠层（LiquidGlassCard、glassEdge、Dock 读取 GlassScrollState.velocity），仍不恢复设备倾斜传感器、不给每张卡片挂 graphicsLayer 离屏层。
+  - GlassScrollTracker 改为按 20Hz（48ms）汇总位移再写入速度，滚动停止立即复位；相比逐帧写入，全屏玻璃重绘频率降到约 1/3。
+- 新闻列表卡顿 / 冲突（用户方向）：
+  - 首页「持仓动态」在折叠态（≤5 条）仍保持统一合卡；点「展开全部」或切换社区长列表后，改为 itemsIndexed 拆成独立 LazyColumn item（轻量 FeedRowCard：SurfaceWhite + glassEdge + CardBorder，无 shadow/离屏层），不再把几十上百条 FeedRow 塞进单张超高 LiquidGlassCard 导致滑动持续整块测量 / 重绘。
+- 底部导航切页首帧闪动（全局）：
+  - 新增 GlassHeaderScaffold：使用 SubcomposeLayout 在同一次 measure 中先测量吸顶标题栏高度，再把精确 topInset 交给内容列表；首页与家庭资产页移除 headerHeightPx 首帧 0 + onSizeChanged 异步更新，切到资产页 / 首页时金额与首卡不再先在顶部标题栏闪一下再落回。
+  - 其余页面（设置 / 体检 / AI / 性能 / 文章 / 详情）走 Scaffold 默认 contentWindowInsets 或 statusBarsPadding()，无需异步 header 高度，已核对不存在同类首帧 inset=0。
+- 构建成功，38 单测全绿；versionCode 40 / versionName 1.20.1；产物 dist/app-debug.apk。
+
+### 20.2 v1.20.2 修复滚动时标题栏下方黑线（2026-12-22）
+- 现象：滑动时吸顶标题栏（例如「美股长持」筛选行）下方出现一条横贯全屏的黑线。
+- 原因：v1.20.1 在 GlassScrollHeader 底部叠加的「滑动迎光带」直接用未归一化的 scrollState.velocity（px/帧，最大可达 20+）乘 alpha，且浅色主题下 primaryBlue 是墨黑 #111827，导致 alpha 被放大到接近 1 画出整条黑色横线。
+- 修复：移除标题栏这条额外的速度渐变带（标题栏玻璃感仍由 Haze 实时模糊 + 磨砂底 + 0.8dp 细边框提供），卡片 / Dock 的迎光带仍使用归一化到 ±1 的 scrollVelocity / 26，不受影响。
+- 构建成功，38 单测全绿；versionCode 41 / versionName 1.20.2；产物 dist/app-debug.apk。

@@ -3,6 +3,7 @@ package com.pfapp.portfolio.feature.portfolio
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.pfapp.portfolio.core.event.DataChangeBus
 import com.pfapp.portfolio.core.network.AppError
 import com.pfapp.portfolio.core.network.userMessage
 import com.pfapp.portfolio.core.settings.SettingsRepository
@@ -30,6 +31,7 @@ data class PortfolioManageUiState(
 class PortfolioViewModel @Inject constructor(
     private val portfolioRepository: PortfolioRepository,
     private val settingsRepository: SettingsRepository,
+    private val dataChangeBus: DataChangeBus,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -84,11 +86,13 @@ class PortfolioViewModel @Inject constructor(
             _uiState.update { it.copy(saving = true, error = null) }
             try {
                 if (editingId == null) {
-                    portfolioRepository.createPortfolio(name, s.baseCurrency)
+                    portfolioRepository.createPortfolio(name, s.baseCurrency, null)
+                    dataChangeBus.notifyChanged()
                     _uiState.update { it.copy(saving = false) }
                     onDone("已创建组合")
                 } else {
-                    portfolioRepository.updatePortfolio(editingId, name, s.baseCurrency)
+                    portfolioRepository.updatePortfolio(editingId, name, s.baseCurrency, null)
+                    dataChangeBus.notifyChanged()
                     _uiState.update { it.copy(saving = false) }
                     onDone("已保存修改")
                 }
@@ -108,6 +112,7 @@ class PortfolioViewModel @Inject constructor(
                 if (settingsRepository.settings.value.selectedPortfolioId == id) {
                     settingsRepository.setSelectedPortfolioId(null)
                 }
+                dataChangeBus.notifyChanged()
                 _uiState.update { it.copy(saving = false) }
                 onDone("已删除组合")
             } catch (e: AppError) {

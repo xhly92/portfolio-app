@@ -49,6 +49,8 @@ fun DonutChart(
     ringWidth: Dp = 24.dp,
 ) {
     val total = slices.sumOf { it.value.toDouble() }
+    val emptyRingColor = DividerColor
+    val singleSliceColor = ChartPalette[0]
     Box(modifier = modifier.size(diameter), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(diameter)) {
             val ring = ringWidth.toPx()
@@ -57,7 +59,7 @@ fun DonutChart(
             val topLeft = Offset(inset, inset)
             if (total <= 0.0) {
                 drawArc(
-                    color = DividerColor,
+                    color = emptyRingColor,
                     startAngle = 0f,
                     sweepAngle = 360f,
                     useCenter = false,
@@ -67,7 +69,7 @@ fun DonutChart(
                 )
             } else if (slices.size == 1) {
                 drawArc(
-                    color = ChartPalette[0],
+                    color = singleSliceColor,
                     startAngle = 0f,
                     sweepAngle = 360f,
                     useCenter = false,

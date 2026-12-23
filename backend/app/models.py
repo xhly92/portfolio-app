@@ -1,4 +1,4 @@
-"""数据库表模型（V1.0：不含单只债券、不含 AI 报告表）。"""
+"""数据库表模型（V2.4：新增 ai_reports AI 诊断报告表）。"""
 from __future__ import annotations
 
 import uuid
@@ -6,10 +6,12 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -44,6 +46,8 @@ class Portfolio(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(64))
     base_currency: Mapped[str] = mapped_column(String(8), default="CNY")  # CNY / USD
+    # 已实现盈亏（组合基准币种，手工维护）：用于补录之前已卖出持仓的累计盈亏，不计入持仓市值/浮动盈亏
+    realized_pnl: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"), server_default="0", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -118,3 +122,64 @@ class FxRate(Base):
     rate_date: Mapped[date] = mapped_column(Date, primary_key=True)
     usd_cny: Mapped[Decimal] = mapped_column(MONEY)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FamilyAssetItem(Base):
+    """家庭资产条目（现金 / 大件资产 / 其他资产 / 负债）。
+
+    「投资」分类不落库：始终实时取投资组合的当前持仓市值（见 services/family_asset_service.py）。
+    amount 存原币种正数金额（负债也存正数，展示时由客户端加负号）。
+    """
+
+    __tablename__ = "family_asset_items"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    category: Mapped[str] = mapped_column(String(16))  # cash / big_asset / other / liability
+    name: Mapped[str] = mapped_column(String(64))
+    amount: Mapped[Decimal] = mapped_column(MONEY)
+    currency: Mapped[str] = mapped_column(String(8), default="CNY")  # CNY / USD
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class FamilyAssetSnapshot(Base):
+    """家庭净资产月度快照：同一自然月（北京时间）多次修改只保留最新一条。"""
+
+    __tablename__ = "family_asset_snapshots"
+    __table_args__ = (UniqueConstraint("user_id", "month", name="uq_family_snapshot_user_month"),)
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    month: Mapped[str] = mapped_column(String(7))  # YYYY-MM（Asia/Shanghai）
+    total_assets: Mapped[Decimal] = mapped_column(MONEY)
+    total_liabilities: Mapped[Decimal] = mapped_column(MONEY)
+    net_worth: Mapped[Decimal] = mapped_column(MONEY)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AiReport(Base):
+    """AI 诊断报告：input_json 只存脱敏后的比例结构（无金额/股数/成本/组合名）。"""
+
+    __tablename__ = "ai_reports"
+    __table_args__ = (Index("ix_ai_reports_lookup", "user_id", "scope_key", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    scope_key: Mapped[str] = mapped_column(String(48))  # "overview" 或 portfolio_id 字符串
+    portfolio_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    input_hash: Mapped[str] = mapped_column(String(64), index=True)
+    input_json: Mapped[dict] = mapped_column(JSON)  # 脱敏输入（审计 / 复现）
+    report_json: Mapped[dict] = mapped_column(JSON)  # 规范化后的 4 段报告 + disclaimer
+    health_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    model: Mapped[str] = mapped_column(String(64))
+    prompt_version: Mapped[str] = mapped_column(String(16), default="ai-diag-v1")
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

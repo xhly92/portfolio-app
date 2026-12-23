@@ -57,6 +57,17 @@ object MoneyFormatter {
     /** 汇率：4 位小数 */
     fun formatFx(v: BigDecimal): String = v.setScale(4, RoundingMode.HALF_UP).toPlainString()
 
+    /** 对组合的今日贡献（百分点）：2 位小数带符号，如 "+0.12 个点" / "-0.05 个点" / "0.00 个点" */
+    fun formatContributionPct(v: BigDecimal): String {
+        val rounded = v.setScale(2, RoundingMode.HALF_UP)
+        val sign = when {
+            rounded.signum() < 0 -> "-"
+            rounded.signum() > 0 -> "+"
+            else -> ""
+        }
+        return sign + rounded.abs().toPlainString() + " 个点"
+    }
+
     /** 时间（HH:mm:ss，本地时区） */
     fun formatTime(instant: java.time.Instant?): String =
         instant?.atZone(java.time.ZoneId.systemDefault())?.toLocalTime()?.withNano(0)?.toString() ?: "—"
@@ -82,6 +93,26 @@ fun parsePositiveDecimal(raw: String): BigDecimal? {
 
 /** 输入框里的非负数（成本价允许填 0？按后端契约 avg_cost > 0，所以这里与 parsePositiveDecimal 相同） */
 fun parsePositiveDecimalOrNull(raw: String): BigDecimal? = parsePositiveDecimal(raw)
+
+/** 输入框里可正可负的金额：允许前导 "-"；整数最多 12 位、小数最多 6 位；非法 / 空 / 只有 "-" 返回 null */
+fun parseSignedDecimal(raw: String): BigDecimal? {
+    val t = raw.trim()
+    if (t.isEmpty() || t == "-") return null
+    if (!Regex("^-?\\d{1,12}(\\.\\d{1,6})?$").matches(t)) return null
+    val v = t.toBigDecimalOrNull() ?: return null
+    val limit = BigDecimal(MAX_AMOUNT)
+    if (v > limit || v < limit.negate()) return null
+    return v
+}
+
+/** 可负金额的输入过滤：保留可选的负号和数字 / 一个小数点，整数最多 12 位、小数最多 6 位 */
+fun sanitizeSignedDecimalInput(raw: String): String {
+    val t = raw.trim()
+    val negative = t.startsWith("-")
+    val body = if (negative) t.substring(1) else t
+    val cleaned = sanitizeDecimalInput(body)
+    return if (negative) "-$cleaned" else cleaned
+}
 
 /** 数字键盘输入过滤：只留数字和一个小数点，整数最多 12 位、小数最多 6 位 */
 fun sanitizeDecimalInput(raw: String): String {

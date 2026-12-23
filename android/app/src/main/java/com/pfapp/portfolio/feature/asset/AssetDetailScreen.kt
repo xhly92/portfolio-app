@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pfapp.portfolio.core.format.MoneyFormatter
 import com.pfapp.portfolio.core.ui.components.AppCard
 import com.pfapp.portfolio.core.ui.components.InfoRow
+import com.pfapp.portfolio.core.ui.components.InsightsSections
 import com.pfapp.portfolio.core.ui.components.MarketBadge
 import com.pfapp.portfolio.core.ui.components.PageHeader
 import com.pfapp.portfolio.core.ui.components.PnLText
@@ -50,10 +51,12 @@ import com.pfapp.portfolio.core.ui.theme.ErrorRed
 import com.pfapp.portfolio.core.ui.theme.PageBg
 import com.pfapp.portfolio.core.ui.theme.TextPrimary
 import com.pfapp.portfolio.core.ui.theme.TextSecondary
+import com.pfapp.portfolio.core.ui.theme.OnChipDark
 
 @Composable
 fun AssetDetailScreen(
     onBack: () -> Unit,
+    onOpenArticle: (url: String, title: String?) -> Unit,
     vm: AssetDetailViewModel = hiltViewModel(),
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -64,7 +67,7 @@ fun AssetDetailScreen(
         vm.messages.collect { snackbarHostState.showSnackbar(it) }
     }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, containerColor = PageBg) { padding ->
+    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, containerColor = Color.Transparent) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -132,12 +135,20 @@ fun AssetDetailScreen(
                             InfoRow("行情来源", d.priceSource ?: "—")
                         }
                     }
+                    // ---- 风险提示 / 机构评级 / 分红 / 相关新闻 ----
+                    InsightsSections(
+                        insights = state.insights,
+                        loading = state.insightsLoading,
+                        error = state.insightsError,
+                        onRetry = { vm.loadInsights() },
+                        onOpenUrl = onOpenArticle,
+                    )
                     Button(
                         onClick = { showSector = true },
                         enabled = !state.busy,
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = OnChipDark),
                     ) { Text("修改行业分类") }
                     Text(
                         text = "提示：在“全部资产”视图里，同一标的的持仓是跨组合合并展示的，不能在此修改数量或成本；请切换到具体组合后再点持仓进行编辑。",

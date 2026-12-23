@@ -4,6 +4,9 @@ import android.net.Uri
 
 object Routes {
     const val HOME = "home"
+    const val ASSETS = "assets"
+    const val ASSET_DETAIL = "assets/detail"
+    const val ASSET_TREND = "assets/trend"
     const val HEALTH = "health"
     const val AI = "ai"
     const val SETTINGS = "settings"
@@ -12,8 +15,10 @@ object Routes {
     const val HOLDING_DETAIL_PATTERN = "holding/{portfolioId}/{holdingId}"
     const val ASSET_DETAIL_PATTERN = "asset/{symbolKey}"
     const val PORTFOLIO_MANAGE_PATTERN = "portfolio/manage?portfolioId={portfolioId}"
+    const val ARTICLE_PATTERN = "article?url={url}&title={title}"
+    const val PERFORMANCE_PATTERN = "performance?portfolioId={portfolioId}"
 
-    val bottomTabRoutes = setOf(HOME, HEALTH, AI, SETTINGS)
+    val bottomTabRoutes = setOf(HOME, ASSETS, AI, SETTINGS)
 
     fun addHolding(portfolioId: String?): String =
         if (portfolioId.isNullOrBlank()) "addHolding" else "addHolding?portfolioId=${Uri.encode(portfolioId)}"
@@ -25,4 +30,11 @@ object Routes {
 
     fun portfolioManage(portfolioId: String?): String =
         if (portfolioId.isNullOrBlank()) "portfolio/manage" else "portfolio/manage?portfolioId=${Uri.encode(portfolioId)}"
+
+    fun article(url: String, title: String?): String =
+        "article?url=${Uri.encode(url)}&title=${Uri.encode(title.orEmpty())}"
+
+    /** 收益走势页；portfolioId=null 表示「全部资产」 */
+    fun performance(portfolioId: String?): String =
+        if (portfolioId.isNullOrBlank()) "performance" else "performance?portfolioId=${Uri.encode(portfolioId)}"
 }

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.pfapp.portfolio.core.network.AppError
 import com.pfapp.portfolio.core.network.userMessage
 import com.pfapp.portfolio.domain.model.AssetDetail
+import com.pfapp.portfolio.domain.model.Insights
 import com.pfapp.portfolio.domain.repository.AssetRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
@@ -23,6 +24,10 @@ data class AssetDetailUiState(
     val detail: AssetDetail? = null,
     val errorMessage: String? = null,
     val busy: Boolean = false,
+    // 资讯洞察（评级 / 分红 / 相关新闻 / 风险提示），独立加载，不阻塞主信息
+    val insights: Insights? = null,
+    val insightsLoading: Boolean = false,
+    val insightsError: String? = null,
 )
 
 @HiltViewModel
@@ -51,6 +56,21 @@ class AssetDetailViewModel @Inject constructor(
                 _uiState.update { it.copy(loading = false, detail = d, errorMessage = null) }
             } catch (e: AppError) {
                 _uiState.update { it.copy(loading = false, errorMessage = e.userMessage()) }
+            }
+        }
+        loadInsights()
+    }
+
+    /** 拉取该标的的评级 / 分红 / 新闻 / 风险提示；失败只在洞察区显示重试，不影响上方行情与标的信息 */
+    fun loadInsights() {
+        if (symbolKey.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(insightsLoading = true, insightsError = null) }
+            try {
+                val ins = assetRepository.insights(symbolKey)
+                _uiState.update { it.copy(insights = ins, insightsLoading = false, insightsError = null) }
+            } catch (e: AppError) {
+                _uiState.update { it.copy(insightsLoading = false, insightsError = e.userMessage()) }
             }
         }
     }

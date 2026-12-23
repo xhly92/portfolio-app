@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -13,9 +15,12 @@ from ..schemas import (
     AssetSearchItemOut,
     AssetSearchOut,
     AssetSectorUpdate,
+    InsightsOut,
     normalize_symbol_key,
 )
-from ..services.portfolio_service import as_utc, q2, q4
+from ..services.alerts import DEFAULT_ALERT_CONFIG, evaluate_alerts
+from ..services.portfolio_service import as_utc, build_overview, q2, q4
+from ..timeutil import today_sh_date
 
 router = APIRouter(prefix="/api/v1/assets", tags=["assets"], dependencies=[Depends(require_user)])
 
@@ -127,3 +132,68 @@ async def update_asset_sector(
     await session.commit()
     await session.refresh(asset)
     return _present(asset)
+
+
+_LEVEL_ORDER = {"red": 0, "yellow": 1, "info": 2}
+
+
+@router.get(
+    "/{symbol_key}/insights",
+    response_model=InsightsOut,
+    summary="个股资讯 / 评级趋势 / 分红 / 风险提醒（每块独立 available，失败只隐藏不报错）",
+)
+async def get_asset_insights(
+    symbol_key: str,
+    user_id: uuid.UUID = Depends(require_user),
+    session: AsyncSession = Depends(get_session),
+    services: Services = Depends(get_services),
+) -> InsightsOut:
+    asset = await _get_or_fetch_asset(session, services, symbol_key)
+    key = asset.symbol_key
+    symbol = key.split(":", 1)[1]
+    content = services.content_service
+    if content is None:
+        unavailable = {"available": False, "reason": "not_configured"}
+        return InsightsOut(
+            symbol_key=key,
+            market=asset.market,
+            as_of=datetime.now(timezone.utc),
+            news=unavailable,
+            rating=unavailable,
+            dividends=unavailable,
+            warnings=[],
+        )
+
+    # 风险提醒：先看该标的是否在用户持仓里（合并视图），再叠加体检里点名该标的的预警
+    raw = await build_overview(session, services.market_service, user_id)
+    row = next((h for h in raw["holdings"] if h["symbol_key"] == key), None)
+    warnings: list[dict] = []
+    if row is not None:
+        events: dict[str, dict] = {}
+        if asset.market == "US":
+            earnings = await content.earnings_date(key, asset.market, symbol)
+            if earnings is not None:
+                events[key] = {"earnings_date": earnings}
+        alerts = evaluate_alerts([row], events=events, today=today_sh_date(), config=DEFAULT_ALERT_CONFIG)
+        warnings.extend(a.to_dict() for a in alerts)
+    for w in raw["health"]["warnings"]:
+        if key in (w.get("symbols") or []):
+            warnings.append({**w, "source": "health"})
+    warnings.sort(key=lambda w: _LEVEL_ORDER.get(w.get("level") or "", 9))
+
+    try:
+        last_price = Decimal(asset.last_price) if asset.last_price is not None else None
+    except Exception:
+        last_price = None
+    if last_price is not None and last_price <= 0:
+        last_price = None
+
+    insights = await content.get_insights(
+        symbol_key=key,
+        market=asset.market,
+        symbol=symbol,
+        currency=asset.currency,
+        last_price=last_price,
+        warnings=warnings,
+    )
+    return InsightsOut(**insights)

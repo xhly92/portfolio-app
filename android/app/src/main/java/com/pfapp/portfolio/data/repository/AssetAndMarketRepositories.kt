@@ -10,6 +10,7 @@ import com.pfapp.portfolio.data.local.IoDispatcher
 import com.pfapp.portfolio.data.mapper.toDomain
 import com.pfapp.portfolio.domain.model.AssetDetail
 import com.pfapp.portfolio.domain.model.AssetOption
+import com.pfapp.portfolio.domain.model.Insights
 import com.pfapp.portfolio.domain.model.MarketRefreshResult
 import com.pfapp.portfolio.domain.model.MarketStatusSnapshot
 import com.pfapp.portfolio.domain.repository.AssetRepository
@@ -48,6 +49,10 @@ class AssetRepositoryImpl @Inject constructor(
 
     override suspend fun patchSector(symbolKey: String, sector: String): AssetDetail = withContext(io) {
         apiCall(json, authEventBus) { api.patchAssetSector(symbolKey, AssetSectorUpdateDto(sector)) }.toDomain()
+    }
+
+    override suspend fun insights(symbolKey: String): Insights = withContext(io) {
+        apiCall(json, authEventBus) { api.assetInsights(symbolKey) }.toDomain()
     }
 }
 

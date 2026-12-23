@@ -1,0 +1,308 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="393" height="1220" viewBox="0 0 393 1220" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- Global Canvas & Aurora Glows -->
+    <radialGradient id="auroraBlue" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(55 95) rotate(45) scale(250)">
+      <stop stop-color="#2A82E4" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#070B14" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="auroraCyan" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(360 320) rotate(135) scale(220)">
+      <stop stop-color="#06B6D4" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#070B14" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="auroraIndigo" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(196 1050) rotate(90) scale(260)">
+      <stop stop-color="#6366F1" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#070B14" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Hero Glass Surface -->
+    <linearGradient id="heroBg" x1="16" y1="162" x2="377" y2="372" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1E2D4A" stop-opacity="0.86"/>
+      <stop offset="1" stop-color="#0E1626" stop-opacity="0.94"/>
+    </linearGradient>
+    <linearGradient id="glassCardBg" x1="16" y1="0" x2="377" y2="180" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#18233A" stop-opacity="0.72"/>
+      <stop offset="1" stop-color="#10182B" stop-opacity="0.78"/>
+    </linearGradient>
+    <linearGradient id="rimStroke" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="0.45" stop-color="#7DD3FC" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="activeTabGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#2A82E4"/>
+      <stop offset="1" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="35" y1="405" x2="79" y2="449" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#2A82E4"/>
+    </linearGradient>
+    <linearGradient id="dockBg" x1="20" y1="1132" x2="373" y2="1196" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#152036" stop-opacity="0.90"/>
+      <stop offset="1" stop-color="#0D1526" stop-opacity="0.94"/>
+    </linearGradient>
+    <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Layer 0: Background & Ambient Aurora -->
+  <g id="Background_AmbientAurora">
+    <rect width="393" height="1220" fill="#070B14"/>
+    <rect width="393" height="1220" fill="url(#auroraBlue)"/>
+    <rect width="393" height="1220" fill="url(#auroraCyan)"/>
+    <rect width="393" height="1220" fill="url(#auroraIndigo)"/>
+  </g>
+
+  <!-- Layer 1: Status Bar -->
+  <g id="StatusBar">
+    <text x="24" y="34" fill="#F8FAFC" font-family="Inter, PingFang SC, sans-serif" font-size="14" font-weight="600">13:50</text>
+    <text x="305" y="34" fill="#CBD5E1" font-family="Inter, sans-serif" font-size="12" font-weight="600">5G</text>
+    <rect x="332" y="23" width="34" height="15" rx="4" fill="rgba(255,255,255,0.14)" stroke="rgba(255,255,255,0.35)" stroke-width="1"/>
+    <rect x="334" y="25" width="18" height="11" rx="2.5" fill="#F8FAFC"/>
+    <text x="355" y="34" fill="#F8FAFC" font-family="Inter, sans-serif" font-size="9" font-weight="700" text-anchor="middle">49</text>
+  </g>
+
+  <!-- Layer 2: Top Header Bar -->
+  <g id="TopHeader">
+    <text x="16" y="92" fill="#F8FAFC" font-family="PingFang SC, Inter, sans-serif" font-size="26" font-weight="700">我的组合</text>
+    <!-- FX Pill -->
+    <g id="FxRatePill">
+      <rect x="132" y="68" width="128" height="28" rx="14" fill="rgba(255,255,255,0.07)" stroke="rgba(255,255,255,0.13)" stroke-width="1"/>
+      <text x="144" y="86" fill="#CBD5E1" font-family="Inter, sans-serif" font-size="12" font-weight="500">USD/CNY 6.7042</text>
+      <path d="M244 80L248 84L252 80" stroke="#94A3B8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <!-- Add Button -->
+    <g id="AddHoldingButton">
+      <circle cx="358" cy="82" r="19" fill="rgba(56,189,248,0.14)" stroke="rgba(125,211,252,0.35)" stroke-width="1"/>
+      <path d="M358 75V89M351 82H365" stroke="#38BDF8" stroke-width="2" stroke-linecap="round"/>
+    </g>
+  </g>
+
+  <!-- Layer 3: Portfolio Filter Tabs & Manage Action -->
+  <g id="PortfolioFilterRow">
+    <g id="Tab_AllAssets">
+      <rect x="16" y="114" width="84" height="34" rx="17" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.10)" stroke-width="1"/>
+      <text x="58" y="135" fill="#94A3B8" font-family="PingFang SC, sans-serif" font-size="13" font-weight="500" text-anchor="middle">全部资产</text>
+    </g>
+    <g id="Tab_USLongTerm_Active">
+      <rect x="108" y="114" width="88" height="34" rx="17" fill="url(#activeTabGrad)"/>
+      <text x="152" y="135" fill="#FFFFFF" font-family="PingFang SC, sans-serif" font-size="13" font-weight="600" text-anchor="middle">美股长持</text>
+    </g>
+    <g id="Action_Manage">
+      <path d="M326 127H338M326 135H338M330 124V130M334 132V138" stroke="#94A3B8" stroke-width="1.4" stroke-linecap="round"/>
+      <text x="345" y="135" fill="#94A3B8" font-family="PingFang SC, sans-serif" font-size="13" font-weight="500">管理</text>
+    </g>
+  </g>
+
+  <!-- Layer 4: Hero Net Worth Card -->
+  <g id="HeroNetWorthCard">
+    <rect x="16" y="164" width="361" height="206" rx="24" fill="url(#heroBg)" stroke="url(#rimStroke)" stroke-width="1"/>
+    <!-- Top Specular Highlight Line -->
+    <line x1="48" y1="164.5" x2="210" y2="164.5" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1"/>
+
+    <!-- Top Row -->
+    <text x="36" y="196" fill="#94A3B8" font-family="PingFang SC, Inter, sans-serif" font-size="13" font-weight="500">总资产净值 (USD)</text>
+    <g id="LiveSyncBadge">
+      <rect x="261" y="178" width="96" height="26" rx="13" fill="rgba(52,211,153,0.12)" stroke="rgba(52,211,153,0.28)" stroke-width="1"/>
+      <circle cx="274" cy="191" r="3.5" fill="#34D399" filter="url(#softGlow)"/>
+      <text x="284" y="195" fill="#6EE7B7" font-family="PingFang SC, sans-serif" font-size="11.5" font-weight="600">盘中同步中</text>
+    </g>
+
+    <!-- Main Financial Amount (Hierarchical Integer + Decimal) -->
+    <g id="HeroBalanceText">
+      <text x="36" y="250" fill="rgba(248,250,252,0.68)" font-family="Inter, sans-serif" font-size="24" font-weight="600">$</text>
+      <text x="54" y="250" fill="#F8FAFC" font-family="Inter, sans-serif" font-size="38" font-weight="700" letter-spacing="-0.8">99,431</text>
+      <text x="184" y="250" fill="rgba(248,250,252,0.56)" font-family="Inter, sans-serif" font-size="22" font-weight="500">.48</text>
+    </g>
+
+    <!-- Hairline Divider -->
+    <line x1="36" y1="274" x2="357" y2="274" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="0.75"/>
+
+    <!-- Symmetrical 2-Column P&L -->
+    <g id="PnL_Today">
+      <text x="36" y="298" fill="#94A3B8" font-family="PingFang SC, sans-serif" font-size="12" font-weight="500">今日盈亏 · 美股</text>
+      <text x="36" y="325" fill="#34D399" font-family="Inter, sans-serif" font-size="19" font-weight="700">+$483.06</text>
+      <rect x="36" y="335" width="58" height="20" rx="10" fill="rgba(52,211,153,0.14)"/>
+      <text x="65" y="349" fill="#34D399" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" text-anchor="middle">+0.49%</text>
+    </g>
+
+    <line x1="196" y1="290" x2="196" y2="352" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="0.75"/>
+
+    <g id="PnL_Total">
+      <text x="214" y="298" fill="#94A3B8" font-family="PingFang SC, sans-serif" font-size="12" font-weight="500">累计总收益</text>
+      <text x="214" y="325" fill="#FB7185" font-family="Inter, sans-serif" font-size="19" font-weight="700">-$6,066.30</text>
+      <rect x="214" y="335" width="58" height="20" rx="10" fill="rgba(251,113,133,0.14)"/>
+      <text x="243" y="349" fill="#FB7185" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" text-anchor="middle">-5.74%</text>
+    </g>
+  </g>
+
+  <!-- Layer 5: Portfolio Health Card -->
+  <g id="PortfolioHealthCard">
+    <rect x="16" y="386" width="361" height="82" rx="20" fill="url(#glassCardBg)" stroke="url(#rimStroke)" stroke-width="1"/>
+    <!-- Gauge 84 -->
+    <g id="HealthScoreRing">
+      <circle cx="57" cy="427" r="22" stroke="rgba(255,255,255,0.09)" stroke-width="5"/>
+      <path d="M 57.00 405.00 A 22 22 0 1 1 38.42 415.21" stroke="url(#ringGrad)" stroke-width="5" stroke-linecap="round" filter="url(#softGlow)"/>
+      <text x="57" y="433" fill="#F8FAFC" font-family="Inter, sans-serif" font-size="16" font-weight="700" text-anchor="middle">84</text>
+    </g>
+    <!-- Middle Info -->
+    <text x="94" y="418" fill="#F8FAFC" font-family="PingFang SC, sans-serif" font-size="15" font-weight="600">组合体检</text>
+    <rect x="162" y="403" width="54" height="20" rx="6" fill="rgba(56,189,248,0.14)"/>
+    <text x="189" y="417" fill="#7DD3FC" font-family="PingFang SC, Inter, sans-serif" font-size="11" font-weight="600" text-anchor="middle">B · 良好</text>
+    <text x="94" y="443" fill="#94A3B8" font-family="PingFang SC, sans-serif" font-size="12">2 条预警 · 单一市场暴露过高...</text>
+    <!-- CTA -->
+    <text x="359" y="431" fill="#38BDF8" font-family="PingFang SC, sans-serif" font-size="13" font-weight="600" text-anchor="end">查看体检 ›</text>
+  </g>
+
+  <!-- Layer 6: Holdings Unified Card -->
+  <g id="HoldingsSection">
+    <text x="18" y="500" fill="#F8FAFC" font-family="PingFang SC, sans-serif" font-size="15" font-weight="600">持仓标的 (2)</text>
+    <text x="375" y="500" fill="#64748B" font-family="PingFang SC, sans-serif" font-size="12" font-weight="500" text-anchor="end">市值 · 今日贡献</text>
+
+    <rect x="16" y="512" width="361" height="156" rx="20" fill="url(#glassCardBg)" stroke="url(#rimStroke)" stroke-width="1"/>
+
+    <!-- Row 1: VOO -->
+    <g id="HoldingRow_VOO">
+      <rect x="32" y="530" width="34" height="20" rx="6" fill="rgba(99,102,241,0.18)"/>
+      <text x="49" y="544" fill="#A5B4FC" font-family="Inter, sans-serif" font-size="11" font-weight="700" text-anchor="middle">ETF</text>
+      <text x="74" y="546" fill="#F8FAFC" font-family="Inter, sans-serif" font-size="16" font-weight="700">VOO</text>
+      <text x="32" y="570" fill="#94A3B8" font-family="PingFang SC, Inter, sans-serif" font-size="12">占比 74.91%</text>
+      <!-- Mini weight bar -->
+      <rect x="110" y="563" width="90" height="4" rx="2" fill="rgba(255,255,255,0.08)"/>
+      <rect x="110" y="563" width="67" height="4" rx="2" fill="#38BDF8"/>
+      <!-- Right values -->
+      <text x="361" y="546" fill="#F8FAFC" font-family="Inter, sans-serif" font-size="16" font-weight="700" text-anchor="end">$672.50</text>
+      <text x="361" y="569" fill="#34D399" font-family="Inter, sans-serif" font-size="13" font-weight="600" text-anchor="end">+0.57%</text>
+    </g>
+
+    <line x1="32" y1="590" x2="361" y2="590" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="0.75"/>
+
+    <!-- Row 2: SPMO -->
+    <g id="HoldingRow_SPMO">
+      <rect x="32" y="608" width="34" height="20" rx="6" fill="rgba(99,102,241,0.18)"/>
+      <text x="49" y="622" fill="#A5B4FC" font-family="Inter, sans-serif" font-size="11" font-weight="700" text-anchor="middle">ETF</text>
+      <text x="74" y="624" fill="#F8FAFC" font-family="Inter, sans-serif" font-size="16" font-weight="700">SPMO</text>
+      <text x="32" y="648" fill="#94A3B8" font-family="PingFang SC, Inter, sans-serif" font-size="12">占比 25.09%</text>
+      <!-- Mini weight bar -->
+      <rect x="110" y="641" width="90" height="4" rx="2" fill="rgba(255,255,255,0.08)"/>
+      <rect x="110" y="641" width="23" height="4" rx="2" fill="#2A82E4"/>
+      <!-- Right values -->
+      <text x="361" y="624" fill="#F8FAFC" font-family="Inter, sans-serif" font-size="16" font-weight="700" text-anchor="end">$129.62</text>
+      <text x="361" y="647" fill="#34D399" font-family="Inter, sans-serif" font-size="13" font-weight="600" text-anchor="end">+0.23%</text>
+    </g>
+  </g>
+
+  <!-- Layer 7: Compact Realized P&L Bar -->
+  <g id="RealizedPnLBar">
+    <rect x="16" y="684" width="361" height="52" rx="16" fill="url(#glassCardBg)" stroke="url(#rimStroke)" stroke-width="1"/>
+    <text x="32" y="715" fill="#E2E8F0" font-family="PingFang SC, sans-serif" font-size="14" font-weight="600">已实现盈亏</text>
+    <!-- Info icon -->
+    <circle cx="114" cy="710" r="7" stroke="#64748B" stroke-width="1.2"/>
+    <text x="114" y="714" fill="#64748B" font-family="Inter, sans-serif" font-size="9.5" font-weight="700" text-anchor="middle">i</text>
+    <!-- Amount & Edit -->
+    <text x="316" y="715" fill="#34D399" font-family="Inter, sans-serif" font-size="15" font-weight="700" text-anchor="end">+$227.67</text>
+    <text x="361" y="715" fill="#38BDF8" font-family="PingFang SC, sans-serif" font-size="13" font-weight="600" text-anchor="end">修改</text>
+  </g>
+
+  <!-- Layer 8: Holdings Feed -->
+  <g id="HoldingsFeed">
+    <text x="18" y="772" fill="#F8FAFC" font-family="PingFang SC, sans-serif" font-size="15" font-weight="600">持仓动态</text>
+    <text x="86" y="772" fill="#64748B" font-family="PingFang SC, sans-serif" font-size="12">新闻 · 社区 · 评级 · 分红 · 风险</text>
+
+    <!-- Feed Filter Chips -->
+    <g id="FeedFilterChips">
+      <rect x="16" y="786" width="58" height="30" rx="15" fill="url(#activeTabGrad)"/>
+      <text x="45" y="805" fill="#FFFFFF" font-family="PingFang SC, sans-serif" font-size="12.5" font-weight="600" text-anchor="middle">全部</text>
+      <rect x="82" y="786" width="58" height="30" rx="15" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.08)"/>
+      <text x="111" y="805" fill="#94A3B8" font-family="PingFang SC, sans-serif" font-size="12.5" text-anchor="middle">新闻</text>
+      <rect x="148" y="786" width="58" height="30" rx="15" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.08)"/>
+      <text x="177" y="805" fill="#94A3B8" font-family="PingFang SC, sans-serif" font-size="12.5" text-anchor="middle">社区</text>
+      <rect x="214" y="786" width="58" height="30" rx="15" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.08)"/>
+      <text x="243" y="805" fill="#94A3B8" font-family="PingFang SC, sans-serif" font-size="12.5" text-anchor="middle">评级</text>
+      <rect x="280" y="786" width="58" height="30" rx="15" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.08)"/>
+      <text x="309" y="805" fill="#94A3B8" font-family="PingFang SC, sans-serif" font-size="12.5" text-anchor="middle">分红</text>
+    </g>
+
+    <!-- Compact Risk Banners -->
+    <g id="RiskBanner_01">
+      <rect x="16" y="828" width="361" height="44" rx="14" fill="rgba(251,113,133,0.09)" stroke="rgba(251,113,133,0.22)" stroke-width="1"/>
+      <rect x="16" y="838" width="3" height="24" rx="1.5" fill="#F43F5E"/>
+      <rect x="30" y="840" width="34" height="20" rx="6" fill="rgba(244,63,94,0.18)"/>
+      <text x="47" y="854" fill="#FDA4AF" font-family="PingFang SC, sans-serif" font-size="11" font-weight="600" text-anchor="middle">风险</text>
+      <text x="74" y="855" fill="#F8FAFC" font-family="PingFang SC, sans-serif" font-size="14" font-weight="600">单一市场暴露过高</text>
+      <text x="361" y="854" fill="#94A3B8" font-family="PingFang SC, sans-serif" font-size="12" text-anchor="end">体检 ›</text>
+    </g>
+
+    <g id="RiskBanner_02">
+      <rect x="16" y="882" width="361" height="44" rx="14" fill="rgba(251,113,133,0.09)" stroke="rgba(251,113,133,0.22)" stroke-width="1"/>
+      <rect x="16" y="892" width="3" height="24" rx="1.5" fill="#F43F5E"/>
+      <rect x="30" y="894" width="34" height="20" rx="6" fill="rgba(244,63,94,0.18)"/>
+      <text x="47" y="908" fill="#FDA4AF" font-family="PingFang SC, sans-serif" font-size="11" font-weight="600" text-anchor="middle">风险</text>
+      <text x="74" y="909" fill="#F8FAFC" font-family="PingFang SC, sans-serif" font-size="14" font-weight="600">防御资产不足</text>
+      <text x="361" y="908" fill="#94A3B8" font-family="PingFang SC, sans-serif" font-size="12" text-anchor="end">体检 ›</text>
+    </g>
+
+    <!-- Unified News Glass Card -->
+    <g id="NewsUnifiedCard">
+      <rect x="16" y="938" width="361" height="178" rx="20" fill="url(#glassCardBg)" stroke="url(#rimStroke)" stroke-width="1"/>
+
+      <!-- News Item 1 -->
+      <g id="NewsItem_01">
+        <rect x="32" y="954" width="34" height="18" rx="5" fill="rgba(56,189,248,0.14)"/>
+        <text x="49" y="967" fill="#7DD3FC" font-family="PingFang SC, sans-serif" font-size="10.5" font-weight="600" text-anchor="middle">新闻</text>
+        <text x="74" y="967" fill="#E2E8F0" font-family="Inter, sans-serif" font-size="12" font-weight="700">VOO</text>
+        <text x="361" y="967" fill="#64748B" font-family="Inter, PingFang SC, sans-serif" font-size="11" text-anchor="end">Seeking Alpha · 7 小时前</text>
+        <text x="32" y="990" fill="#F8FAFC" font-family="PingFang SC, sans-serif" font-size="14" font-weight="600">世界市场观察列表：2026 年 12 月 21 日</text>
+        <text x="32" y="1010" fill="#94A3B8" font-family="PingFang SC, sans-serif" font-size="12">截至 2026 年 12 月 21 日，我们观察名单上的 9 个指数...</text>
+      </g>
+
+      <line x1="32" y1="1026" x2="361" y2="1026" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="0.75"/>
+
+      <!-- News Item 2 -->
+      <g id="NewsItem_02">
+        <rect x="32" y="1040" width="34" height="18" rx="5" fill="rgba(56,189,248,0.14)"/>
+        <text x="49" y="1053" fill="#7DD3FC" font-family="PingFang SC, sans-serif" font-size="10.5" font-weight="600" text-anchor="middle">新闻</text>
+        <text x="74" y="1053" fill="#E2E8F0" font-family="Inter, sans-serif" font-size="12" font-weight="700">SPMO</text>
+        <text x="361" y="1053" fill="#64748B" font-family="Inter, PingFang SC, sans-serif" font-size="11" text-anchor="end">Seeking Alpha · 7 小时前</text>
+        <text x="32" y="1076" fill="#F8FAFC" font-family="PingFang SC, sans-serif" font-size="14" font-weight="600">标准普尔 500 指数连续三天上涨 1%</text>
+        <text x="32" y="1096" fill="#94A3B8" font-family="PingFang SC, sans-serif" font-size="12">截至 12 月 18 日收盘，标准普尔 500 指数连续三天上涨...</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Layer 9: Floating Glass Bottom Navigation -->
+  <g id="FloatingGlassBottomNav">
+    <rect x="20" y="1136" width="353" height="64" rx="32" fill="url(#dockBg)" stroke="url(#rimStroke)" stroke-width="1"/>
+    <!-- Active Lens Pill (Tab 1: 组合) -->
+    <rect x="28" y="1143" width="84" height="50" rx="25" fill="rgba(56,189,248,0.16)" stroke="rgba(125,211,252,0.34)" stroke-width="1"/>
+
+    <!-- Tab 1: 组合 (Active) -->
+    <g id="Nav_Portfolio_Active">
+      <rect x="61" y="1152" width="18" height="14" rx="3" stroke="#38BDF8" stroke-width="1.75"/>
+      <path d="M66 1152V1149C66 1148.4 66.4 1148 67 1148H73C73.6 1148 74 1148.4 74 1149V1152" stroke="#38BDF8" stroke-width="1.75"/>
+      <text x="70" y="1183" fill="#38BDF8" font-family="PingFang SC, sans-serif" font-size="11" font-weight="600" text-anchor="middle">组合</text>
+    </g>
+    <!-- Tab 2: 资产 -->
+    <g id="Nav_Assets">
+      <circle cx="155" cy="1159" r="8" stroke="#64748B" stroke-width="1.75"/>
+      <path d="M155 1151V1159H163" stroke="#64748B" stroke-width="1.75" stroke-linecap="round"/>
+      <text x="155" y="1183" fill="#64748B" font-family="PingFang SC, sans-serif" font-size="11" font-weight="500" text-anchor="middle">资产</text>
+    </g>
+    <!-- Tab 3: AI 诊断 -->
+    <g id="Nav_AI">
+      <path d="M240 1150L242.4 1156.6L249 1159L242.4 1161.4L240 1168L237.6 1161.4L231 1159L237.6 1156.6L240 1150Z" stroke="#64748B" stroke-width="1.75" stroke-linejoin="round"/>
+      <text x="240" y="1183" fill="#64748B" font-family="PingFang SC, Inter, sans-serif" font-size="11" font-weight="500" text-anchor="middle">AI 诊断</text>
+    </g>
+    <!-- Tab 4: 设置 -->
+    <g id="Nav_Settings">
+      <circle cx="326" cy="1159" r="3" stroke="#64748B" stroke-width="1.75"/>
+      <circle cx="326" cy="1159" r="8" stroke="#64748B" stroke-width="1.75" stroke-dasharray="3 2.5"/>
+      <text x="326" y="1183" fill="#64748B" font-family="PingFang SC, sans-serif" font-size="11" font-weight="500" text-anchor="middle">设置</text>
+    </g>
+  </g>
+</svg>

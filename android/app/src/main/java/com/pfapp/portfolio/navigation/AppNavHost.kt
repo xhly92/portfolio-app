@@ -1,28 +1,27 @@
 package com.pfapp.portfolio.navigation
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -34,26 +33,35 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.pfapp.portfolio.core.AppViewModel
-import com.pfapp.portfolio.core.ui.theme.ChipDark
-import com.pfapp.portfolio.core.ui.theme.ChipLightBg
-import com.pfapp.portfolio.core.ui.theme.PageBg
-import com.pfapp.portfolio.core.ui.theme.TextSecondary
-import com.pfapp.portfolio.feature.aidiagnosis.AiDiagnosisPlaceholderScreen
+import com.pfapp.portfolio.core.ui.components.AmbientAuroraBackground
+import com.pfapp.portfolio.core.ui.components.FloatingGlassBottomNav
+import com.pfapp.portfolio.core.ui.components.GlassIcons
+import com.pfapp.portfolio.core.ui.components.GlassNavItem
+import com.pfapp.portfolio.core.ui.components.GlassScrollState
+import com.pfapp.portfolio.core.ui.components.LocalGlassScrollState
+import com.pfapp.portfolio.core.ui.components.LocalContentHazeState
+import com.pfapp.portfolio.core.ui.components.LocalHazeState
+import com.pfapp.portfolio.feature.aidiagnosis.AiDiagnosisScreen
+import com.pfapp.portfolio.feature.article.ArticleScreen
 import com.pfapp.portfolio.feature.asset.AssetDetailScreen
+import com.pfapp.portfolio.feature.familyasset.FamilyAssetDetailScreen
+import com.pfapp.portfolio.feature.familyasset.FamilyAssetScreen
+import com.pfapp.portfolio.feature.familyasset.FamilyAssetTrendScreen
 import com.pfapp.portfolio.feature.health.HealthScreen
 import com.pfapp.portfolio.feature.holdingadd.AddHoldingScreen
 import com.pfapp.portfolio.feature.holdingdetail.HoldingDetailScreen
 import com.pfapp.portfolio.feature.home.HomeScreen
+import com.pfapp.portfolio.feature.performance.PerformanceScreen
 import com.pfapp.portfolio.feature.portfolio.PortfolioManageScreen
 import com.pfapp.portfolio.feature.settings.SettingsScreen
-
-private data class BottomTab(val route: String, val label: String, val icon: ImageVector)
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 
 private val bottomTabs = listOf(
-    BottomTab(Routes.HOME, "组合", Icons.Filled.Home),
-    BottomTab(Routes.HEALTH, "体检", Icons.Filled.Favorite),
-    BottomTab(Routes.AI, "AI 诊断", Icons.Filled.Star),
-    BottomTab(Routes.SETTINGS, "设置", Icons.Filled.Settings),
+    GlassNavItem(Routes.HOME, "组合", GlassIcons.Portfolio),
+    GlassNavItem(Routes.ASSETS, "资产", GlassIcons.Assets),
+    GlassNavItem(Routes.AI, "AI 诊断", GlassIcons.Sparkle),
+    GlassNavItem(Routes.SETTINGS, "设置", GlassIcons.Settings),
 )
 
 @Composable
@@ -63,6 +71,12 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val showBottomBar = currentRoute in Routes.bottomTabRoutes
+    // Obsidian Glass：hazeState 以全屏极光背景为 blur source（玻璃卡片模糊极光）；contentHazeState 以页面内容层为 blur source（
+    // 悬浮 Dock / 吸顶玻璃标题栏在滚动时实时模糊从下方穿过的卡片与文字）。两个 source 互为兄弟，互不为祖先。
+    val hazeState = remember { HazeState() }
+    // 全局滚动速度：页面里的 GlassScrollTracker 写入，卡片与 Dock 在绘制阶段读取（滑动迎光 / 惯性）
+    val glassScrollState = remember { GlassScrollState() }
+    val contentHazeState = remember { HazeState() }
 
     val navigateTab: (String) -> Unit = { route ->
         navController.navigate(route) {
@@ -80,37 +94,43 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
         }
     }
 
-    Scaffold(
-        containerColor = PageBg,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            if (showBottomBar) {
-                NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
-                    bottomTabs.forEach { tab ->
-                        val selected = currentRoute == tab.route
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { if (!selected) navigateTab(tab.route) },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label, fontSize = 11.sp) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = ChipDark,
-                                selectedTextColor = ChipDark,
-                                indicatorColor = ChipLightBg,
-                                unselectedIconColor = TextSecondary,
-                                unselectedTextColor = TextSecondary,
-                            ),
-                        )
-                    }
-                }
-            }
-        },
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = Routes.HOME,
-            modifier = Modifier.padding(innerPadding),
-        ) {
+    CompositionLocalProvider(
+        LocalHazeState provides hazeState,
+        LocalContentHazeState provides contentHazeState,
+        LocalGlassScrollState provides glassScrollState,
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            AmbientAuroraBackground(
+                modifier = Modifier.matchParentSize(),
+            )
+            Scaffold(
+                containerColor = Color.Transparent,
+                // 只把底部导航栏 inset 交给外层：顶部状态栏不在这里留白，让首页 / 家庭资产可以整屏滚到状态栏下面
+                contentWindowInsets = WindowInsets.navigationBars,
+                snackbarHost = {
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.padding(bottom = if (showBottomBar) 92.dp else 0.dp),
+                    )
+                },
+            ) { innerPadding ->
+                NavHost(
+                    navController = navController,
+                    startDestination = Routes.HOME,
+                    // 注意：contentHazeState 的 haze 源只挂在各页面的滚动列表（glassContentHazeSource）上；
+                    // 这里（NavHost）不能挂——吸顶玻璃标题栏在 NavHost 内部，会变成 source 的后代触发 Haze 运行时异常闪退。
+                    // consumeWindowInsets：外层 Scaffold 已处理状态栏/导航栏 inset，消费掉之后各页面自己的 Scaffold 不再重复加一遍
+                    // （否则标题栏会同时吃到两层状态栏高度，离状态栏远了一大截）
+                    modifier = Modifier
+                        .padding(innerPadding)
+                        .consumeWindowInsets(innerPadding),
+                    // 关闭页面切换的默认 700ms 淡入淡出：切换瞬间新页面仍是半透明，旧页面透过背景，
+                    // 表现为「加载时标题栏/状态栏颜色发白、标题看不见」。改为即时切换后颜色与标题首帧即稳定。
+                    enterTransition = { EnterTransition.None },
+                    exitTransition = { ExitTransition.None },
+                    popEnterTransition = { EnterTransition.None },
+                    popExitTransition = { ExitTransition.None },
+                ) {
             composable(Routes.HOME) { entry ->
                 val dataChanged by entry.savedStateHandle.getStateFlow("data_changed", false).collectAsStateWithLifecycle()
                 val toast by entry.savedStateHandle.getStateFlow<String?>("toast", null).collectAsStateWithLifecycle()
@@ -120,6 +140,9 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
                     onOpenManagePortfolios = { pid -> navController.navigate(Routes.portfolioManage(pid)) },
                     onOpenHolding = { pid, hid -> navController.navigate(Routes.holdingDetail(pid, hid)) },
                     onOpenAsset = { key -> navController.navigate(Routes.assetDetail(key)) },
+                    onOpenArticle = { url, title -> navController.navigate(Routes.article(url, title)) },
+                    onOpenHealth = { navController.navigate(Routes.HEALTH) },
+                    onOpenPerformance = { pid -> navController.navigate(Routes.performance(pid)) },
                     dataChanged = dataChanged,
                     toastMessage = toast,
                     onEventsConsumed = {
@@ -128,11 +151,38 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
                     },
                 )
             }
+            composable(Routes.ASSETS) {
+                FamilyAssetScreen(
+                    onOpenSettings = { navigateTab(Routes.SETTINGS) },
+                    onOpenDetail = { navController.navigate(Routes.ASSET_DETAIL) },
+                    onOpenTrend = { navController.navigate(Routes.ASSET_TREND) },
+                    onOpenPortfolios = { navigateTab(Routes.HOME) },
+                )
+            }
+            composable(Routes.ASSET_DETAIL) {
+                FamilyAssetDetailScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenPortfolios = {
+                        navController.popBackStack()
+                        navigateTab(Routes.HOME)
+                    },
+                )
+            }
+            composable(Routes.ASSET_TREND) {
+                FamilyAssetTrendScreen(onBack = { navController.popBackStack() })
+            }
             composable(Routes.HEALTH) {
-                HealthScreen(onOpenSettings = { navigateTab(Routes.SETTINGS) })
+                HealthScreen(
+                    onOpenSettings = { navigateTab(Routes.SETTINGS) },
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable(Routes.AI) {
-                AiDiagnosisPlaceholderScreen(onOpenHealth = { navigateTab(Routes.HEALTH) })
+                AiDiagnosisScreen(
+                    onOpenSettings = { navigateTab(Routes.SETTINGS) },
+                    onOpenHome = { navigateTab(Routes.HOME) },
+                    onOpenHealth = { navController.navigate(Routes.HEALTH) },
+                )
             }
             composable(Routes.SETTINGS) {
                 SettingsScreen()
@@ -162,6 +212,7 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
             ) {
                 HoldingDetailScreen(
                     onBack = { navController.popBackStack() },
+                    onOpenArticle = { url, title -> navController.navigate(Routes.article(url, title)) },
                     onChanged = {
                         navController.previousBackStackEntry?.savedStateHandle?.set("data_changed", true)
                     },
@@ -178,7 +229,29 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
                 route = Routes.ASSET_DETAIL_PATTERN,
                 arguments = listOf(navArgument("symbolKey") { type = NavType.StringType }),
             ) {
-                AssetDetailScreen(onBack = { navController.popBackStack() })
+                AssetDetailScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenArticle = { url, title -> navController.navigate(Routes.article(url, title)) },
+                )
+            }
+            composable(
+                route = Routes.ARTICLE_PATTERN,
+                arguments = listOf(
+                    navArgument("url") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                ),
+            ) { entry ->
+                ArticleScreen(
+                    url = entry.arguments?.getString("url").orEmpty(),
+                    title = entry.arguments?.getString("title").orEmpty(),
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(
+                route = Routes.PERFORMANCE_PATTERN,
+                arguments = listOf(navArgument("portfolioId") { type = NavType.StringType; nullable = true; defaultValue = null }),
+            ) {
+                PerformanceScreen(onBack = { navController.popBackStack() })
             }
             composable(
                 route = Routes.PORTFOLIO_MANAGE_PATTERN,
@@ -200,6 +273,21 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
                         }
                         navController.popBackStack()
                     },
+                )
+            }
+                }
+            }
+
+            if (showBottomBar) {
+                FloatingGlassBottomNav(
+                    items = bottomTabs,
+                    currentRoute = currentRoute,
+                    onSelect = { route -> navigateTab(route) },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                        .fillMaxWidth(),
                 )
             }
         }

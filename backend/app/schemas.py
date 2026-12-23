@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import datetime as _dt
 import re
 import uuid
 from datetime import date, datetime
@@ -52,6 +53,7 @@ class MarketStatusOut(BaseModel):
 class PortfolioCreate(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     base_currency: Currency = "CNY"
+    realized_pnl: Decimal = Field(default=Decimal("0"))  # 已实现盈亏（组合基准币种，可为负）
 
     @field_validator("name")
     @classmethod
@@ -61,10 +63,27 @@ class PortfolioCreate(BaseModel):
             raise ValueError("组合名称不能为空")
         return v
 
+    @field_validator("realized_pnl")
+    @classmethod
+    def _limit_realized(cls, v: Decimal) -> Decimal:
+        if v > Decimal("1000000000000") or v < Decimal("-1000000000000"):
+            raise ValueError("数值过大")
+        return v.quantize(Decimal("0.000001"))
+
 
 class PortfolioUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=64)
     base_currency: Currency | None = None
+    realized_pnl: Decimal | None = None  # 已实现盈亏（组合基准币种，可为负）
+
+    @field_validator("realized_pnl")
+    @classmethod
+    def _limit_realized(cls, v: Decimal | None) -> Decimal | None:
+        if v is None:
+            return v
+        if v > Decimal("1000000000000") or v < Decimal("-1000000000000"):
+            raise ValueError("数值过大")
+        return v.quantize(Decimal("0.000001"))
 
 
 class PortfolioOut(BaseModel):
@@ -73,6 +92,7 @@ class PortfolioOut(BaseModel):
     id: uuid.UUID
     name: str
     base_currency: str
+    realized_pnl: Decimal  # 已实现盈亏（组合基准币种）
     created_at: datetime
 
 
@@ -141,8 +161,11 @@ class HoldingOut(BaseModel):
     pnl: Decimal  # 原生币种浮动盈亏
     pnl_display: Decimal
     pnl_pct: Decimal  # 相对买入成本的收益率 %
+    today_change: Decimal  # 原生币种每股涨跌额（last_price - prev_close）
     today_pnl: Decimal  # 原生币种今日盈亏
     today_pnl_pct: Decimal
+    today_pnl_display: Decimal  # 展示币种今日盈亏（折算）
+    today_contribution_pct: Decimal  # 对组合今日的贡献（百分点）= 今日盈亏折算 / 组合昨日总市值 * 100
 
 
 class PortfolioSummaryOut(BaseModel):
@@ -154,6 +177,8 @@ class PortfolioSummaryOut(BaseModel):
     total_cost: Decimal
     total_pnl: Decimal
     total_pnl_pct: Decimal
+    realized_pnl: Decimal  # 已实现盈亏（展示币种，由组合基准币种折算；不含浮动盈亏）
+    prev_value_display: Decimal  # 昨日总市值（展示币种，Σ quantity*prev_close 折算）
     today_pnl: list[TodayPnlOut]
     health: HealthOut
     allocation: AllocationOut
@@ -170,6 +195,8 @@ class PortfolioBriefOut(BaseModel):
     total_cost: Decimal
     total_pnl: Decimal
     total_pnl_pct: Decimal
+    realized_pnl: Decimal  # 已实现盈亏（展示币种）
+    realized_pnl_base: Decimal  # 已实现盈亏（组合基准币种，编辑页回填用）
     today_pnl: list[TodayPnlOut]
     health_score: int | None
     health_grade: str | None
@@ -189,6 +216,8 @@ class OverviewOut(BaseModel):
     total_cost: Decimal
     total_pnl: Decimal
     total_pnl_pct: Decimal
+    realized_pnl: Decimal  # 全部组合已实现盈亏合计（展示币种）
+    prev_value_display: Decimal
     today_pnl: list[TodayPnlOut]
     health: HealthOut
     allocation: AllocationOut
@@ -330,3 +359,311 @@ class MarketRefreshOut(BaseModel):
 
 class HealthzOut(BaseModel):
     status: str = "ok"
+
+
+# --------------------------------------------------------------------------- 资讯 / 评级 / 分红 / 动态流
+
+
+class NewsItemOut(BaseModel):
+    id: str
+    kind: str = "news"  # news | community | rating | dividend | warning
+    title: str
+    summary: str | None = None
+    source: str | None = None
+    url: str | None = None
+    published_at: datetime | None = None
+    symbol_key: str | None = None
+
+
+class ContentBlockOut(BaseModel):
+    """不可用时的统一形态：{"available": false, "reason": "..."}"""
+
+    available: bool
+    reason: str | None = None  # not_configured | not_entitled | upstream_error | not_supported
+
+
+class NewsBlockOut(ContentBlockOut):
+    source: str | None = None
+    items: list[NewsItemOut] = []
+
+
+class RatingPeriodOut(BaseModel):
+    period: str  # YYYY-MM
+    strong_buy: int = 0
+    buy: int = 0
+    hold: int = 0
+    sell: int = 0
+    strong_sell: int = 0
+
+
+class RatingActionOut(BaseModel):
+    date: _dt.date | None = None  # 字段名与类型同名会触发注解求值冲突，这里用别名
+    firm: str | None = None
+    from_grade: str | None = None
+    to_grade: str | None = None
+    action: str  # up | down | init | reiterate | maintain | change
+    title: str | None = None
+    url: str | None = None
+
+
+class RatingBlockOut(ContentBlockOut):
+    source: str | None = None
+    periods: list[RatingPeriodOut] = []
+    actions: list[RatingActionOut] = []
+
+
+class DividendItemOut(BaseModel):
+    ex_date: date | None = None
+    pay_date: date | None = None
+    amount: Decimal  # 每股派息（原币种，含税）
+
+
+class DividendBlockOut(ContentBlockOut):
+    source: str | None = None
+    currency: str | None = None
+    frequency: str | None = None
+    ttm_amount: Decimal | None = None
+    yield_pct: Decimal | None = None
+    items: list[DividendItemOut] = []
+
+
+class AlertOut(BaseModel):
+    code: str
+    level: str  # red | yellow | info
+    title: str
+    message: str
+    symbols: list[str] = []
+    source: str = "alert"  # alert（本地规则）| health（体检规则）
+
+
+class InsightsOut(BaseModel):
+    symbol_key: str
+    market: str
+    as_of: datetime
+    news: NewsBlockOut
+    rating: RatingBlockOut
+    dividends: DividendBlockOut
+    warnings: list[AlertOut] = []
+
+
+class FeedItemOut(BaseModel):
+    id: str
+    kind: str  # news | community | rating | dividend | warning
+    title: str
+    summary: str | None = None
+    source: str | None = None
+    url: str | None = None
+    published_at: datetime | None = None
+    symbol_key: str | None = None
+    level: str | None = None  # warning 级别：red | yellow | info
+
+
+class FeedOut(BaseModel):
+    scope: str  # portfolio:<uuid> | overview
+    as_of: datetime
+    items: list[FeedItemOut]
+    has_more: bool = False
+
+
+# --------------------------------------------------------------------------- 家庭资产
+
+FamilyAssetCategoryKey = Literal["cash", "big_asset", "other", "liability"]
+
+
+def _check_family_amount(v: Decimal) -> Decimal:
+    if v < Decimal("0") or v > Decimal("1000000000000"):
+        raise ValueError("金额必须在 0 到 1 万亿之间")
+    return v.quantize(Decimal("0.000001"))
+
+
+class FamilyAssetItemCreate(BaseModel):
+    """新增 / 整条替换家庭资产条目。amount 传正数（负债也填剩余金额的正数）。"""
+
+    category: FamilyAssetCategoryKey
+    name: str = Field(min_length=1, max_length=64)
+    amount: Decimal
+    currency: Currency = "CNY"
+    note: str | None = Field(default=None, max_length=200)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("名称不能为空")
+        return v
+
+    @field_validator("note")
+    @classmethod
+    def _strip_note(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip()
+        return v or None
+
+    @field_validator("amount")
+    @classmethod
+    def _check_amount(cls, v: Decimal) -> Decimal:
+        return _check_family_amount(v)
+
+
+class FamilyAssetItemOut(BaseModel):
+    id: uuid.UUID
+    category: str
+    name: str
+    amount: Decimal  # 原币金额（正数）
+    currency: str
+    amount_cny: Decimal  # 折算成人民币的金额
+    note: str | None = None
+    updated_at: datetime
+
+
+class FamilyAssetCategoryOut(BaseModel):
+    key: str  # cash / investment / big_asset / other / liability
+    label: str
+    value: Decimal  # 负债为正数金额
+    weight: Decimal  # 资产类 = 占总资产百分比；负债 = 资产负债率
+    count: int = 0
+    is_auto: bool = False
+    is_liability: bool = False
+
+
+class FamilyAssetInvestmentOut(BaseModel):
+    value: Decimal
+    portfolios_count: int
+
+
+class FamilyAssetHintsOut(BaseModel):
+    big_asset_without_liability: bool = False
+
+
+class FamilyAssetSummaryOut(BaseModel):
+    currency: str = "CNY"
+    total_assets: Decimal
+    total_liabilities: Decimal
+    net_worth: Decimal
+    debt_ratio: Decimal  # 百分比，如 25.11
+    month_delta: Decimal | None = None  # 较上一个有快照月份净资产的变动
+    month_delta_pct: Decimal | None = None
+    month_label: str  # YYYY-MM
+    updated_at: datetime | None = None
+    investment: FamilyAssetInvestmentOut
+    categories: list[FamilyAssetCategoryOut]
+    items: list[FamilyAssetItemOut]
+    hints: FamilyAssetHintsOut
+
+
+class FamilyAssetSnapshotOut(BaseModel):
+    month: str  # YYYY-MM
+    total_assets: Decimal
+    total_liabilities: Decimal
+    net_worth: Decimal
+    delta: Decimal | None = None  # 较上一条快照的净资产差额
+    created_at: datetime
+
+
+class FamilyAssetSnapshotListOut(BaseModel):
+    currency: str = "CNY"
+    points: list[FamilyAssetSnapshotOut]
+
+
+# --------------------------------------------------------------------------- 收益走势（日 / 周 / 月 / 年）
+
+
+class PerformancePointOut(BaseModel):
+    label: str  # 日线为 YYYY-MM-DD；分时为 HH:mm（北京时间）
+    value: Decimal  # 展示币种下的组合市值
+    return_pct: Decimal  # 相对持仓成本价的累计收益率 %
+
+
+class PerformanceCurveOut(BaseModel):
+    portfolio_id: uuid.UUID | None = None  # 不传表示「全部资产」
+    range: Literal["day", "week", "month", "year"]
+    currency: str
+    points: list[PerformancePointOut]
+    base_value: Decimal
+    range_return: Decimal  # 累计收益额（期末市值 + 已实现盈亏 − 持仓成本，展示币种）
+    range_return_pct: Decimal  # 累计收益率 %（相对持仓成本价）
+    start_date: str  # 日线 YYYY-MM-DD；分时 YYYY-MM-DD HH:mm
+    end_date: str
+    estimated: bool = True  # 按当前持仓回溯估算，不含历史调仓
+
+
+# --------------------------------------------------------------------------- AI 诊断
+
+
+class AiRiskOut(BaseModel):
+    level: Literal["red", "yellow", "info"] = "info"
+    title: str
+    detail: str
+
+
+class AiSuggestionOut(BaseModel):
+    stage: Literal["now", "step", "later"] | None = None
+    title: str
+    detail: str
+
+
+class AiDimensionOut(BaseModel):
+    id: str
+    name: str
+    score: float
+    weight: float
+    weighted: float
+    status: str = ""
+    problems: str = ""
+    basis: str = ""
+    info_gap: str = ""
+
+
+class AiRiskItemOut(BaseModel):
+    priority: Literal["immediate", "month", "quarter"] = "month"
+    risk: str
+    impact: str
+    trigger: str = ""
+
+
+class AiReportOut(BaseModel):
+    id: uuid.UUID
+    headline: str
+    summary: str
+    overview: str = ""
+    total_score: float | None = None
+    grade: str | None = None
+    dimensions: list[AiDimensionOut] = Field(default_factory=list)
+    risk_list: list[AiRiskItemOut] = Field(default_factory=list)
+    info_gaps: list[str] = Field(default_factory=list)
+    risks: list[AiRiskOut]
+    suggestions: list[AiSuggestionOut]
+    watch: list[str]
+    disclaimer: str
+    health_score: int | None = None
+    prompt_version: str
+    model: str
+    created_at: datetime
+
+
+class AiQuotaOut(BaseModel):
+    limit: int
+    used: int
+    remaining: int
+    resets_at: datetime  # 下次重置时刻（北京时间次日 0 点，UTC 表示）
+
+
+class AiDiagnosisStateOut(BaseModel):
+    enabled: bool  # 服务端是否已开启（AI_ENABLED 且配置了 LLM_API_KEY）
+    scope: Literal["all", "portfolio"]
+    portfolio_id: uuid.UUID | None = None
+    portfolio_name: str
+    can_generate: bool
+    reason: Literal["empty", "not_configured"] | None = None
+    input_hash: str
+    is_cached: bool  # 报告与当前结构一致且仍在复用期内（0 Token）
+    is_stale: bool  # 有旧报告但持仓结构已变化
+    report: AiReportOut | None = None
+    quota: AiQuotaOut
+
+
+class AiDiagnosisGenerateIn(BaseModel):
+    portfolio_id: uuid.UUID | None = None
+    force: bool = False

@@ -1,1 +1,5389 @@
-{"openapi":"3.1.0","info":{"title":"Portfolio API","description":"跨市场投资组合管理 App 后端（A 股 + 美股，V1.0：无单只债券、无 AI 报告）。所有金额字段为十进制字符串。","version":"1.0.0"},"paths":{"/healthz":{"get":{"tags":["meta"],"summary":"健康检查（无需鉴权）","operationId":"healthz_healthz_get","responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"additionalProperties":true,"type":"object","title":"Response Healthz Healthz Get"}}}}}}},"/api/v1/portfolios":{"get":{"tags":["portfolios"],"summary":"获取全部组合及每个组合的简要汇总","operationId":"list_portfolios_api_v1_portfolios_get","parameters":[{"name":"currency","in":"query","required":false,"schema":{"enum":["CNY","USD"],"type":"string","default":"CNY","title":"Currency"}},{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PortfolioListOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}},"post":{"tags":["portfolios"],"summary":"新建组合","operationId":"create_portfolio_api_v1_portfolios_post","parameters":[{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PortfolioCreate"}}}},"responses":{"201":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PortfolioOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}}},"/api/v1/portfolios/overview":{"get":{"tags":["portfolios"],"summary":"全部资产聚合视图（所有组合合并）","operationId":"portfolios_overview_api_v1_portfolios_overview_get","parameters":[{"name":"currency","in":"query","required":false,"schema":{"enum":["CNY","USD"],"type":"string","default":"CNY","title":"Currency"}},{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/OverviewOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}}},"/api/v1/portfolios/{portfolio_id}":{"patch":{"tags":["portfolios"],"summary":"修改组合名称 / 基准币种","operationId":"update_portfolio_api_v1_portfolios__portfolio_id__patch","parameters":[{"name":"portfolio_id","in":"path","required":true,"schema":{"type":"string","format":"uuid","title":"Portfolio Id"}},{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PortfolioUpdate"}}}},"responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PortfolioOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}},"delete":{"tags":["portfolios"],"summary":"删除组合（连同持仓与快照）","operationId":"delete_portfolio_api_v1_portfolios__portfolio_id__delete","parameters":[{"name":"portfolio_id","in":"path","required":true,"schema":{"type":"string","format":"uuid","title":"Portfolio Id"}},{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"responses":{"204":{"description":"Successful Response"},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}}},"/api/v1/portfolios/{portfolio_id}/summary":{"get":{"tags":["portfolios"],"summary":"单组合聚合视图","operationId":"portfolio_summary_api_v1_portfolios__portfolio_id__summary_get","parameters":[{"name":"portfolio_id","in":"path","required":true,"schema":{"type":"string","format":"uuid","title":"Portfolio Id"}},{"name":"currency","in":"query","required":false,"schema":{"anyOf":[{"enum":["CNY","USD"],"type":"string"},{"type":"null"}],"description":"展示币种，不传则使用组合的基准币种","title":"Currency"},"description":"展示币种，不传则使用组合的基准币种"},{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PortfolioSummaryOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}}},"/api/v1/portfolios/{portfolio_id}/refresh":{"post":{"tags":["portfolios"],"summary":"强制刷新该组合行情并返回最新汇总","operationId":"refresh_portfolio_api_v1_portfolios__portfolio_id__refresh_post","parameters":[{"name":"portfolio_id","in":"path","required":true,"schema":{"type":"string","format":"uuid","title":"Portfolio Id"}},{"name":"currency","in":"query","required":false,"schema":{"anyOf":[{"enum":["CNY","USD"],"type":"string"},{"type":"null"}],"title":"Currency"}},{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PortfolioSummaryOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}}},"/api/v1/portfolios/{portfolio_id}/snapshots":{"get":{"tags":["portfolios"],"summary":"组合每日净值快照（历史收益曲线）","operationId":"list_snapshots_api_v1_portfolios__portfolio_id__snapshots_get","parameters":[{"name":"portfolio_id","in":"path","required":true,"schema":{"type":"string","format":"uuid","title":"Portfolio Id"}},{"name":"days","in":"query","required":false,"schema":{"type":"integer","maximum":3650,"minimum":1,"default":90,"title":"Days"}},{"name":"currency","in":"query","required":false,"schema":{"anyOf":[{"enum":["CNY","USD"],"type":"string"},{"type":"null"}],"title":"Currency"}},{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SnapshotListOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}},"post":{"tags":["portfolios"],"summary":"立即生成/覆盖今日快照","operationId":"create_snapshot_now_api_v1_portfolios__portfolio_id__snapshots_post","parameters":[{"name":"portfolio_id","in":"path","required":true,"schema":{"type":"string","format":"uuid","title":"Portfolio Id"}},{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SnapshotPointOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}}},"/api/v1/portfolios/{portfolio_id}/holdings":{"post":{"tags":["holdings"],"summary":"新增持仓（同一标的已存在时按加权平均成本合并）","operationId":"add_holding_api_v1_portfolios__portfolio_id__holdings_post","parameters":[{"name":"portfolio_id","in":"path","required":true,"schema":{"type":"string","format":"uuid","title":"Portfolio Id"}},{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/HoldingCreate"}}}},"responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HoldingMutationOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}}},"/api/v1/portfolios/{portfolio_id}/holdings/{holding_id}":{"put":{"tags":["holdings"],"summary":"修改持仓股数 / 成本均价","operationId":"update_holding_api_v1_portfolios__portfolio_id__holdings__holding_id__put","parameters":[{"name":"portfolio_id","in":"path","required":true,"schema":{"type":"string","format":"uuid","title":"Portfolio Id"}},{"name":"holding_id","in":"path","required":true,"schema":{"type":"string","format":"uuid","title":"Holding Id"}},{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/HoldingUpdate"}}}},"responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HoldingMutationOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}},"delete":{"tags":["holdings"],"summary":"删除持仓","operationId":"delete_holding_api_v1_portfolios__portfolio_id__holdings__holding_id__delete","parameters":[{"name":"portfolio_id","in":"path","required":true,"schema":{"type":"string","format":"uuid","title":"Portfolio Id"}},{"name":"holding_id","in":"path","required":true,"schema":{"type":"string","format":"uuid","title":"Holding Id"}},{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"responses":{"204":{"description":"Successful Response"},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}}},"/api/v1/assets/search":{"get":{"tags":["assets"],"summary":"搜索 A 股 / 美股 / ETF（代码、中文名、拼音首字母）","operationId":"search_assets_api_v1_assets_search_get","parameters":[{"name":"q","in":"query","required":true,"schema":{"type":"string","minLength":1,"maxLength":32,"description":"代码 / 名称 / 拼音首字母，如 NVDA、茅台、gzmt","title":"Q"},"description":"代码 / 名称 / 拼音首字母，如 NVDA、茅台、gzmt"},{"name":"limit","in":"query","required":false,"schema":{"type":"integer","maximum":50,"minimum":1,"default":20,"title":"Limit"}},{"name":"with_quote","in":"query","required":false,"schema":{"type":"boolean","description":"是否附带最新价与涨跌幅（会触发一次批量报价）","default":true,"title":"With Quote"},"description":"是否附带最新价与涨跌幅（会触发一次批量报价）"},{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/AssetSearchOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}}},"/api/v1/assets/{symbol_key}":{"get":{"tags":["assets"],"summary":"标的详情（不存在时按需拉取一次行情）","operationId":"get_asset_api_v1_assets__symbol_key__get","parameters":[{"name":"symbol_key","in":"path","required":true,"schema":{"type":"string","title":"Symbol Key"}},{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/AssetDetailOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}},"patch":{"tags":["assets"],"summary":"手动修正标的行业分类","operationId":"update_asset_sector_api_v1_assets__symbol_key__patch","parameters":[{"name":"symbol_key","in":"path","required":true,"schema":{"type":"string","title":"Symbol Key"}},{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/AssetSectorUpdate"}}}},"responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/AssetDetailOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}}},"/api/v1/market/status":{"get":{"tags":["market"],"summary":"汇率 + 各市场是否处于交易时段","operationId":"market_status_api_v1_market_status_get","parameters":[{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/MarketStatusOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}}},"/api/v1/market/refresh":{"post":{"tags":["market"],"summary":"强制刷新行情与汇率（下拉刷新）","operationId":"refresh_market_api_v1_market_refresh_post","parameters":[{"name":"authorization","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Authorization"}},{"name":"x-api-token","in":"header","required":false,"schema":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"X-Api-Token"}}],"requestBody":{"content":{"application/json":{"schema":{"anyOf":[{"$ref":"#/components/schemas/MarketRefreshRequest"},{"type":"null"}],"title":"Payload"}}}},"responses":{"200":{"description":"Successful Response","content":{"application/json":{"schema":{"$ref":"#/components/schemas/MarketRefreshOut"}}}},"422":{"description":"Validation Error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/HTTPValidationError"}}}}}}}},"components":{"schemas":{"AllocationItemOut":{"properties":{"key":{"type":"string","title":"Key"},"label":{"type":"string","title":"Label"},"weight":{"type":"string","title":"Weight"},"value":{"type":"string","title":"Value"},"is_open":{"anyOf":[{"type":"boolean"},{"type":"null"}],"title":"Is Open"}},"type":"object","required":["key","label","weight","value"],"title":"AllocationItemOut"},"AllocationOut":{"properties":{"by_asset_type":{"items":{"$ref":"#/components/schemas/AllocationItemOut"},"type":"array","title":"By Asset Type"},"by_market":{"items":{"$ref":"#/components/schemas/AllocationItemOut"},"type":"array","title":"By Market"},"by_currency":{"items":{"$ref":"#/components/schemas/AllocationItemOut"},"type":"array","title":"By Currency"},"by_sector":{"items":{"$ref":"#/components/schemas/AllocationItemOut"},"type":"array","title":"By Sector"}},"type":"object","required":["by_asset_type","by_market","by_currency","by_sector"],"title":"AllocationOut"},"AssetDetailOut":{"properties":{"symbol_key":{"type":"string","title":"Symbol Key"},"symbol":{"type":"string","title":"Symbol"},"market":{"type":"string","title":"Market"},"asset_type":{"type":"string","title":"Asset Type"},"name":{"type":"string","title":"Name"},"pinyin":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Pinyin"},"currency":{"type":"string","title":"Currency"},"sector":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Sector"},"sector_source":{"type":"string","title":"Sector Source"},"last_price":{"type":"string","title":"Last Price"},"prev_close":{"type":"string","title":"Prev Close"},"pct_chg":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Pct Chg"},"price_ts":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}],"title":"Price Ts"},"price_source":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Price Source"},"stale":{"type":"boolean","title":"Stale"}},"type":"object","required":["symbol_key","symbol","market","asset_type","name","pinyin","currency","sector","sector_source","last_price","prev_close","pct_chg","price_ts","price_source","stale"],"title":"AssetDetailOut"},"AssetSearchItemOut":{"properties":{"symbol_key":{"type":"string","title":"Symbol Key"},"symbol":{"type":"string","title":"Symbol"},"market":{"type":"string","title":"Market"},"asset_type":{"type":"string","title":"Asset Type"},"name":{"type":"string","title":"Name"},"pinyin":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Pinyin"},"currency":{"type":"string","title":"Currency"},"last_price":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Last Price"},"prev_close":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Prev Close"},"pct_chg":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Pct Chg"}},"type":"object","required":["symbol_key","symbol","market","asset_type","name","pinyin","currency"],"title":"AssetSearchItemOut"},"AssetSearchOut":{"properties":{"items":{"items":{"$ref":"#/components/schemas/AssetSearchItemOut"},"type":"array","title":"Items"}},"type":"object","required":["items"],"title":"AssetSearchOut"},"AssetSectorUpdate":{"properties":{"sector":{"type":"string","maxLength":64,"minLength":1,"title":"Sector"}},"type":"object","required":["sector"],"title":"AssetSectorUpdate"},"FxOut":{"properties":{"usd_cny":{"type":"string","title":"Usd Cny"},"date":{"type":"string","format":"date","title":"Date"},"source":{"type":"string","title":"Source"}},"type":"object","required":["usd_cny","date","source"],"title":"FxOut"},"HTTPValidationError":{"properties":{"detail":{"items":{"$ref":"#/components/schemas/ValidationError"},"type":"array","title":"Detail"}},"type":"object","title":"HTTPValidationError"},"HealthOut":{"properties":{"score":{"anyOf":[{"type":"integer"},{"type":"null"}],"title":"Score"},"grade":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Grade"},"grade_label":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Grade Label"},"warnings":{"items":{"$ref":"#/components/schemas/WarningOut"},"type":"array","title":"Warnings"}},"type":"object","required":["score","grade","grade_label","warnings"],"title":"HealthOut"},"HoldingBasicOut":{"properties":{"id":{"type":"string","format":"uuid","title":"Id"},"portfolio_id":{"type":"string","format":"uuid","title":"Portfolio Id"},"symbol_key":{"type":"string","title":"Symbol Key"},"quantity":{"type":"string","title":"Quantity"},"avg_cost":{"type":"string","title":"Avg Cost"},"updated_at":{"type":"string","format":"date-time","title":"Updated At"}},"type":"object","required":["id","portfolio_id","symbol_key","quantity","avg_cost","updated_at"],"title":"HoldingBasicOut"},"HoldingCreate":{"properties":{"symbol_key":{"type":"string","title":"Symbol Key"},"quantity":{"anyOf":[{"type":"number","exclusiveMinimum":0.0},{"type":"string"}],"title":"Quantity"},"avg_cost":{"anyOf":[{"type":"number","exclusiveMinimum":0.0},{"type":"string"}],"title":"Avg Cost"}},"type":"object","required":["symbol_key","quantity","avg_cost"],"title":"HoldingCreate"},"HoldingMutationOut":{"properties":{"holding":{"$ref":"#/components/schemas/HoldingBasicOut"},"merged":{"type":"boolean","title":"Merged","description":"True 表示该标的原本已在组合中，本次按加权平均成本合并"}},"type":"object","required":["holding","merged"],"title":"HoldingMutationOut"},"HoldingOut":{"properties":{"id":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}],"title":"Id"},"symbol_key":{"type":"string","title":"Symbol Key"},"symbol":{"type":"string","title":"Symbol"},"market":{"type":"string","title":"Market"},"asset_type":{"type":"string","title":"Asset Type"},"name":{"type":"string","title":"Name"},"currency":{"type":"string","title":"Currency"},"sector":{"type":"string","title":"Sector"},"quantity":{"type":"string","title":"Quantity"},"avg_cost":{"type":"string","title":"Avg Cost"},"last_price":{"type":"string","title":"Last Price"},"prev_close":{"type":"string","title":"Prev Close"},"price_ts":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}],"title":"Price Ts"},"price_source":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Price Source"},"stale":{"type":"boolean","title":"Stale"},"market_value":{"type":"string","title":"Market Value"},"market_value_display":{"type":"string","title":"Market Value Display"},"weight":{"type":"string","title":"Weight"},"pnl":{"type":"string","title":"Pnl"},"pnl_display":{"type":"string","title":"Pnl Display"},"pnl_pct":{"type":"string","title":"Pnl Pct"},"today_pnl":{"type":"string","title":"Today Pnl"},"today_pnl_pct":{"type":"string","title":"Today Pnl Pct"}},"type":"object","required":["id","symbol_key","symbol","market","asset_type","name","currency","sector","quantity","avg_cost","last_price","prev_close","price_ts","price_source","stale","market_value","market_value_display","weight","pnl","pnl_display","pnl_pct","today_pnl","today_pnl_pct"],"title":"HoldingOut"},"HoldingUpdate":{"properties":{"quantity":{"anyOf":[{"type":"number","exclusiveMinimum":0.0},{"type":"string"},{"type":"null"}],"title":"Quantity"},"avg_cost":{"anyOf":[{"type":"number","exclusiveMinimum":0.0},{"type":"string"},{"type":"null"}],"title":"Avg Cost"}},"type":"object","title":"HoldingUpdate"},"MarketRefreshOut":{"properties":{"updated":{"type":"integer","title":"Updated"},"sources":{"additionalProperties":{"type":"string"},"type":"object","title":"Sources"},"failed":{"items":{"type":"string"},"type":"array","title":"Failed"},"fx_updated":{"type":"boolean","title":"Fx Updated"},"fx":{"$ref":"#/components/schemas/FxOut"}},"type":"object","required":["updated","sources","failed","fx_updated","fx"],"title":"MarketRefreshOut"},"MarketRefreshRequest":{"properties":{"portfolio_id":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}],"title":"Portfolio Id"}},"type":"object","title":"MarketRefreshRequest"},"MarketStatusItemOut":{"properties":{"market":{"type":"string","enum":["CN","US"],"title":"Market"},"label":{"type":"string","title":"Label"},"is_open":{"type":"boolean","title":"Is Open"}},"type":"object","required":["market","label","is_open"],"title":"MarketStatusItemOut"},"MarketStatusOut":{"properties":{"fx":{"$ref":"#/components/schemas/FxOut"},"market_status":{"items":{"$ref":"#/components/schemas/MarketStatusItemOut"},"type":"array","title":"Market Status"},"server_time":{"type":"string","format":"date-time","title":"Server Time"}},"type":"object","required":["fx","market_status","server_time"],"title":"MarketStatusOut"},"OverviewOut":{"properties":{"display_currency":{"type":"string","title":"Display Currency"},"fx":{"$ref":"#/components/schemas/FxOut"},"market_status":{"items":{"$ref":"#/components/schemas/MarketStatusItemOut"},"type":"array","title":"Market Status"},"total_value":{"type":"string","title":"Total Value"},"total_cost":{"type":"string","title":"Total Cost"},"total_pnl":{"type":"string","title":"Total Pnl"},"total_pnl_pct":{"type":"string","title":"Total Pnl Pct"},"today_pnl":{"items":{"$ref":"#/components/schemas/TodayPnlOut"},"type":"array","title":"Today Pnl"},"health":{"$ref":"#/components/schemas/HealthOut"},"allocation":{"$ref":"#/components/schemas/AllocationOut"},"holdings":{"items":{"$ref":"#/components/schemas/HoldingOut"},"type":"array","title":"Holdings"},"portfolios":{"items":{"$ref":"#/components/schemas/PortfolioBriefOut"},"type":"array","title":"Portfolios"},"generated_at":{"type":"string","format":"date-time","title":"Generated At"}},"type":"object","required":["display_currency","fx","market_status","total_value","total_cost","total_pnl","total_pnl_pct","today_pnl","health","allocation","holdings","portfolios","generated_at"],"title":"OverviewOut"},"PortfolioBriefOut":{"properties":{"id":{"type":"string","format":"uuid","title":"Id"},"name":{"type":"string","title":"Name"},"base_currency":{"type":"string","title":"Base Currency"},"holdings_count":{"type":"integer","title":"Holdings Count"},"total_value":{"type":"string","title":"Total Value"},"total_cost":{"type":"string","title":"Total Cost"},"total_pnl":{"type":"string","title":"Total Pnl"},"total_pnl_pct":{"type":"string","title":"Total Pnl Pct"},"today_pnl":{"items":{"$ref":"#/components/schemas/TodayPnlOut"},"type":"array","title":"Today Pnl"},"health_score":{"anyOf":[{"type":"integer"},{"type":"null"}],"title":"Health Score"},"health_grade":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Health Grade"}},"type":"object","required":["id","name","base_currency","holdings_count","total_value","total_cost","total_pnl","total_pnl_pct","today_pnl","health_score","health_grade"],"title":"PortfolioBriefOut"},"PortfolioCreate":{"properties":{"name":{"type":"string","maxLength":64,"minLength":1,"title":"Name"},"base_currency":{"type":"string","enum":["CNY","USD"],"title":"Base Currency","default":"CNY"}},"type":"object","required":["name"],"title":"PortfolioCreate"},"PortfolioListOut":{"properties":{"display_currency":{"type":"string","title":"Display Currency"},"fx":{"$ref":"#/components/schemas/FxOut"},"items":{"items":{"$ref":"#/components/schemas/PortfolioBriefOut"},"type":"array","title":"Items"}},"type":"object","required":["display_currency","fx","items"],"title":"PortfolioListOut"},"PortfolioOut":{"properties":{"id":{"type":"string","format":"uuid","title":"Id"},"name":{"type":"string","title":"Name"},"base_currency":{"type":"string","title":"Base Currency"},"created_at":{"type":"string","format":"date-time","title":"Created At"}},"type":"object","required":["id","name","base_currency","created_at"],"title":"PortfolioOut"},"PortfolioSummaryOut":{"properties":{"portfolio":{"$ref":"#/components/schemas/PortfolioOut"},"display_currency":{"type":"string","title":"Display Currency"},"fx":{"$ref":"#/components/schemas/FxOut"},"market_status":{"items":{"$ref":"#/components/schemas/MarketStatusItemOut"},"type":"array","title":"Market Status"},"total_value":{"type":"string","title":"Total Value"},"total_cost":{"type":"string","title":"Total Cost"},"total_pnl":{"type":"string","title":"Total Pnl"},"total_pnl_pct":{"type":"string","title":"Total Pnl Pct"},"today_pnl":{"items":{"$ref":"#/components/schemas/TodayPnlOut"},"type":"array","title":"Today Pnl"},"health":{"$ref":"#/components/schemas/HealthOut"},"allocation":{"$ref":"#/components/schemas/AllocationOut"},"holdings":{"items":{"$ref":"#/components/schemas/HoldingOut"},"type":"array","title":"Holdings"},"generated_at":{"type":"string","format":"date-time","title":"Generated At"}},"type":"object","required":["portfolio","display_currency","fx","market_status","total_value","total_cost","total_pnl","total_pnl_pct","today_pnl","health","allocation","holdings","generated_at"],"title":"PortfolioSummaryOut"},"PortfolioUpdate":{"properties":{"name":{"anyOf":[{"type":"string","maxLength":64,"minLength":1},{"type":"null"}],"title":"Name"},"base_currency":{"anyOf":[{"type":"string","enum":["CNY","USD"]},{"type":"null"}],"title":"Base Currency"}},"type":"object","title":"PortfolioUpdate"},"SnapshotListOut":{"properties":{"portfolio_id":{"type":"string","format":"uuid","title":"Portfolio Id"},"currency":{"type":"string","title":"Currency"},"points":{"items":{"$ref":"#/components/schemas/SnapshotPointOut"},"type":"array","title":"Points"}},"type":"object","required":["portfolio_id","currency","points"],"title":"SnapshotListOut"},"SnapshotPointOut":{"properties":{"date":{"type":"string","format":"date","title":"Date"},"total_value":{"type":"string","title":"Total Value"},"total_cost":{"type":"string","title":"Total Cost"},"pnl":{"type":"string","title":"Pnl"},"pnl_pct":{"type":"string","title":"Pnl Pct"}},"type":"object","required":["date","total_value","total_cost","pnl","pnl_pct"],"title":"SnapshotPointOut"},"TodayPnlOut":{"properties":{"market":{"type":"string","title":"Market"},"label":{"type":"string","title":"Label"},"currency":{"type":"string","title":"Currency"},"amount":{"type":"string","title":"Amount"},"amount_display":{"type":"string","title":"Amount Display"},"pct":{"type":"string","title":"Pct"}},"type":"object","required":["market","label","currency","amount","amount_display","pct"],"title":"TodayPnlOut"},"ValidationError":{"properties":{"loc":{"items":{"anyOf":[{"type":"string"},{"type":"integer"}]},"type":"array","title":"Location"},"msg":{"type":"string","title":"Message"},"type":{"type":"string","title":"Error Type"},"input":{"title":"Input"},"ctx":{"type":"object","title":"Context"}},"type":"object","required":["loc","msg","type"],"title":"ValidationError"},"WarningOut":{"properties":{"code":{"type":"string","title":"Code"},"level":{"type":"string","title":"Level"},"title":{"type":"string","title":"Title"},"message":{"type":"string","title":"Message"},"symbols":{"items":{"type":"string"},"type":"array","title":"Symbols"},"deducted":{"type":"integer","title":"Deducted"}},"type":"object","required":["code","level","title","message","symbols","deducted"],"title":"WarningOut"}}}}
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Portfolio API",
+    "description": "跨市场投资组合管理 App 后端（A 股 + 美股，V2.4：新增 AI 诊断）。所有金额字段为十进制字符串。",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/healthz": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "健康检查（无需鉴权）",
+        "operationId": "healthz_healthz_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Healthz Healthz Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/portfolios": {
+      "get": {
+        "tags": [
+          "portfolios"
+        ],
+        "summary": "获取全部组合及每个组合的简要汇总",
+        "operationId": "list_portfolios_api_v1_portfolios_get",
+        "parameters": [
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "CNY",
+                "USD"
+              ],
+              "type": "string",
+              "default": "CNY",
+              "title": "Currency"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioListOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "portfolios"
+        ],
+        "summary": "新建组合",
+        "operationId": "create_portfolio_api_v1_portfolios_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortfolioCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/portfolios/overview": {
+      "get": {
+        "tags": [
+          "portfolios"
+        ],
+        "summary": "全部资产聚合视图（所有组合合并）",
+        "operationId": "portfolios_overview_api_v1_portfolios_overview_get",
+        "parameters": [
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "CNY",
+                "USD"
+              ],
+              "type": "string",
+              "default": "CNY",
+              "title": "Currency"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/portfolios/overview/feed": {
+      "get": {
+        "tags": [
+          "portfolios"
+        ],
+        "summary": "全部资产的动态流（新闻 / 评级 / 分红 / 风险提醒）",
+        "operationId": "overview_feed_api_v1_portfolios_overview_feed_get",
+        "parameters": [
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "CNY",
+                "USD"
+              ],
+              "type": "string",
+              "default": "CNY",
+              "title": "Currency"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/portfolios/performance/curve": {
+      "get": {
+        "tags": [
+          "portfolios"
+        ],
+        "summary": "收益走势曲线（日/周/月/年，按当前持仓回溯估算）",
+        "operationId": "performance_curve_api_v1_portfolios_performance_curve_get",
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "day",
+                "week",
+                "month",
+                "year"
+              ],
+              "type": "string",
+              "description": "日/周/月/年",
+              "default": "month",
+              "title": "Range"
+            },
+            "description": "日/周/月/年"
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "组合 ID；不传表示全部资产",
+              "title": "Portfolio Id"
+            },
+            "description": "组合 ID；不传表示全部资产"
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "CNY",
+                    "USD"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "展示币种；单组合不传时用组合基准币种，全部资产不传时用 CNY",
+              "title": "Currency"
+            },
+            "description": "展示币种；单组合不传时用组合基准币种，全部资产不传时用 CNY"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerformanceCurveOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/portfolios/{portfolio_id}": {
+      "patch": {
+        "tags": [
+          "portfolios"
+        ],
+        "summary": "修改组合名称 / 基准币种",
+        "operationId": "update_portfolio_api_v1_portfolios__portfolio_id__patch",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Portfolio Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortfolioUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "portfolios"
+        ],
+        "summary": "删除组合（连同持仓与快照）",
+        "operationId": "delete_portfolio_api_v1_portfolios__portfolio_id__delete",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Portfolio Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/portfolios/{portfolio_id}/summary": {
+      "get": {
+        "tags": [
+          "portfolios"
+        ],
+        "summary": "单组合聚合视图",
+        "operationId": "portfolio_summary_api_v1_portfolios__portfolio_id__summary_get",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Portfolio Id"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "CNY",
+                    "USD"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "展示币种，不传则使用组合的基准币种",
+              "title": "Currency"
+            },
+            "description": "展示币种，不传则使用组合的基准币种"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioSummaryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/portfolios/{portfolio_id}/feed": {
+      "get": {
+        "tags": [
+          "portfolios"
+        ],
+        "summary": "单组合动态流（新闻 / 评级 / 分红 / 风险提醒）",
+        "operationId": "portfolio_feed_api_v1_portfolios__portfolio_id__feed_get",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Portfolio Id"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "CNY",
+                    "USD"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "展示币种，不传则使用组合的基准币种",
+              "title": "Currency"
+            },
+            "description": "展示币种，不传则使用组合的基准币种"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/portfolios/{portfolio_id}/refresh": {
+      "post": {
+        "tags": [
+          "portfolios"
+        ],
+        "summary": "强制刷新该组合行情并返回最新汇总",
+        "operationId": "refresh_portfolio_api_v1_portfolios__portfolio_id__refresh_post",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Portfolio Id"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "CNY",
+                    "USD"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Currency"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioSummaryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/portfolios/{portfolio_id}/snapshots": {
+      "get": {
+        "tags": [
+          "portfolios"
+        ],
+        "summary": "组合每日净值快照（历史收益曲线）",
+        "operationId": "list_snapshots_api_v1_portfolios__portfolio_id__snapshots_get",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Portfolio Id"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 3650,
+              "minimum": 1,
+              "default": 90,
+              "title": "Days"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "CNY",
+                    "USD"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Currency"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotListOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "portfolios"
+        ],
+        "summary": "立即生成/覆盖今日快照",
+        "operationId": "create_snapshot_now_api_v1_portfolios__portfolio_id__snapshots_post",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Portfolio Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotPointOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/portfolios/{portfolio_id}/holdings": {
+      "post": {
+        "tags": [
+          "holdings"
+        ],
+        "summary": "新增持仓（同一标的已存在时按加权平均成本合并）",
+        "operationId": "add_holding_api_v1_portfolios__portfolio_id__holdings_post",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Portfolio Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HoldingCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldingMutationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/portfolios/{portfolio_id}/holdings/{holding_id}": {
+      "put": {
+        "tags": [
+          "holdings"
+        ],
+        "summary": "修改持仓股数 / 成本均价",
+        "operationId": "update_holding_api_v1_portfolios__portfolio_id__holdings__holding_id__put",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Portfolio Id"
+            }
+          },
+          {
+            "name": "holding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Holding Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HoldingUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldingMutationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "holdings"
+        ],
+        "summary": "删除持仓",
+        "operationId": "delete_holding_api_v1_portfolios__portfolio_id__holdings__holding_id__delete",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Portfolio Id"
+            }
+          },
+          {
+            "name": "holding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Holding Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assets/search": {
+      "get": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "搜索 A 股 / 美股 / ETF（代码、中文名、拼音首字母）",
+        "operationId": "search_assets_api_v1_assets_search_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "description": "代码 / 名称 / 拼音首字母，如 NVDA、茅台、gzmt",
+              "title": "Q"
+            },
+            "description": "代码 / 名称 / 拼音首字母，如 NVDA、茅台、gzmt"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "with_quote",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "是否附带最新价与涨跌幅（会触发一次批量报价）",
+              "default": true,
+              "title": "With Quote"
+            },
+            "description": "是否附带最新价与涨跌幅（会触发一次批量报价）"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetSearchOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assets/{symbol_key}": {
+      "get": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "标的详情（不存在时按需拉取一次行情）",
+        "operationId": "get_asset_api_v1_assets__symbol_key__get",
+        "parameters": [
+          {
+            "name": "symbol_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "手动修正标的行业分类",
+        "operationId": "update_asset_sector_api_v1_assets__symbol_key__patch",
+        "parameters": [
+          {
+            "name": "symbol_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetSectorUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assets/{symbol_key}/insights": {
+      "get": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "个股资讯 / 评级趋势 / 分红 / 风险提醒（每块独立 available，失败只隐藏不报错）",
+        "operationId": "get_asset_insights_api_v1_assets__symbol_key__insights_get",
+        "parameters": [
+          {
+            "name": "symbol_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/family-assets/summary": {
+      "get": {
+        "tags": [
+          "family-assets"
+        ],
+        "summary": "家庭资产总览（净资产 / 构成 / 条目 / 提示）",
+        "operationId": "family_asset_summary_api_v1_family_assets_summary_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyAssetSummaryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/family-assets/items": {
+      "post": {
+        "tags": [
+          "family-assets"
+        ],
+        "summary": "新增家庭资产条目（并刷新当月快照）",
+        "operationId": "create_family_asset_item_api_v1_family_assets_items_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FamilyAssetItemCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyAssetItemOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/family-assets/items/{item_id}": {
+      "put": {
+        "tags": [
+          "family-assets"
+        ],
+        "summary": "整条替换家庭资产条目（并刷新当月快照）",
+        "operationId": "update_family_asset_item_api_v1_family_assets_items__item_id__put",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FamilyAssetItemCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyAssetItemOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "family-assets"
+        ],
+        "summary": "删除家庭资产条目（并刷新当月快照）",
+        "operationId": "delete_family_asset_item_api_v1_family_assets_items__item_id__delete",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/family-assets/snapshots": {
+      "get": {
+        "tags": [
+          "family-assets"
+        ],
+        "summary": "家庭净资产月度快照（升序，含较上一期变动）",
+        "operationId": "family_asset_snapshots_api_v1_family_assets_snapshots_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 120,
+              "minimum": 1,
+              "default": 24,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyAssetSnapshotListOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai-diagnosis": {
+      "get": {
+        "tags": [
+          "ai-diagnosis"
+        ],
+        "summary": "读取 AI 诊断状态与当前报告（不消耗次数）",
+        "operationId": "get_ai_diagnosis_api_v1_ai_diagnosis_get",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "不传表示全部资产",
+              "title": "Portfolio Id"
+            },
+            "description": "不传表示全部资产"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiDiagnosisStateOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "ai-diagnosis"
+        ],
+        "summary": "生成 AI 诊断（同结构缓存命中不扣次数）",
+        "operationId": "generate_ai_diagnosis_api_v1_ai_diagnosis_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiDiagnosisGenerateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiDiagnosisStateOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/market/status": {
+      "get": {
+        "tags": [
+          "market"
+        ],
+        "summary": "汇率 + 各市场是否处于交易时段",
+        "operationId": "market_status_api_v1_market_status_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketStatusOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/market/refresh": {
+      "post": {
+        "tags": [
+          "market"
+        ],
+        "summary": "强制刷新行情与汇率（下拉刷新）",
+        "operationId": "refresh_market_api_v1_market_refresh_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MarketRefreshRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketRefreshOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/translate": {
+      "post": {
+        "tags": [
+          "translate"
+        ],
+        "summary": "英文文本批量翻译为中文（文章页整页翻译）",
+        "operationId": "translate_texts_api_v1_translate_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranslateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranslateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AiDiagnosisGenerateIn": {
+        "properties": {
+          "portfolio_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Id"
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "AiDiagnosisGenerateIn"
+      },
+      "AiDiagnosisStateOut": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "portfolio"
+            ],
+            "title": "Scope"
+          },
+          "portfolio_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Id"
+          },
+          "portfolio_name": {
+            "type": "string",
+            "title": "Portfolio Name"
+          },
+          "can_generate": {
+            "type": "boolean",
+            "title": "Can Generate"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "empty",
+                  "not_configured"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "input_hash": {
+            "type": "string",
+            "title": "Input Hash"
+          },
+          "is_cached": {
+            "type": "boolean",
+            "title": "Is Cached"
+          },
+          "is_stale": {
+            "type": "boolean",
+            "title": "Is Stale"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiReportOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quota": {
+            "$ref": "#/components/schemas/AiQuotaOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled",
+          "scope",
+          "portfolio_name",
+          "can_generate",
+          "input_hash",
+          "is_cached",
+          "is_stale",
+          "quota"
+        ],
+        "title": "AiDiagnosisStateOut"
+      },
+      "AiDimensionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          },
+          "weight": {
+            "type": "number",
+            "title": "Weight"
+          },
+          "weighted": {
+            "type": "number",
+            "title": "Weighted"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": ""
+          },
+          "problems": {
+            "type": "string",
+            "title": "Problems",
+            "default": ""
+          },
+          "basis": {
+            "type": "string",
+            "title": "Basis",
+            "default": ""
+          },
+          "info_gap": {
+            "type": "string",
+            "title": "Info Gap",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "score",
+          "weight",
+          "weighted"
+        ],
+        "title": "AiDimensionOut"
+      },
+      "AiQuotaOut": {
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "used": {
+            "type": "integer",
+            "title": "Used"
+          },
+          "remaining": {
+            "type": "integer",
+            "title": "Remaining"
+          },
+          "resets_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Resets At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "limit",
+          "used",
+          "remaining",
+          "resets_at"
+        ],
+        "title": "AiQuotaOut"
+      },
+      "AiReportOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "headline": {
+            "type": "string",
+            "title": "Headline"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "overview": {
+            "type": "string",
+            "title": "Overview",
+            "default": ""
+          },
+          "total_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Score"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "dimensions": {
+            "items": {
+              "$ref": "#/components/schemas/AiDimensionOut"
+            },
+            "type": "array",
+            "title": "Dimensions"
+          },
+          "risk_list": {
+            "items": {
+              "$ref": "#/components/schemas/AiRiskItemOut"
+            },
+            "type": "array",
+            "title": "Risk List"
+          },
+          "info_gaps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Info Gaps"
+          },
+          "risks": {
+            "items": {
+              "$ref": "#/components/schemas/AiRiskOut"
+            },
+            "type": "array",
+            "title": "Risks"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/AiSuggestionOut"
+            },
+            "type": "array",
+            "title": "Suggestions"
+          },
+          "watch": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Watch"
+          },
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer"
+          },
+          "health_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Score"
+          },
+          "prompt_version": {
+            "type": "string",
+            "title": "Prompt Version"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "headline",
+          "summary",
+          "risks",
+          "suggestions",
+          "watch",
+          "disclaimer",
+          "prompt_version",
+          "model",
+          "created_at"
+        ],
+        "title": "AiReportOut"
+      },
+      "AiRiskItemOut": {
+        "properties": {
+          "priority": {
+            "type": "string",
+            "enum": [
+              "immediate",
+              "month",
+              "quarter"
+            ],
+            "title": "Priority",
+            "default": "month"
+          },
+          "risk": {
+            "type": "string",
+            "title": "Risk"
+          },
+          "impact": {
+            "type": "string",
+            "title": "Impact"
+          },
+          "trigger": {
+            "type": "string",
+            "title": "Trigger",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "risk",
+          "impact"
+        ],
+        "title": "AiRiskItemOut"
+      },
+      "AiRiskOut": {
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": [
+              "red",
+              "yellow",
+              "info"
+            ],
+            "title": "Level",
+            "default": "info"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "detail"
+        ],
+        "title": "AiRiskOut"
+      },
+      "AiSuggestionOut": {
+        "properties": {
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "now",
+                  "step",
+                  "later"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "detail"
+        ],
+        "title": "AiSuggestionOut"
+      },
+      "AlertOut": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "level": {
+            "type": "string",
+            "title": "Level"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols",
+            "default": []
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "alert"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "level",
+          "title",
+          "message"
+        ],
+        "title": "AlertOut"
+      },
+      "AllocationItemOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "weight": {
+            "type": "string",
+            "title": "Weight"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "is_open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Open"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "weight",
+          "value"
+        ],
+        "title": "AllocationItemOut"
+      },
+      "AllocationOut": {
+        "properties": {
+          "by_asset_type": {
+            "items": {
+              "$ref": "#/components/schemas/AllocationItemOut"
+            },
+            "type": "array",
+            "title": "By Asset Type"
+          },
+          "by_market": {
+            "items": {
+              "$ref": "#/components/schemas/AllocationItemOut"
+            },
+            "type": "array",
+            "title": "By Market"
+          },
+          "by_currency": {
+            "items": {
+              "$ref": "#/components/schemas/AllocationItemOut"
+            },
+            "type": "array",
+            "title": "By Currency"
+          },
+          "by_sector": {
+            "items": {
+              "$ref": "#/components/schemas/AllocationItemOut"
+            },
+            "type": "array",
+            "title": "By Sector"
+          }
+        },
+        "type": "object",
+        "required": [
+          "by_asset_type",
+          "by_market",
+          "by_currency",
+          "by_sector"
+        ],
+        "title": "AllocationOut"
+      },
+      "AssetDetailOut": {
+        "properties": {
+          "symbol_key": {
+            "type": "string",
+            "title": "Symbol Key"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "market": {
+            "type": "string",
+            "title": "Market"
+          },
+          "asset_type": {
+            "type": "string",
+            "title": "Asset Type"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "pinyin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinyin"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
+          },
+          "sector_source": {
+            "type": "string",
+            "title": "Sector Source"
+          },
+          "last_price": {
+            "type": "string",
+            "title": "Last Price"
+          },
+          "prev_close": {
+            "type": "string",
+            "title": "Prev Close"
+          },
+          "pct_chg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct Chg"
+          },
+          "price_ts": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Ts"
+          },
+          "price_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Source"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol_key",
+          "symbol",
+          "market",
+          "asset_type",
+          "name",
+          "pinyin",
+          "currency",
+          "sector",
+          "sector_source",
+          "last_price",
+          "prev_close",
+          "pct_chg",
+          "price_ts",
+          "price_source",
+          "stale"
+        ],
+        "title": "AssetDetailOut"
+      },
+      "AssetSearchItemOut": {
+        "properties": {
+          "symbol_key": {
+            "type": "string",
+            "title": "Symbol Key"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "market": {
+            "type": "string",
+            "title": "Market"
+          },
+          "asset_type": {
+            "type": "string",
+            "title": "Asset Type"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "pinyin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinyin"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "last_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Price"
+          },
+          "prev_close": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Close"
+          },
+          "pct_chg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct Chg"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol_key",
+          "symbol",
+          "market",
+          "asset_type",
+          "name",
+          "pinyin",
+          "currency"
+        ],
+        "title": "AssetSearchItemOut"
+      },
+      "AssetSearchOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetSearchItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "AssetSearchOut"
+      },
+      "AssetSectorUpdate": {
+        "properties": {
+          "sector": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Sector"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sector"
+        ],
+        "title": "AssetSectorUpdate"
+      },
+      "DividendBlockOut": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "frequency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frequency"
+          },
+          "ttm_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttm Amount"
+          },
+          "yield_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Yield Pct"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DividendItemOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "available"
+        ],
+        "title": "DividendBlockOut"
+      },
+      "DividendItemOut": {
+        "properties": {
+          "ex_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ex Date"
+          },
+          "pay_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pay Date"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount"
+        ],
+        "title": "DividendItemOut"
+      },
+      "FamilyAssetCategoryOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "weight": {
+            "type": "string",
+            "title": "Weight"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "default": 0
+          },
+          "is_auto": {
+            "type": "boolean",
+            "title": "Is Auto",
+            "default": false
+          },
+          "is_liability": {
+            "type": "boolean",
+            "title": "Is Liability",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "value",
+          "weight"
+        ],
+        "title": "FamilyAssetCategoryOut"
+      },
+      "FamilyAssetHintsOut": {
+        "properties": {
+          "big_asset_without_liability": {
+            "type": "boolean",
+            "title": "Big Asset Without Liability",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "FamilyAssetHintsOut"
+      },
+      "FamilyAssetInvestmentOut": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "portfolios_count": {
+            "type": "integer",
+            "title": "Portfolios Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "portfolios_count"
+        ],
+        "title": "FamilyAssetInvestmentOut"
+      },
+      "FamilyAssetItemCreate": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "big_asset",
+              "other",
+              "liability"
+            ],
+            "title": "Category"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "CNY",
+              "USD"
+            ],
+            "title": "Currency",
+            "default": "CNY"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "name",
+          "amount"
+        ],
+        "title": "FamilyAssetItemCreate",
+        "description": "新增 / 整条替换家庭资产条目。amount 传正数（负债也填剩余金额的正数）。"
+      },
+      "FamilyAssetItemOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "amount_cny": {
+            "type": "string",
+            "title": "Amount Cny"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "category",
+          "name",
+          "amount",
+          "currency",
+          "amount_cny",
+          "updated_at"
+        ],
+        "title": "FamilyAssetItemOut"
+      },
+      "FamilyAssetSnapshotListOut": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "CNY"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/FamilyAssetSnapshotOut"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "points"
+        ],
+        "title": "FamilyAssetSnapshotListOut"
+      },
+      "FamilyAssetSnapshotOut": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "total_assets": {
+            "type": "string",
+            "title": "Total Assets"
+          },
+          "total_liabilities": {
+            "type": "string",
+            "title": "Total Liabilities"
+          },
+          "net_worth": {
+            "type": "string",
+            "title": "Net Worth"
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "total_assets",
+          "total_liabilities",
+          "net_worth",
+          "created_at"
+        ],
+        "title": "FamilyAssetSnapshotOut"
+      },
+      "FamilyAssetSummaryOut": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "CNY"
+          },
+          "total_assets": {
+            "type": "string",
+            "title": "Total Assets"
+          },
+          "total_liabilities": {
+            "type": "string",
+            "title": "Total Liabilities"
+          },
+          "net_worth": {
+            "type": "string",
+            "title": "Net Worth"
+          },
+          "debt_ratio": {
+            "type": "string",
+            "title": "Debt Ratio"
+          },
+          "month_delta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Month Delta"
+          },
+          "month_delta_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Month Delta Pct"
+          },
+          "month_label": {
+            "type": "string",
+            "title": "Month Label"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "investment": {
+            "$ref": "#/components/schemas/FamilyAssetInvestmentOut"
+          },
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/FamilyAssetCategoryOut"
+            },
+            "type": "array",
+            "title": "Categories"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FamilyAssetItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "hints": {
+            "$ref": "#/components/schemas/FamilyAssetHintsOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_assets",
+          "total_liabilities",
+          "net_worth",
+          "debt_ratio",
+          "month_label",
+          "investment",
+          "categories",
+          "items",
+          "hints"
+        ],
+        "title": "FamilyAssetSummaryOut"
+      },
+      "FeedItemOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "symbol_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol Key"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "title"
+        ],
+        "title": "FeedItemOut"
+      },
+      "FeedOut": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FeedItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope",
+          "as_of",
+          "items"
+        ],
+        "title": "FeedOut"
+      },
+      "FxOut": {
+        "properties": {
+          "usd_cny": {
+            "type": "string",
+            "title": "Usd Cny"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "usd_cny",
+          "date",
+          "source"
+        ],
+        "title": "FxOut"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthOut": {
+        "properties": {
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "grade_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade Label"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/WarningOut"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "score",
+          "grade",
+          "grade_label",
+          "warnings"
+        ],
+        "title": "HealthOut"
+      },
+      "HoldingBasicOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "portfolio_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Portfolio Id"
+          },
+          "symbol_key": {
+            "type": "string",
+            "title": "Symbol Key"
+          },
+          "quantity": {
+            "type": "string",
+            "title": "Quantity"
+          },
+          "avg_cost": {
+            "type": "string",
+            "title": "Avg Cost"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "portfolio_id",
+          "symbol_key",
+          "quantity",
+          "avg_cost",
+          "updated_at"
+        ],
+        "title": "HoldingBasicOut"
+      },
+      "HoldingCreate": {
+        "properties": {
+          "symbol_key": {
+            "type": "string",
+            "title": "Symbol Key"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "avg_cost": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Avg Cost"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol_key",
+          "quantity",
+          "avg_cost"
+        ],
+        "title": "HoldingCreate"
+      },
+      "HoldingMutationOut": {
+        "properties": {
+          "holding": {
+            "$ref": "#/components/schemas/HoldingBasicOut"
+          },
+          "merged": {
+            "type": "boolean",
+            "title": "Merged",
+            "description": "True 表示该标的原本已在组合中，本次按加权平均成本合并"
+          }
+        },
+        "type": "object",
+        "required": [
+          "holding",
+          "merged"
+        ],
+        "title": "HoldingMutationOut"
+      },
+      "HoldingOut": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "symbol_key": {
+            "type": "string",
+            "title": "Symbol Key"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "market": {
+            "type": "string",
+            "title": "Market"
+          },
+          "asset_type": {
+            "type": "string",
+            "title": "Asset Type"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "sector": {
+            "type": "string",
+            "title": "Sector"
+          },
+          "quantity": {
+            "type": "string",
+            "title": "Quantity"
+          },
+          "avg_cost": {
+            "type": "string",
+            "title": "Avg Cost"
+          },
+          "last_price": {
+            "type": "string",
+            "title": "Last Price"
+          },
+          "prev_close": {
+            "type": "string",
+            "title": "Prev Close"
+          },
+          "price_ts": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Ts"
+          },
+          "price_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Source"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "market_value": {
+            "type": "string",
+            "title": "Market Value"
+          },
+          "market_value_display": {
+            "type": "string",
+            "title": "Market Value Display"
+          },
+          "weight": {
+            "type": "string",
+            "title": "Weight"
+          },
+          "pnl": {
+            "type": "string",
+            "title": "Pnl"
+          },
+          "pnl_display": {
+            "type": "string",
+            "title": "Pnl Display"
+          },
+          "pnl_pct": {
+            "type": "string",
+            "title": "Pnl Pct"
+          },
+          "today_change": {
+            "type": "string",
+            "title": "Today Change"
+          },
+          "today_pnl": {
+            "type": "string",
+            "title": "Today Pnl"
+          },
+          "today_pnl_pct": {
+            "type": "string",
+            "title": "Today Pnl Pct"
+          },
+          "today_pnl_display": {
+            "type": "string",
+            "title": "Today Pnl Display"
+          },
+          "today_contribution_pct": {
+            "type": "string",
+            "title": "Today Contribution Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "symbol_key",
+          "symbol",
+          "market",
+          "asset_type",
+          "name",
+          "currency",
+          "sector",
+          "quantity",
+          "avg_cost",
+          "last_price",
+          "prev_close",
+          "price_ts",
+          "price_source",
+          "stale",
+          "market_value",
+          "market_value_display",
+          "weight",
+          "pnl",
+          "pnl_display",
+          "pnl_pct",
+          "today_change",
+          "today_pnl",
+          "today_pnl_pct",
+          "today_pnl_display",
+          "today_contribution_pct"
+        ],
+        "title": "HoldingOut"
+      },
+      "HoldingUpdate": {
+        "properties": {
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "avg_cost": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Cost"
+          }
+        },
+        "type": "object",
+        "title": "HoldingUpdate"
+      },
+      "InsightsOut": {
+        "properties": {
+          "symbol_key": {
+            "type": "string",
+            "title": "Symbol Key"
+          },
+          "market": {
+            "type": "string",
+            "title": "Market"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "news": {
+            "$ref": "#/components/schemas/NewsBlockOut"
+          },
+          "rating": {
+            "$ref": "#/components/schemas/RatingBlockOut"
+          },
+          "dividends": {
+            "$ref": "#/components/schemas/DividendBlockOut"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/AlertOut"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol_key",
+          "market",
+          "as_of",
+          "news",
+          "rating",
+          "dividends"
+        ],
+        "title": "InsightsOut"
+      },
+      "MarketRefreshOut": {
+        "properties": {
+          "updated": {
+            "type": "integer",
+            "title": "Updated"
+          },
+          "sources": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Sources"
+          },
+          "failed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Failed"
+          },
+          "fx_updated": {
+            "type": "boolean",
+            "title": "Fx Updated"
+          },
+          "fx": {
+            "$ref": "#/components/schemas/FxOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "updated",
+          "sources",
+          "failed",
+          "fx_updated",
+          "fx"
+        ],
+        "title": "MarketRefreshOut"
+      },
+      "MarketRefreshRequest": {
+        "properties": {
+          "portfolio_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Id"
+          }
+        },
+        "type": "object",
+        "title": "MarketRefreshRequest"
+      },
+      "MarketStatusItemOut": {
+        "properties": {
+          "market": {
+            "type": "string",
+            "enum": [
+              "CN",
+              "US"
+            ],
+            "title": "Market"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "is_open": {
+            "type": "boolean",
+            "title": "Is Open"
+          }
+        },
+        "type": "object",
+        "required": [
+          "market",
+          "label",
+          "is_open"
+        ],
+        "title": "MarketStatusItemOut"
+      },
+      "MarketStatusOut": {
+        "properties": {
+          "fx": {
+            "$ref": "#/components/schemas/FxOut"
+          },
+          "market_status": {
+            "items": {
+              "$ref": "#/components/schemas/MarketStatusItemOut"
+            },
+            "type": "array",
+            "title": "Market Status"
+          },
+          "server_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Server Time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fx",
+          "market_status",
+          "server_time"
+        ],
+        "title": "MarketStatusOut"
+      },
+      "NewsBlockOut": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NewsItemOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "available"
+        ],
+        "title": "NewsBlockOut"
+      },
+      "NewsItemOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "default": "news"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "symbol_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "NewsItemOut"
+      },
+      "OverviewOut": {
+        "properties": {
+          "display_currency": {
+            "type": "string",
+            "title": "Display Currency"
+          },
+          "fx": {
+            "$ref": "#/components/schemas/FxOut"
+          },
+          "market_status": {
+            "items": {
+              "$ref": "#/components/schemas/MarketStatusItemOut"
+            },
+            "type": "array",
+            "title": "Market Status"
+          },
+          "total_value": {
+            "type": "string",
+            "title": "Total Value"
+          },
+          "total_cost": {
+            "type": "string",
+            "title": "Total Cost"
+          },
+          "total_pnl": {
+            "type": "string",
+            "title": "Total Pnl"
+          },
+          "total_pnl_pct": {
+            "type": "string",
+            "title": "Total Pnl Pct"
+          },
+          "realized_pnl": {
+            "type": "string",
+            "title": "Realized Pnl"
+          },
+          "prev_value_display": {
+            "type": "string",
+            "title": "Prev Value Display"
+          },
+          "today_pnl": {
+            "items": {
+              "$ref": "#/components/schemas/TodayPnlOut"
+            },
+            "type": "array",
+            "title": "Today Pnl"
+          },
+          "health": {
+            "$ref": "#/components/schemas/HealthOut"
+          },
+          "allocation": {
+            "$ref": "#/components/schemas/AllocationOut"
+          },
+          "holdings": {
+            "items": {
+              "$ref": "#/components/schemas/HoldingOut"
+            },
+            "type": "array",
+            "title": "Holdings"
+          },
+          "portfolios": {
+            "items": {
+              "$ref": "#/components/schemas/PortfolioBriefOut"
+            },
+            "type": "array",
+            "title": "Portfolios"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "display_currency",
+          "fx",
+          "market_status",
+          "total_value",
+          "total_cost",
+          "total_pnl",
+          "total_pnl_pct",
+          "realized_pnl",
+          "prev_value_display",
+          "today_pnl",
+          "health",
+          "allocation",
+          "holdings",
+          "portfolios",
+          "generated_at"
+        ],
+        "title": "OverviewOut"
+      },
+      "PerformanceCurveOut": {
+        "properties": {
+          "portfolio_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Id"
+          },
+          "range": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "title": "Range"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/PerformancePointOut"
+            },
+            "type": "array",
+            "title": "Points"
+          },
+          "base_value": {
+            "type": "string",
+            "title": "Base Value"
+          },
+          "range_return": {
+            "type": "string",
+            "title": "Range Return"
+          },
+          "range_return_pct": {
+            "type": "string",
+            "title": "Range Return Pct"
+          },
+          "start_date": {
+            "type": "string",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "type": "string",
+            "title": "End Date"
+          },
+          "estimated": {
+            "type": "boolean",
+            "title": "Estimated",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "range",
+          "currency",
+          "points",
+          "base_value",
+          "range_return",
+          "range_return_pct",
+          "start_date",
+          "end_date"
+        ],
+        "title": "PerformanceCurveOut"
+      },
+      "PerformancePointOut": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "return_pct": {
+            "type": "string",
+            "title": "Return Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "value",
+          "return_pct"
+        ],
+        "title": "PerformancePointOut"
+      },
+      "PortfolioBriefOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "base_currency": {
+            "type": "string",
+            "title": "Base Currency"
+          },
+          "holdings_count": {
+            "type": "integer",
+            "title": "Holdings Count"
+          },
+          "total_value": {
+            "type": "string",
+            "title": "Total Value"
+          },
+          "total_cost": {
+            "type": "string",
+            "title": "Total Cost"
+          },
+          "total_pnl": {
+            "type": "string",
+            "title": "Total Pnl"
+          },
+          "total_pnl_pct": {
+            "type": "string",
+            "title": "Total Pnl Pct"
+          },
+          "realized_pnl": {
+            "type": "string",
+            "title": "Realized Pnl"
+          },
+          "realized_pnl_base": {
+            "type": "string",
+            "title": "Realized Pnl Base"
+          },
+          "today_pnl": {
+            "items": {
+              "$ref": "#/components/schemas/TodayPnlOut"
+            },
+            "type": "array",
+            "title": "Today Pnl"
+          },
+          "health_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Score"
+          },
+          "health_grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Grade"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "base_currency",
+          "holdings_count",
+          "total_value",
+          "total_cost",
+          "total_pnl",
+          "total_pnl_pct",
+          "realized_pnl",
+          "realized_pnl_base",
+          "today_pnl",
+          "health_score",
+          "health_grade"
+        ],
+        "title": "PortfolioBriefOut"
+      },
+      "PortfolioCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "base_currency": {
+            "type": "string",
+            "enum": [
+              "CNY",
+              "USD"
+            ],
+            "title": "Base Currency",
+            "default": "CNY"
+          },
+          "realized_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Realized Pnl",
+            "default": "0"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "PortfolioCreate"
+      },
+      "PortfolioListOut": {
+        "properties": {
+          "display_currency": {
+            "type": "string",
+            "title": "Display Currency"
+          },
+          "fx": {
+            "$ref": "#/components/schemas/FxOut"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PortfolioBriefOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "display_currency",
+          "fx",
+          "items"
+        ],
+        "title": "PortfolioListOut"
+      },
+      "PortfolioOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "base_currency": {
+            "type": "string",
+            "title": "Base Currency"
+          },
+          "realized_pnl": {
+            "type": "string",
+            "title": "Realized Pnl"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "base_currency",
+          "realized_pnl",
+          "created_at"
+        ],
+        "title": "PortfolioOut"
+      },
+      "PortfolioSummaryOut": {
+        "properties": {
+          "portfolio": {
+            "$ref": "#/components/schemas/PortfolioOut"
+          },
+          "display_currency": {
+            "type": "string",
+            "title": "Display Currency"
+          },
+          "fx": {
+            "$ref": "#/components/schemas/FxOut"
+          },
+          "market_status": {
+            "items": {
+              "$ref": "#/components/schemas/MarketStatusItemOut"
+            },
+            "type": "array",
+            "title": "Market Status"
+          },
+          "total_value": {
+            "type": "string",
+            "title": "Total Value"
+          },
+          "total_cost": {
+            "type": "string",
+            "title": "Total Cost"
+          },
+          "total_pnl": {
+            "type": "string",
+            "title": "Total Pnl"
+          },
+          "total_pnl_pct": {
+            "type": "string",
+            "title": "Total Pnl Pct"
+          },
+          "realized_pnl": {
+            "type": "string",
+            "title": "Realized Pnl"
+          },
+          "prev_value_display": {
+            "type": "string",
+            "title": "Prev Value Display"
+          },
+          "today_pnl": {
+            "items": {
+              "$ref": "#/components/schemas/TodayPnlOut"
+            },
+            "type": "array",
+            "title": "Today Pnl"
+          },
+          "health": {
+            "$ref": "#/components/schemas/HealthOut"
+          },
+          "allocation": {
+            "$ref": "#/components/schemas/AllocationOut"
+          },
+          "holdings": {
+            "items": {
+              "$ref": "#/components/schemas/HoldingOut"
+            },
+            "type": "array",
+            "title": "Holdings"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "portfolio",
+          "display_currency",
+          "fx",
+          "market_status",
+          "total_value",
+          "total_cost",
+          "total_pnl",
+          "total_pnl_pct",
+          "realized_pnl",
+          "prev_value_display",
+          "today_pnl",
+          "health",
+          "allocation",
+          "holdings",
+          "generated_at"
+        ],
+        "title": "PortfolioSummaryOut"
+      },
+      "PortfolioUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "base_currency": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "CNY",
+                  "USD"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Currency"
+          },
+          "realized_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized Pnl"
+          }
+        },
+        "type": "object",
+        "title": "PortfolioUpdate"
+      },
+      "RatingActionOut": {
+        "properties": {
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "firm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Firm"
+          },
+          "from_grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Grade"
+          },
+          "to_grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Grade"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "RatingActionOut"
+      },
+      "RatingBlockOut": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "periods": {
+            "items": {
+              "$ref": "#/components/schemas/RatingPeriodOut"
+            },
+            "type": "array",
+            "title": "Periods",
+            "default": []
+          },
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/RatingActionOut"
+            },
+            "type": "array",
+            "title": "Actions",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "available"
+        ],
+        "title": "RatingBlockOut"
+      },
+      "RatingPeriodOut": {
+        "properties": {
+          "period": {
+            "type": "string",
+            "title": "Period"
+          },
+          "strong_buy": {
+            "type": "integer",
+            "title": "Strong Buy",
+            "default": 0
+          },
+          "buy": {
+            "type": "integer",
+            "title": "Buy",
+            "default": 0
+          },
+          "hold": {
+            "type": "integer",
+            "title": "Hold",
+            "default": 0
+          },
+          "sell": {
+            "type": "integer",
+            "title": "Sell",
+            "default": 0
+          },
+          "strong_sell": {
+            "type": "integer",
+            "title": "Strong Sell",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "period"
+        ],
+        "title": "RatingPeriodOut"
+      },
+      "SnapshotListOut": {
+        "properties": {
+          "portfolio_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Portfolio Id"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/SnapshotPointOut"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "portfolio_id",
+          "currency",
+          "points"
+        ],
+        "title": "SnapshotListOut"
+      },
+      "SnapshotPointOut": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "total_value": {
+            "type": "string",
+            "title": "Total Value"
+          },
+          "total_cost": {
+            "type": "string",
+            "title": "Total Cost"
+          },
+          "pnl": {
+            "type": "string",
+            "title": "Pnl"
+          },
+          "pnl_pct": {
+            "type": "string",
+            "title": "Pnl Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "total_value",
+          "total_cost",
+          "pnl",
+          "pnl_pct"
+        ],
+        "title": "SnapshotPointOut"
+      },
+      "TodayPnlOut": {
+        "properties": {
+          "market": {
+            "type": "string",
+            "title": "Market"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "amount_display": {
+            "type": "string",
+            "title": "Amount Display"
+          },
+          "pct": {
+            "type": "string",
+            "title": "Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "market",
+          "label",
+          "currency",
+          "amount",
+          "amount_display",
+          "pct"
+        ],
+        "title": "TodayPnlOut"
+      },
+      "TranslateRequest": {
+        "properties": {
+          "texts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Texts"
+          }
+        },
+        "type": "object",
+        "title": "TranslateRequest"
+      },
+      "TranslateResponse": {
+        "properties": {
+          "translations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Translations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "translations"
+        ],
+        "title": "TranslateResponse"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "WarningOut": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "level": {
+            "type": "string",
+            "title": "Level"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols"
+          },
+          "deducted": {
+            "type": "integer",
+            "title": "Deducted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "level",
+          "title",
+          "message",
+          "symbols",
+          "deducted"
+        ],
+        "title": "WarningOut"
+      }
+    }
+  }
+}

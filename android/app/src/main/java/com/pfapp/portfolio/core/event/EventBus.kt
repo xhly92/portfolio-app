@@ -23,13 +23,21 @@ class AuthEventBus @Inject constructor() {
     }
 }
 
-/** 设置页刷新全部行情 / 清缓存后广播，首页与体检页收到后静默重拉 */
+/** 设置页刷新全部行情 / 清缓存 / 持仓后台同步完成或失败时广播，首页与体检页收到后静默重拉 */
 @Singleton
 class DataChangeBus @Inject constructor() {
     private val _events = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val events: SharedFlow<Unit> = _events.asSharedFlow()
 
+    /** 后台同步的提示文案（例如「保存失败：网络异常」），由页面用 snackbar 展示 */
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
     fun notifyChanged() {
         _events.tryEmit(Unit)
+    }
+
+    fun notifyMessage(text: String) {
+        _messages.tryEmit(text)
     }
 }

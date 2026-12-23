@@ -1,11 +1,18 @@
 package com.pfapp.portfolio.domain.repository
 
 import com.pfapp.portfolio.domain.model.AssetDetail
+import com.pfapp.portfolio.domain.model.AiDiagnosisState
 import com.pfapp.portfolio.domain.model.AssetOption
 import com.pfapp.portfolio.domain.model.Cached
+import com.pfapp.portfolio.domain.model.FamilyAssetCategory
+import com.pfapp.portfolio.domain.model.FamilyAssetSnapshot
+import com.pfapp.portfolio.domain.model.FamilyAssetSummary
+import com.pfapp.portfolio.domain.model.Feed
+import com.pfapp.portfolio.domain.model.Insights
 import com.pfapp.portfolio.domain.model.MarketRefreshResult
 import com.pfapp.portfolio.domain.model.MarketStatusSnapshot
 import com.pfapp.portfolio.domain.model.Overview
+import com.pfapp.portfolio.domain.model.PerformanceCurve
 import com.pfapp.portfolio.domain.model.PortfolioBrief
 import com.pfapp.portfolio.domain.model.PortfolioSummary
 import com.pfapp.portfolio.domain.model.SnapshotPoint
@@ -28,16 +35,35 @@ interface PortfolioRepository {
 
     suspend fun createSnapshot(portfolioId: String): SnapshotPoint
 
-    suspend fun createPortfolio(name: String, baseCurrency: String): Unit
+    /** 收益走势曲线（日/周/月/年）；portfolioId=null 表示全部资产；失败抛 AppError */
+    suspend fun performanceCurve(portfolioId: String?, range: String, currency: String): PerformanceCurve
 
-    suspend fun updatePortfolio(id: String, name: String?, baseCurrency: String?): Unit
+    suspend fun createPortfolio(name: String, baseCurrency: String, realizedPnl: BigDecimal? = null): Unit
+
+    suspend fun updatePortfolio(id: String, name: String?, baseCurrency: String?, realizedPnl: BigDecimal? = null): Unit
 
     suspend fun deletePortfolio(id: String): Unit
 
-    /** 新增持仓；返回 true 表示已合并到现有持仓（merged） */
-    suspend fun addHolding(portfolioId: String, symbolKey: String, quantity: BigDecimal, avgCost: BigDecimal): Boolean
+    /**
+     * 新增持仓（乐观更新）：立即把持仓写入内存 overlay 并广播 UI 刷新，
+     * 后端请求在后台 IO 线程执行；失败会回滚 overlay 并通过 DataChangeBus.messages 提示。
+     * asset 用于本地重算展示数据（名称、币种、最新价等）。
+     */
+    fun addHolding(portfolioId: String, asset: AssetOption, quantity: BigDecimal, avgCost: BigDecimal)
 
-    suspend fun updateHolding(portfolioId: String, holdingId: String, quantity: BigDecimal?, avgCost: BigDecimal?)
+    /**
+     * 修改持仓（乐观更新）：立即本地生效，后台异步提交后端。
+     * oldQuantity/oldAvgCost 为该持仓修改前的值（用于「全部资产」聚合视图的合并重算）。
+     */
+    fun updateHolding(
+        portfolioId: String,
+        holdingId: String,
+        symbolKey: String,
+        oldQuantity: BigDecimal,
+        oldAvgCost: BigDecimal,
+        newQuantity: BigDecimal,
+        newAvgCost: BigDecimal,
+    )
 
     suspend fun deleteHolding(portfolioId: String, holdingId: String)
 
@@ -49,6 +75,15 @@ interface PortfolioRepository {
 
     /** 清空全部缓存（切换服务器 / 设置页清除缓存） */
     suspend fun invalidateAll()
+
+    /** 动态流：portfolioId=null 表示「全部资产」聚合视图；kind 由后端合并并按 warning 置顶排序 */
+    suspend fun feed(portfolioId: String?, currency: String, limit: Int = 20, offset: Int = 0): Feed
+
+    /** AI 诊断状态与当前报告（GET，不消耗次数）；portfolioId=null 表示全部资产 */
+    suspend fun aiDiagnosis(portfolioId: String?): AiDiagnosisState
+
+    /** 生成 AI 诊断（POST）；同结构缓存命中不扣次数，force=true 强制重写并扣次数 */
+    suspend fun generateAiDiagnosis(portfolioId: String?, force: Boolean = false): AiDiagnosisState
 }
 
 interface AssetRepository {
@@ -57,6 +92,9 @@ interface AssetRepository {
     suspend fun detail(symbolKey: String): AssetDetail
 
     suspend fun patchSector(symbolKey: String, sector: String): AssetDetail
+
+    /** 标的洞察：新闻 / 评级趋势 / 分红 / 风险提示（各块可独立不可用） */
+    suspend fun insights(symbolKey: String): Insights
 }
 
 interface MarketRepository {
@@ -66,4 +104,35 @@ interface MarketRepository {
     suspend fun status(): MarketStatusSnapshot
 
     suspend fun refreshAll(portfolioId: String? = null): MarketRefreshResult
+}
+
+/** 家庭资产（资产负债表）：汇总 + 条目 CRUD + 月度快照 */
+interface FamilyAssetRepository {
+    /** GET summary；网络失败回退缓存，无缓存抛 AppError（401 不回退） */
+    suspend fun summary(): Cached<FamilyAssetSummary>
+
+    /** 同步读本地缓存（不发起网络），用于切回页面秒显 */
+    suspend fun cachedSummary(): FamilyAssetSummary?
+
+    suspend fun createItem(
+        category: FamilyAssetCategory,
+        name: String,
+        amount: BigDecimal,
+        currency: String,
+        note: String?,
+    )
+
+    suspend fun updateItem(
+        id: String,
+        category: FamilyAssetCategory,
+        name: String,
+        amount: BigDecimal,
+        currency: String,
+        note: String?,
+    )
+
+    suspend fun deleteItem(id: String)
+
+    /** 月度快照（升序，含较上一期变动） */
+    suspend fun snapshots(limit: Int = 24): List<FamilyAssetSnapshot>
 }

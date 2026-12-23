@@ -43,6 +43,7 @@ class SettingsRepository @Inject constructor(
                         baseUrl = stored.baseUrl,
                         currency = stored.currency,
                         redUpGreenDown = stored.redUpGreenDown,
+                        themeMode = stored.themeMode,
                         selectedPortfolioId = stored.selectedPortfolioId,
                     )
                 }
@@ -78,6 +79,12 @@ class SettingsRepository @Inject constructor(
     suspend fun setRedUpGreenDown(value: Boolean) {
         _settings.update { it.copy(redUpGreenDown = value) }
         settingsStore.setRedUpGreenDown(value)
+    }
+
+    suspend fun setThemeMode(value: String) {
+        val mode = value.lowercase().takeIf { it in setOf("system", "light", "dark") } ?: "system"
+        _settings.update { it.copy(themeMode = mode) }
+        settingsStore.setThemeMode(mode)
     }
 
     suspend fun setSelectedPortfolioId(id: String?) {

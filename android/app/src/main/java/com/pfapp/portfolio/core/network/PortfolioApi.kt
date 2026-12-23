@@ -2,6 +2,12 @@ package com.pfapp.portfolio.core.network
 
 import com.pfapp.portfolio.data.api.AssetDetailOutDto
 import com.pfapp.portfolio.data.api.AssetSearchOutDto
+import com.pfapp.portfolio.data.api.FeedOutDto
+import com.pfapp.portfolio.data.api.FamilyAssetItemDto
+import com.pfapp.portfolio.data.api.FamilyAssetItemOutDto
+import com.pfapp.portfolio.data.api.FamilyAssetSnapshotListOutDto
+import com.pfapp.portfolio.data.api.FamilyAssetSummaryOutDto
+import com.pfapp.portfolio.data.api.InsightsOutDto
 import com.pfapp.portfolio.data.api.PortfolioListOutDto
 import com.pfapp.portfolio.data.api.AssetSectorUpdateDto
 import com.pfapp.portfolio.data.api.HoldingCreateDto
@@ -11,12 +17,15 @@ import com.pfapp.portfolio.data.api.MarketRefreshOutDto
 import com.pfapp.portfolio.data.api.MarketRefreshRequestDto
 import com.pfapp.portfolio.data.api.MarketStatusOutDto
 import com.pfapp.portfolio.data.api.OverviewOutDto
+import com.pfapp.portfolio.data.api.PerformanceCurveOutDto
 import com.pfapp.portfolio.data.api.PortfolioCreateDto
 import com.pfapp.portfolio.data.api.PortfolioOutDto
 import com.pfapp.portfolio.data.api.PortfolioSummaryOutDto
 import com.pfapp.portfolio.data.api.PortfolioUpdateDto
 import com.pfapp.portfolio.data.api.SnapshotListOutDto
 import com.pfapp.portfolio.data.api.SnapshotPointOutDto
+import com.pfapp.portfolio.data.api.TranslateRequestDto
+import com.pfapp.portfolio.data.api.TranslateResponseDto
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -72,6 +81,14 @@ interface PortfolioApi {
     @POST("api/v1/portfolios/{id}/snapshots")
     suspend fun createSnapshot(@Path("id") id: String): SnapshotPointOutDto
 
+    // 收益走势曲线（日/周/月/年；portfolio_id 传 null 表示全部资产）
+    @GET("api/v1/portfolios/performance/curve")
+    suspend fun performanceCurve(
+        @Query("range") range: String,
+        @Query("portfolio_id") portfolioId: String?,
+        @Query("currency") currency: String?,
+    ): PerformanceCurveOutDto
+
     // 10-12 持仓
     @POST("api/v1/portfolios/{id}/holdings")
     suspend fun addHolding(@Path("id") portfolioId: String, @Body body: HoldingCreateDto): HoldingMutationOutDto
@@ -109,4 +126,48 @@ interface PortfolioApi {
 
     @POST("api/v1/market/refresh")
     suspend fun refreshMarket(@Body body: MarketRefreshRequestDto = MarketRefreshRequestDto()): MarketRefreshOutDto
+
+    // ---------- 资讯 / 评级 / 分红 / 动态流 ----------
+
+    /** 单标的洞察：新闻、评级趋势与评级动作、分红、风险提示 */
+    @GET("api/v1/assets/{symbolKey}/insights")
+    suspend fun assetInsights(@Path("symbolKey") symbolKey: String): InsightsOutDto
+
+    /** 全部资产动态流（可用持仓标的合并） */
+    @GET("api/v1/portfolios/overview/feed")
+    suspend fun overviewFeed(
+        @Query("currency") currency: String,
+        @Query("limit") limit: Int = 20,
+        @Query("offset") offset: Int = 0,
+    ): FeedOutDto
+
+    /** 单组合动态流 */
+    @GET("api/v1/portfolios/{id}/feed")
+    suspend fun portfolioFeed(
+        @Path("id") id: String,
+        @Query("currency") currency: String,
+        @Query("limit") limit: Int = 20,
+        @Query("offset") offset: Int = 0,
+    ): FeedOutDto
+
+    /** 文章页整页翻译：批量把英文文本译成中文（后端统一走资讯翻译词表与缓存） */
+    @POST("api/v1/translate")
+    suspend fun translate(@Body body: TranslateRequestDto): TranslateResponseDto
+
+    // ---------- 家庭资产 ----------
+
+    @GET("api/v1/family-assets/summary")
+    suspend fun familyAssetSummary(): FamilyAssetSummaryOutDto
+
+    @POST("api/v1/family-assets/items")
+    suspend fun createFamilyAssetItem(@Body body: FamilyAssetItemDto): FamilyAssetItemOutDto
+
+    @PUT("api/v1/family-assets/items/{id}")
+    suspend fun updateFamilyAssetItem(@Path("id") id: String, @Body body: FamilyAssetItemDto): FamilyAssetItemOutDto
+
+    @DELETE("api/v1/family-assets/items/{id}")
+    suspend fun deleteFamilyAssetItem(@Path("id") id: String)
+
+    @GET("api/v1/family-assets/snapshots")
+    suspend fun familyAssetSnapshots(@Query("limit") limit: Int = 24): FamilyAssetSnapshotListOutDto
 }

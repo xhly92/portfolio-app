@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色（系统深色模式 / values-night）：启动窗口底色与深色页面底色一致（#0E1117），避免冷启动白闪 -->
+    <style name="Theme.PortfolioApp" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0E1117</item>
+        <item name="android:forceDarkAllowed">true</item>
+    </style>
+</resources>

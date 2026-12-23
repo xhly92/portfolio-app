@@ -1,14 +1,22 @@
 package com.pfapp.portfolio.feature.home
 
+import android.content.Context
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,35 +25,50 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -54,28 +77,60 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.pfapp.portfolio.core.format.MoneyFormatter
+import com.pfapp.portfolio.core.format.parseSignedDecimal
+import com.pfapp.portfolio.core.format.sanitizeSignedDecimalInput
+import com.pfapp.portfolio.core.ui.components.AppCard
+import com.pfapp.portfolio.core.ui.components.GlassScrollTracker
+import com.pfapp.portfolio.core.ui.components.glassContentHazeSource
 import com.pfapp.portfolio.core.ui.components.Banner
 import com.pfapp.portfolio.core.ui.components.EmptyState
 import com.pfapp.portfolio.core.ui.components.ErrorFull
 import com.pfapp.portfolio.core.ui.components.FilterPill
+import com.pfapp.portfolio.core.ui.components.GlassCapsule
+import com.pfapp.portfolio.core.ui.components.GlassCircleIconButton
+import com.pfapp.portfolio.core.ui.components.GlassHeaderScaffold
+import com.pfapp.portfolio.core.ui.components.GlassIcons
+import com.pfapp.portfolio.core.ui.components.GlassScrollHeader
+import com.pfapp.portfolio.core.ui.components.LiquidGlassCard
 import com.pfapp.portfolio.core.ui.components.MarketBadge
+import com.pfapp.portfolio.core.ui.components.PnLPill
 import com.pfapp.portfolio.core.ui.components.PnLText
 import com.pfapp.portfolio.core.ui.components.StaleTag
 import com.pfapp.portfolio.core.ui.components.StatusChip
+import com.pfapp.portfolio.core.ui.components.brandGradientBrush
 import com.pfapp.portfolio.core.ui.components.formatClock
-import com.pfapp.portfolio.core.ui.theme.ChipDark
-import com.pfapp.portfolio.core.ui.theme.ChipLightBg
-import com.pfapp.portfolio.core.ui.theme.HeroEnd
-import com.pfapp.portfolio.core.ui.theme.HeroStart
+import com.pfapp.portfolio.core.ui.components.formatRelativeTime
+import com.pfapp.portfolio.core.ui.components.glassEdge
+import com.pfapp.portfolio.core.ui.components.sourceLabel
+import com.pfapp.portfolio.core.ui.components.tagColorFor
+import com.pfapp.portfolio.core.ui.components.tinyTag
+import com.pfapp.portfolio.core.ui.theme.BrandDeep
+import com.pfapp.portfolio.core.ui.theme.BrandSky
+import com.pfapp.portfolio.core.ui.theme.CardBorder
+import com.pfapp.portfolio.core.ui.theme.DividerColor
+import com.pfapp.portfolio.core.ui.theme.DownGreen
+import com.pfapp.portfolio.core.ui.theme.ErrorRed
 import com.pfapp.portfolio.core.ui.theme.LocalPnlColors
-import com.pfapp.portfolio.core.ui.theme.PageBg
+import com.pfapp.portfolio.core.ui.theme.ObsidianType
 import com.pfapp.portfolio.core.ui.theme.PnlColors
+import com.pfapp.portfolio.core.ui.theme.PrimaryBlue
+import com.pfapp.portfolio.core.ui.theme.RiskAccentBar
+import com.pfapp.portfolio.core.ui.theme.SurfaceWhite
+import com.pfapp.portfolio.core.ui.theme.RiskBannerBg
+import com.pfapp.portfolio.core.ui.theme.RiskBannerBorder
+import com.pfapp.portfolio.core.ui.theme.TextDecimal
 import com.pfapp.portfolio.core.ui.theme.TextOnDarkMuted
 import com.pfapp.portfolio.core.ui.theme.TextPrimary
 import com.pfapp.portfolio.core.ui.theme.TextSecondary
+import com.pfapp.portfolio.core.ui.theme.TextTertiary
+import com.pfapp.portfolio.core.ui.theme.UpRed
+import com.pfapp.portfolio.core.ui.theme.WarningYellow
+import com.pfapp.portfolio.domain.model.FeedItem
+import com.pfapp.portfolio.domain.model.Health
 import com.pfapp.portfolio.domain.model.HoldingBasic
 import com.pfapp.portfolio.domain.model.PortfolioBrief
 import com.pfapp.portfolio.domain.model.TodayPnl
+import com.pfapp.portfolio.domain.model.Warning
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.math.BigDecimal
@@ -88,6 +143,9 @@ fun HomeScreen(
     onOpenManagePortfolios: (portfolioId: String?) -> Unit,
     onOpenHolding: (portfolioId: String, holdingId: String) -> Unit,
     onOpenAsset: (symbolKey: String) -> Unit,
+    onOpenArticle: (url: String, title: String) -> Unit,
+    onOpenHealth: () -> Unit,
+    onOpenPerformance: (portfolioId: String?) -> Unit,
     dataChanged: Boolean,
     toastMessage: String?,
     onEventsConsumed: () -> Unit,
@@ -98,6 +156,7 @@ fun HomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showPicker by remember { mutableStateOf(false) }
     var showManageSheet by remember { mutableStateOf(false) }
+    var showRealizedDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         vm.messages.collect { snackbarHostState.showSnackbar(it) }
@@ -137,43 +196,76 @@ fun HomeScreen(
         }
     }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, containerColor = PageBg, modifier = modifier) { padding ->
+    // Obsidian Glass：页面自身透明，极光背景由根布局（AppNavHost）统一绘制
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState, modifier = Modifier.padding(bottom = 84.dp)) },
+        containerColor = Color.Transparent,
+        // 整屏延伸到状态栏下面：列表可以一直往上滑进状态栏并被磨砂标题栏动态模糊
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = modifier,
+    ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
-                !state.initialized -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                !state.initialized -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = PrimaryBlue) }
                 state.unconfigured -> UnconfiguredGuide(onOpenSettings = onOpenSettings)
-                else -> Column(Modifier.fillMaxSize()) {
-                    HomeHeader(
-                        fxText = state.fx?.let { "汇率 ${MoneyFormatter.formatFx(it.usdCny)}" },
-                        onAddClick = onAddClick,
-                    )
-                    if (state.fromCache) {
-                        Banner("网络不可用，正在显示 ${formatClock(state.cacheSavedAt)} 的缓存数据")
+                else -> {
+                    val listState = rememberLazyListState()
+                    GlassScrollTracker(listState)
+                    val scrolled by remember {
+                        derivedStateOf {
+                            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+                        }
                     }
-                    if (state.syncInterrupted) {
-                        Banner("自动同步中断，请下拉刷新重试", isError = true)
-                    }
-                    PortfolioChipBar(
-                        portfolios = state.portfolios,
-                        selectedId = state.selectedPortfolioId,
-                        onSelect = vm::selectPortfolio,
-                        onManage = { showManageSheet = true },
-                    )
-                    when {
-                        state.errorMessage != null && !state.hasContent -> ErrorFull(state.errorMessage!!, onRetry = { vm.reload() })
-                        state.loading && !state.hasContent -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                        else -> PullToRefreshBox(
-                            isRefreshing = state.refreshing,
-                            onRefresh = { vm.refresh() },
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            HomeContent(
-                                state = state,
-                                onAddClick = onAddClick,
-                                onCreatePortfolio = { onOpenManagePortfolios(null) },
-                                onOpenHolding = onOpenHolding,
-                                onOpenAsset = onOpenAsset,
-                            )
+                    // 同一帧先量标题栏高度，再把 topInset 交给列表：避免首帧 inset=0 导致内容在标题栏处闪一下
+                    GlassHeaderScaffold(
+                        header = {
+                            // 吸顶玻璃标题栏：滚动时列表卡片从它下方穿过、被实时模糊成流动的光影（顶部时完全透明）
+                            GlassScrollHeader(
+                                scrolled = scrolled && state.hasContent,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                HomeHeader(
+                                    fxText = state.fx?.let { "USD/CNY ${MoneyFormatter.formatFx(it.usdCny)}" },
+                                    onAddClick = onAddClick,
+                                )
+                                if (state.fromCache) {
+                                    Banner("网络不可用，正在显示 ${formatClock(state.cacheSavedAt)} 的缓存数据")
+                                }
+                                if (state.syncInterrupted) {
+                                    Banner("自动同步中断，请下拉刷新重试", isError = true)
+                                }
+                                PortfolioFilterRow(
+                                    portfolios = state.portfolios,
+                                    selectedId = state.selectedPortfolioId,
+                                    onSelect = vm::selectPortfolio,
+                                    onManage = { showManageSheet = true },
+                                )
+                            }
+                        },
+                    ) { topInset ->
+                        when {
+                            state.errorMessage != null && !state.hasContent -> ErrorFull(state.errorMessage!!, onRetry = { vm.reload() })
+                            state.loading && !state.hasContent -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = PrimaryBlue) }
+                            else -> PullToRefreshBox(
+                                isRefreshing = state.refreshing,
+                                onRefresh = { vm.refresh() },
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                HomeContent(
+                                    state = state,
+                                    onAddClick = onAddClick,
+                                    onCreatePortfolio = { onOpenManagePortfolios(null) },
+                                    onOpenHolding = onOpenHolding,
+                                    onOpenAsset = onOpenAsset,
+                                    onOpenArticle = onOpenArticle,
+                                    onOpenHealth = onOpenHealth,
+                                    onOpenPerformance = { onOpenPerformance(state.selectedPortfolioId) },
+                                    onEditRealized = { showRealizedDialog = true },
+                                    onRetryFeed = { vm.loadFeed(force = true) },
+                                    listState = listState,
+                                    topInset = topInset,
+                                )
+                            }
                         }
                     }
                 }
@@ -206,6 +298,17 @@ fun HomeScreen(
                 )
             }
         }
+        if (showRealizedDialog) {
+            RealizedPnlDialog(
+                currency = state.displayCurrency,
+                initial = state.realizedPnl,
+                onDismiss = { showRealizedDialog = false },
+                onSave = { value ->
+                    showRealizedDialog = false
+                    vm.saveRealizedPnl(value)
+                },
+            )
+        }
     }
 }
 
@@ -221,43 +324,49 @@ private fun UnconfiguredGuide(onOpenSettings: () -> Unit) {
     }
 }
 
+/**
+ * 顶部栏（Obsidian Glass）：页面标题 26sp Bold + 汇率玻璃胶囊（USD/CNY 6.7042）+ 右侧 38dp 圆形「＋」按钮。
+ */
 @Composable
 private fun HomeHeader(fxText: String?, onAddClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 6.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
             .height(44.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("我的组合", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+        Text("我的组合", style = ObsidianType.PageTitle, color = TextPrimary, maxLines = 1)
         if (fxText != null) {
             Spacer(Modifier.width(8.dp))
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(ChipLightBg)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            ) {
-                Text(fxText, fontSize = 12.sp, color = TextSecondary, maxLines = 1)
+            GlassCapsule {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = fxText,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextSecondary,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text("⌄", fontSize = 10.sp, color = TextTertiary, modifier = Modifier.padding(bottom = 3.dp))
+                }
             }
         }
         Spacer(Modifier.weight(1f))
-        Box(
-            Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(Color(0xFFE8ECF9))
-                .clickable(onClick = onAddClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Filled.Add, contentDescription = "添加持仓", tint = ChipDark)
-        }
+        GlassCircleIconButton(
+            onClick = onAddClick,
+            icon = GlassIcons.Plus,
+            contentDescription = "添加持仓",
+        )
     }
 }
 
+/**
+ * 组合筛选条：左侧可横滑玻璃胶囊（全部资产 / 各组合），右侧「管理」幽灵按钮（滑块图标），不再套通栏容器。
+ */
 @Composable
-private fun PortfolioChipBar(
+private fun PortfolioFilterRow(
     portfolios: List<PortfolioBrief>,
     selectedId: String?,
     onSelect: (String?) -> Unit,
@@ -266,16 +375,36 @@ private fun PortfolioChipBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FilterPill(text = "全部资产", selected = selectedId == null, onClick = { onSelect(null) })
-        portfolios.forEach { p ->
-            FilterPill(text = p.name, selected = p.id == selectedId, onClick = { onSelect(p.id) })
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilterPill(text = "全部资产", selected = selectedId == null, onClick = { onSelect(null) })
+            portfolios.forEach { p ->
+                FilterPill(text = p.name, selected = p.id == selectedId, onClick = { onSelect(p.id) })
+            }
         }
-        FilterPill(text = "管理", selected = false, onClick = onManage)
+        Spacer(Modifier.width(6.dp))
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .clickable(onClick = onManage)
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = GlassIcons.Sliders,
+                contentDescription = null,
+                tint = TextSecondary,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text("管理", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = TextSecondary, maxLines = 1)
+        }
     }
 }
 
@@ -286,15 +415,71 @@ private fun HomeContent(
     onCreatePortfolio: () -> Unit,
     onOpenHolding: (portfolioId: String, holdingId: String) -> Unit,
     onOpenAsset: (symbolKey: String) -> Unit,
+    onOpenArticle: (url: String, title: String) -> Unit,
+    onOpenHealth: () -> Unit,
+    onOpenPerformance: () -> Unit,
+    onEditRealized: () -> Unit,
+    onRetryFeed: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
+    topInset: Dp = 0.dp,
 ) {
     val holdings = state.holdings
     val empty = holdings.isEmpty()
+    val health = state.overview?.health ?: state.summary?.health
+    val healthWarnings = health?.warnings.orEmpty()
+
+    // 排序：默认按后端给的市值权重顺序；切到「今日贡献」按贡献百分点从高到低（无今日数据的排最后）
+    var sortByContribution by remember { mutableStateOf(false) }
+    val sortedHoldings = remember(holdings, sortByContribution) {
+        if (!sortByContribution) holdings
+        else holdings.sortedWith { a, b ->
+            val av = a.todayContributionPct ?: MISSING_CONTRIBUTION
+            val bv = b.todayContributionPct ?: MISSING_CONTRIBUTION
+            bv.compareTo(av)
+        }
+    }
+
+    // 「持仓动态」筛选与折叠
+    var feedFilter by remember { mutableStateOf(FEED_FILTER_ALL) }
+    var feedExpanded by remember { mutableStateOf(false) }
+    val feedItems = state.feedItems
+
+    // 体检 warnings 已经以「紧凑风险预警条」置顶展示（不再在统一资讯流里重复出现）
+    fun isHealthWarning(item: FeedItem): Boolean =
+        item.kind == "warning" && (item.source == "体检" || item.id.startsWith("health:"))
+
+    val filteredFeed = remember(feedItems, feedFilter) {
+        when (feedFilter) {
+            FEED_FILTER_NEWS -> feedItems.filter { it.kind == "news" }
+            FEED_FILTER_COMMUNITY -> feedItems.filter { it.kind == "community" }
+            FEED_FILTER_RATING -> feedItems.filter { it.kind == "rating" }
+            FEED_FILTER_DIVIDEND -> feedItems.filter { it.kind == "dividend" }
+            FEED_FILTER_WARNING -> feedItems.filter { it.kind == "warning" && !isHealthWarning(it) }
+            else -> feedItems.filter { !isHealthWarning(it) }
+        }
+    }
+    // v1.20.0：社区筛选也先折叠 5 条，点「展开全部」再渲染，避免一次性组合上百条帖子造成滑动卡顿
+    val showAllFeed = feedExpanded
+    val shownFeed = if (showAllFeed) filteredFeed else filteredFeed.take(FEED_COLLAPSED_COUNT)
+    // 风险预警条：全部 / 风险筛选下展示；在「全部」里点「忽略」后，这条风险不再出现在全部下（风险页仍全部展示）
+    val context = LocalContext.current
+    val riskPrefs = remember { context.applicationContext.getSharedPreferences("home_risk_prefs", Context.MODE_PRIVATE) }
+    var ignoredRiskKeys by remember {
+        mutableStateOf(riskPrefs.getStringSet("ignored", emptySet())?.toSet() ?: emptySet())
+    }
+    fun riskKey(w: Warning): String = w.code + "|" + w.title
+    val visibleRiskWarnings = if (feedFilter == FEED_FILTER_WARNING) healthWarnings else healthWarnings.filter { riskKey(it) !in ignoredRiskKeys }
+    val showRiskBanners = visibleRiskWarnings.isNotEmpty() && (feedFilter == FEED_FILTER_ALL || feedFilter == FEED_FILTER_WARNING)
+    // 已有内容后后台刷新失败/刷新中都不隐藏旧列表；只有首次加载（无内容）才显示加载/失败态
+    val showFeed = feedItems.isNotEmpty() || state.feedLoading || state.feedError != null
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().glassContentHazeSource(),
+        state = listState,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topInset + 12.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item {
+        item(key = "hero") {
             SummaryHeroCard(
                 displayCurrency = state.displayCurrency,
                 totalValue = state.totalValue,
@@ -305,47 +490,422 @@ private fun HomeContent(
                 empty = empty,
             )
         }
+        if (!empty) {
+            item(key = "health_entry") {
+                HealthEntryCard(health = health, onClick = onOpenHealth)
+            }
+        }
         if (empty && state.portfolios.isEmpty() && state.selectedPortfolioId == null) {
             item {
-                EmptyState(
-                    title = "还没有组合",
-                    subtitle = "先创建一个组合，再添加持仓",
-                    actionText = "新建组合",
-                    onAction = onCreatePortfolio,
-                )
+                AppCard {
+                    EmptyState(
+                        title = "还没有组合",
+                        subtitle = "先创建一个组合，再添加持仓",
+                        actionText = "新建组合",
+                        onAction = onCreatePortfolio,
+                    )
+                }
             }
         } else if (empty) {
             item {
-                EmptyState(
-                    title = "还没有持仓",
-                    subtitle = "点击右上角 + 添加第一笔持仓",
-                    actionText = "添加持仓",
-                    onAction = onAddClick,
-                )
-            }
-        } else {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("持仓标的（${holdings.size}）", fontSize = 13.sp, color = TextSecondary)
-                    Text("最新价 / 盈亏", fontSize = 13.sp, color = TextSecondary)
+                AppCard {
+                    EmptyState(
+                        title = "还没有持仓",
+                        subtitle = "点击右上角 + 添加第一笔持仓",
+                        actionText = "添加持仓",
+                        onAction = onAddClick,
+                    )
                 }
             }
-            items(items = holdings, key = { it.symbolKey }) { h ->
-                HoldingCard(
-                    holding = h,
-                    onClick = {
-                        val pid = state.selectedPortfolioId
-                        if (pid != null && h.id != null) onOpenHolding(pid, h.id) else onOpenAsset(h.symbolKey)
-                    },
-                )
+            if (state.selectedPortfolioId != null) {
+                item(key = "realized_pnl") {
+                    RealizedPnlSection(
+                        realizedPnl = state.realizedPnl,
+                        displayCurrency = state.displayCurrency,
+                        onEdit = onEditRealized,
+                    )
+                }
+            }
+        } else {
+            item(key = "holdings_section") {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("持仓标的（${holdings.size}）", style = ObsidianType.SectionTitle, color = TextPrimary)
+                        Spacer(Modifier.weight(1f))
+                        SortOption("市值", selected = !sortByContribution) { sortByContribution = false }
+                        Text(" · ", style = ObsidianType.SectionMeta, color = TextTertiary)
+                        SortOption("今日贡献", selected = sortByContribution) { sortByContribution = true }
+                    }
+                    // 设计稿：所有持仓放在同一张液态玻璃卡片里，行与行之间用 0.5dp 分隔线
+                    LiquidGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        corner = 20.dp,
+                        contentPaddingHorizontal = 12.dp,
+                        contentPaddingVertical = 4.dp,
+                    ) {
+                        sortedHoldings.forEachIndexed { index, h ->
+                            if (index > 0) {
+                                HorizontalDivider(color = DividerColor, thickness = 0.5.dp)
+                            }
+                            HoldingCard(
+                                holding = h,
+                                displayCurrency = state.displayCurrency,
+                                onClick = {
+                                    val pid = state.selectedPortfolioId
+                                    if (pid != null && h.id != null) onOpenHolding(pid, h.id) else onOpenAsset(h.symbolKey)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            if (state.selectedPortfolioId != null) {
+                item(key = "realized_pnl") {
+                    RealizedPnlSection(
+                        realizedPnl = state.realizedPnl,
+                        displayCurrency = state.displayCurrency,
+                        onEdit = onEditRealized,
+                    )
+                }
+            }
+            if (showFeed) {
+                item(key = "feed_header") {
+                    FeedSectionHeader(
+                        loading = state.feedLoading,
+                        filter = feedFilter,
+                        onFilter = { feedFilter = it },
+                    )
+                }
+                if (showRiskBanners) {
+                    item(key = "risk_banners") {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            visibleRiskWarnings.forEach { w ->
+                                RiskAlertBanner(
+                                    warning = w,
+                                    onClick = onOpenHealth,
+                                    onIgnore = if (feedFilter == FEED_FILTER_ALL) {
+                                        {
+                                            val next = ignoredRiskKeys + riskKey(w)
+                                            ignoredRiskKeys = next
+                                            riskPrefs.edit().putStringSet("ignored", next).apply()
+                                        }
+                                    } else null,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (filteredFeed.isEmpty() && state.feedError != null && !state.feedLoading) {
+                    item(key = "feed_error") {
+                        AppCard {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "动态加载失败：${state.feedError}",
+                                    fontSize = 13.sp,
+                                    color = TextSecondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "重试",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PrimaryBlue,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(onClick = onRetryFeed)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                } else if (filteredFeed.isEmpty() && state.feedLoading) {
+                    item(key = "feed_loading") {
+                        AppCard {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = PrimaryBlue)
+                                Spacer(Modifier.width(8.dp))
+                                Text("正在加载持仓相关的新闻、社区讨论、评级与风险提示…", fontSize = 13.sp, color = TextSecondary)
+                            }
+                        }
+                    }
+                } else if (filteredFeed.isEmpty() && !showRiskBanners) {
+                    item(key = "feed_empty") {
+                        AppCard { Text(feedEmptyText(feedFilter), fontSize = 13.sp, color = TextSecondary) }
+                    }
+                } else {
+                    if (showAllFeed) {
+                        // v1.20.1：展开全部 / 社区长列表时改为拆成独立的 LazyColumn item 懒加载，
+                        // 不再把几十上百条 FeedRow 全塞进同一张 LiquidGlassCard（超高 item 会在滑动时持续整块重绘 / 测量）。
+                        itemsIndexed(
+                            items = filteredFeed,
+                            key = { index, item -> "feed_${index}_${item.id}" },
+                        ) { _, item ->
+                            FeedRowCard(
+                                item = item,
+                                onOpenUrl = { url ->
+                                    url?.takeIf { it.isNotBlank() }?.let { onOpenArticle(it, item.title) }
+                                },
+                            )
+                        }
+                    } else if (shownFeed.isNotEmpty()) {
+                        // 折叠态（≤5 条）：保留统一资讯流合卡 + 0.5dp 分隔线，高阅读密度且高度可控
+                        item(key = "feed_unified_card") {
+                            LiquidGlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                corner = 20.dp,
+                                contentPaddingHorizontal = 12.dp,
+                                contentPaddingVertical = 4.dp,
+                            ) {
+                                shownFeed.forEachIndexed { index, item ->
+                                    if (index > 0) {
+                                        HorizontalDivider(color = DividerColor, thickness = 0.5.dp)
+                                    }
+                                    FeedRow(
+                                        item = item,
+                                        onOpenUrl = { url ->
+                                            url?.takeIf { it.isNotBlank() }?.let { onOpenArticle(it, item.title) }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (filteredFeed.size > FEED_COLLAPSED_COUNT) {
+                        item(key = "feed_toggle") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { feedExpanded = !feedExpanded }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (feedExpanded) "收起" else "展开全部（${filteredFeed.size} 条）",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = PrimaryBlue,
+                                )
+                            }
+                        }
+                    }
+                    item(key = "feed_disclaimer") {
+                        Text(
+                            text = "资讯、评级与分红来自第三方公开来源（Finnhub / Yahoo Finance / 东方财富）；社区讨论来自 Reddit / Hacker News / 东方财富股吧，为用户个人观点、不代表事实；以上内容可能存在延迟或缺失，仅供参考，不构成投资建议。",
+                            fontSize = 11.sp,
+                            color = TextTertiary,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
+                }
             }
         }
     }
 }
 
+private const val FEED_COLLAPSED_COUNT = 5
+private const val FEED_FILTER_ALL = 0
+private const val FEED_FILTER_NEWS = 1
+private const val FEED_FILTER_RATING = 2
+private const val FEED_FILTER_DIVIDEND = 3
+private const val FEED_FILTER_WARNING = 4
+private const val FEED_FILTER_COMMUNITY = 5
+private val MISSING_CONTRIBUTION: BigDecimal = BigDecimal("-999999")
+
+@Composable
+private fun SortOption(text: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text = text,
+        style = ObsidianType.SectionMeta,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        color = if (selected) TextPrimary else TextSecondary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun FeedSectionHeader(loading: Boolean, filter: Int, onFilter: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("持仓动态", style = ObsidianType.SectionTitle, color = TextPrimary)
+            Spacer(Modifier.width(8.dp))
+            Text("新闻 · 社区 · 评级 · 分红 · 风险", style = ObsidianType.SectionMeta, color = TextTertiary, maxLines = 1)
+            Spacer(Modifier.weight(1f))
+            if (loading) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = PrimaryBlue)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterPill(text = "全部", selected = filter == FEED_FILTER_ALL, onClick = { onFilter(FEED_FILTER_ALL) })
+            FilterPill(text = "新闻", selected = filter == FEED_FILTER_NEWS, onClick = { onFilter(FEED_FILTER_NEWS) })
+            FilterPill(text = "社区", selected = filter == FEED_FILTER_COMMUNITY, onClick = { onFilter(FEED_FILTER_COMMUNITY) })
+            FilterPill(text = "评级", selected = filter == FEED_FILTER_RATING, onClick = { onFilter(FEED_FILTER_RATING) })
+            FilterPill(text = "分红", selected = filter == FEED_FILTER_DIVIDEND, onClick = { onFilter(FEED_FILTER_DIVIDEND) })
+            FilterPill(text = "风险", selected = filter == FEED_FILTER_WARNING, onClick = { onFilter(FEED_FILTER_WARNING) })
+        }
+    }
+}
+
+/** 紧凑风险预警条：rgba(251,113,133,0.09) 底 + 1dp rgba(251,113,133,0.22) 描边 + 3dp 左侧发光竖条 */
+@Composable
+private fun RiskAlertBanner(warning: Warning, onClick: () -> Unit, onIgnore: (() -> Unit)? = null) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(RiskBannerBg)
+            .glassEdge(cornerRadius = 14.dp, strength = 0.8f)
+            .border(1.dp, RiskBannerBorder, shape)
+            .clickable(onClickLabel = "查看组合体检", onClick = onClick)
+            .height(IntrinsicSize.Min),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(3.dp)
+                .fillMaxHeight()
+                .background(Brush.horizontalGradient(listOf(RiskAccentBar, RiskAccentBar.copy(alpha = 0.45f)))),
+        )
+        Row(
+            modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0x1FF43F5E))
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+            ) {
+                Text("风险", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = ErrorRed, maxLines = 1)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = warning.title.ifBlank { warning.message },
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (onIgnore != null) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "忽略",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextTertiary,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onIgnore)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Text("体检 ›", fontSize = 12.sp, color = TextSecondary, maxLines = 1)
+        }
+    }
+}
+
+/** 展开后的单条资讯卡片：独立 LazyColumn item，避免长列表全部堆在一张玻璃卡里造成滑动卡顿 */
+@Composable
+private fun FeedRowCard(item: FeedItem, onOpenUrl: (String?) -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(SurfaceWhite)
+            .glassEdge(cornerRadius = 16.dp, strength = 0.72f)
+            .border(0.7.dp, CardBorder, shape)
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+    ) {
+        FeedRow(item = item, onOpenUrl = onOpenUrl)
+    }
+}
+
+/** 持仓动态统一流里的一条（无自身卡片背景，由外层合卡提供玻璃底与分隔线） */
+@Composable
+private fun FeedRow(item: FeedItem, onOpenUrl: (String?) -> Unit) {
+    val hasUrl = !item.url.isNullOrBlank()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (hasUrl) Modifier.clickable { onOpenUrl(item.url) } else Modifier)
+            .padding(vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val (bg, fg) = tagColorFor(item.kind)
+            tinyTag(feedKindLabel(item.kind), bg, fg)
+            if (!item.symbolKey.isNullOrBlank()) {
+                Spacer(Modifier.width(6.dp))
+                val symbol = item.symbolKey.substringAfter(":").ifBlank { item.symbolKey }
+                Text(symbol, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, maxLines = 1)
+            }
+            Spacer(Modifier.weight(1f))
+            val time = formatRelativeTime(item.publishedAt)
+            val meta = listOfNotNull(sourceLabel(item.source), time.ifBlank { null }).joinToString(" · ")
+            if (meta.isNotEmpty()) {
+                Spacer(Modifier.width(8.dp))
+                Text(meta, fontSize = 11.sp, color = TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = feedDisplayTitle(item),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = TextPrimary,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 19.sp,
+        )
+        val summary = item.summary?.trim()
+        if (!summary.isNullOrEmpty() && summary != item.title.trim() && item.kind != "warning") {
+            Spacer(Modifier.height(4.dp))
+            Text(summary, fontSize = 12.sp, color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
+        }
+    }
+}
+
+private fun feedKindLabel(kind: String): String = when (kind.lowercase()) {
+    "rating" -> "评级"
+    "dividend" -> "分红"
+    "warning" -> "风险"
+    "alert" -> "提醒"
+    "community" -> "社区"
+    else -> "新闻"
+}
+
+private fun feedDisplayTitle(item: FeedItem): String {
+    val title = item.title.trim()
+    if (title.isNotEmpty()) return title
+    return when (item.kind.lowercase()) {
+        "warning" -> item.summary ?: "风险提示"
+        "dividend" -> "分红信息"
+        "rating" -> "评级变动"
+        else -> "资讯"
+    }
+}
+
+/**
+ * 总资产净值 Hero 卡（LiquidGlassHeroCard）：24dp 圆角、20dp 内边距、渐变玻璃底 + 镜面高光描边；
+ * 头部「总资产净值 (USD) + 盘中同步中胶囊」；主金额整数 36sp Bold / 小数 22sp Medium（tnum 等宽数字，
+ * 小数弱化为 rgba(248,250,252,0.55)）；0.5dp 分隔线下方是「今日盈亏 | 累计总收益」两列对称盈亏区。
+ */
 @Composable
 private fun SummaryHeroCard(
     displayCurrency: String,
@@ -357,95 +917,121 @@ private fun SummaryHeroCard(
     empty: Boolean,
 ) {
     val pnlColors = LocalPnlColors.current
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(Brush.linearGradient(listOf(HeroStart, HeroEnd)))
-            .padding(20.dp),
+    LiquidGlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        corner = 24.dp,
+        hero = true,
+        contentPadding = 12.dp,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("总资产净值（$displayCurrency）", color = TextOnDarkMuted, fontSize = 14.sp)
-            StatusChip(isOpen = marketOpen, onDark = true)
+            Text("总资产净值（$displayCurrency）", color = TextOnDarkMuted, fontSize = 13.sp)
+            StatusChip(isOpen = marketOpen)
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = if (empty) "—" else "${MoneyFormatter.currencySymbol(displayCurrency)}${MoneyFormatter.formatAmount(totalValue)}",
-            color = Color.White,
-            fontSize = 34.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-        )
-        HorizontalDivider(Modifier.padding(vertical = 14.dp), color = Color.White.copy(alpha = 0.12f))
-        Row(Modifier.fillMaxWidth()) {
-            // 今日盈亏：按市场逐行展示，永不相加
-            Column(Modifier.weight(1.2f)) {
-                Text("今日盈亏", color = TextOnDarkMuted, fontSize = 13.sp)
-                Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(3.dp))
+        HeroBalance(amount = if (empty) null else totalValue, currency = displayCurrency)
+        HorizontalDivider(Modifier.padding(vertical = 7.dp), color = DividerColor, thickness = 0.5.dp)
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            // 左列：今日盈亏 —— 按市场逐行展示，永不相加（业务不变量 #2）
+            Column(Modifier.weight(1f)) {
+                Text("今日盈亏", color = TextOnDarkMuted, fontSize = 12.sp)
+                Spacer(Modifier.height(3.dp))
                 if (empty || todayPnl.isEmpty()) {
-                    Text("—", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("—", style = ObsidianType.PnlAmount, color = TextPrimary)
                 } else {
-                    todayPnl.forEach { row -> TodayPnlLine(row = row, displayCurrency = displayCurrency, pnlColors = pnlColors) }
+                    todayPnl.forEach { row ->
+                        TodayPnlBlock(row = row, displayCurrency = displayCurrency, pnlColors = pnlColors)
+                    }
                 }
             }
-            Spacer(Modifier.width(12.dp))
+            Box(
+                Modifier
+                    .padding(horizontal = 14.dp)
+                    .fillMaxHeight()
+                    .width(0.5.dp)
+                    .background(DividerColor),
+            )
+            // 右列：累计总收益 —— 金额 19sp Bold + 涨跌幅胶囊
             Column(Modifier.weight(1f)) {
-                Text("累计总收益", color = TextOnDarkMuted, fontSize = 13.sp)
-                Spacer(Modifier.height(6.dp))
+                Text("累计总收益", color = TextOnDarkMuted, fontSize = 12.sp)
+                Spacer(Modifier.height(3.dp))
                 if (empty) {
-                    Text("—", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("—", style = ObsidianType.PnlAmount, color = TextPrimary)
                 } else {
                     Text(
                         text = MoneyFormatter.formatWithSymbol(totalPnl, displayCurrency, signed = true),
                         color = pnlColors.colorFor(totalPnl),
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
+                        style = ObsidianType.PnlAmount,
                         maxLines = 1,
                     )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "(${MoneyFormatter.formatPct(totalPnlPct, signed = true)})",
-                        color = pnlColors.colorFor(totalPnlPct),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                    )
+                    Spacer(Modifier.height(3.dp))
+                    PnLPill(color = pnlColors.colorFor(totalPnlPct), text = MoneyFormatter.formatPct(totalPnlPct, signed = true))
                 }
             }
         }
     }
 }
 
+/** Hero 主金额：币种符号 23sp SemiBold + 整数 36sp Bold + 小数 21sp Medium 弱化（等宽数字） */
 @Composable
-private fun TodayPnlLine(row: TodayPnl, displayCurrency: String, pnlColors: PnlColors) {
-    val color = pnlColors.colorFor(row.amount)
-    Column(Modifier.padding(bottom = 4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${row.label} ", color = TextOnDarkMuted, fontSize = 12.sp)
+private fun HeroBalance(amount: BigDecimal?, currency: String) {
+    if (amount == null) {
+        Text("—", style = ObsidianType.HeroInteger, color = TextPrimary)
+        return
+    }
+    val formatted = MoneyFormatter.formatAmount(amount)
+    val dotIndex = formatted.indexOf('.')
+    val intPart = if (dotIndex >= 0) formatted.substring(0, dotIndex) else formatted
+    val decPart = if (dotIndex >= 0) formatted.substring(dotIndex) else ""
+    Row(verticalAlignment = Alignment.Bottom) {
+        Text(
+            text = MoneyFormatter.currencySymbol(currency).trim(),
+            style = ObsidianType.HeroCurrency.copy(fontSize = 19.sp, lineHeight = 22.sp),
+            color = TextPrimary,
+            modifier = Modifier.padding(bottom = 4.dp),
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(2.dp))
+        Text(text = intPart, style = ObsidianType.HeroInteger.copy(fontSize = 30.sp, lineHeight = 34.sp), color = TextPrimary, maxLines = 1)
+        if (decPart.isNotEmpty()) {
             Text(
-                text = MoneyFormatter.formatWithSymbol(row.amount, row.currency, signed = true),
-                color = color,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
+                text = decPart,
+                style = ObsidianType.HeroDecimal.copy(fontSize = 18.sp, lineHeight = 22.sp),
+                color = TextDecimal,
+                modifier = Modifier.padding(bottom = 2.dp),
                 maxLines = 1,
             )
         }
+    }
+}
+
+@Composable
+private fun TodayPnlBlock(row: TodayPnl, displayCurrency: String, pnlColors: PnlColors) {
+    val color = pnlColors.colorFor(row.amount)
+    Column(Modifier.padding(bottom = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${row.label} ", color = TextOnDarkMuted, fontSize = 12.sp, maxLines = 1)
             Text(
-                text = MoneyFormatter.formatPct(row.pct, signed = true),
+                text = MoneyFormatter.formatWithSymbol(row.amount, row.currency, signed = true),
                 color = color,
-                fontSize = 12.sp,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
             )
+        }
+        Spacer(Modifier.height(2.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PnLPill(color = color, text = MoneyFormatter.formatPct(row.pct, signed = true))
             if (displayCurrency != row.currency) {
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = "≈ ${MoneyFormatter.formatWithSymbol(row.amountDisplay, displayCurrency, signed = true)}",
                     color = TextOnDarkMuted,
                     fontSize = 11.sp,
+                    maxLines = 1,
                 )
             }
         }
@@ -453,58 +1039,228 @@ private fun TodayPnlLine(row: TodayPnl, displayCurrency: String, pnlColors: PnlC
 }
 
 @Composable
-private fun HoldingCard(holding: HoldingBasic, onClick: () -> Unit) {
+private fun HoldingCard(holding: HoldingBasic, displayCurrency: String, onClick: () -> Unit) {
+    // 紧凑两行布局（Obsidian Glass）：左列 = 徽标 + 代码 / 占比 + 权重条；右列 = 市值 / 今日贡献
+    // 本身不带背景，作为「持仓标的」玻璃卡内的一行，行间由父级画 0.5dp 分隔线
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color.White)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(16.dp),
+            .padding(vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                MarketBadge(assetType = holding.assetType, market = holding.market)
-                Spacer(Modifier.width(8.dp))
-                Text(holding.symbol, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1)
-                Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "占比 ${MoneyFormatter.formatPct(holding.weight)}",
-                    fontSize = 13.sp,
-                    color = TextSecondary,
-                    maxLines = 1,
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "${holding.name} · ${MoneyFormatter.formatQuantity(holding.quantity)} 股",
-                    fontSize = 14.sp,
-                    color = TextSecondary,
+                    text = holding.symbol,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (holding.stale) {
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     StaleTag()
                 }
             }
+            Spacer(Modifier.height(5.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "占比 ${MoneyFormatter.formatPct(holding.weight)}",
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(8.dp))
+                WeightBar(
+                    fraction = holding.weight.divide(HUNDRED).coerceIn(BigDecimal.ZERO, BigDecimal.ONE).toFloat(),
+                    modifier = Modifier.width(84.dp),
+                )
+            }
         }
         Spacer(Modifier.width(8.dp))
+        // 右侧：当前股价 + 今日涨跌幅
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = MoneyFormatter.formatWithSymbol(holding.lastPrice, holding.currency),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
+                style = ObsidianType.RowValue,
                 color = TextPrimary,
                 maxLines = 1,
             )
-            Spacer(Modifier.height(6.dp))
-            PnLText(value = holding.pnlPct)
+            Spacer(Modifier.height(3.dp))
+            val pct = holding.todayPnlPct
+            if (pct != null) {
+                PnLText(
+                    value = pct,
+                    text = MoneyFormatter.formatPct(pct, signed = true),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            } else {
+                Text("—", fontSize = 11.5.sp, color = TextTertiary, maxLines = 1)
+            }
         }
     }
+}
+
+private val HUNDRED: BigDecimal = BigDecimal(100)
+
+/** 持仓占比迷你进度条：84dp × 4dp 圆角轨道（白 8%）+ 品牌渐变填充 */
+@Composable
+private fun WeightBar(fraction: Float, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(2.dp)
+    Box(
+        modifier = modifier
+            .height(4.dp)
+            .clip(shape)
+            .background(DividerColor),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .fillMaxHeight()
+                .background(Brush.horizontalGradient(listOf(PrimaryBlue, TextSecondary)), shape),
+        )
+    }
+}
+
+private fun feedEmptyText(filter: Int): String = when (filter) {
+    FEED_FILTER_NEWS -> "近期暂无相关新闻"
+    FEED_FILTER_COMMUNITY -> "近期暂无相关社区讨论"
+    FEED_FILTER_RATING -> "暂无机构评级（指数 ETF 通常没有分析师评级）"
+    FEED_FILTER_DIVIDEND -> "暂无分红记录"
+    FEED_FILTER_WARNING -> "当前没有风险提示"
+    else -> "该分类下暂无内容"
+}
+
+/**
+ * 已实现盈亏压缩条（LiquidGlassCard corner=16）：单行「已实现盈亏 ⓘ …… +$1,280.00 修改」；
+ * 口径说明收进 ⓘ 点击展开的深色玻璃 tooltip（不占默认高度）。
+ */
+@Composable
+private fun RealizedPnlSection(realizedPnl: BigDecimal, displayCurrency: String, onEdit: () -> Unit) {
+    val pnlColors = LocalPnlColors.current
+    var showTip by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        LiquidGlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            corner = 16.dp,
+            contentPaddingHorizontal = 12.dp,
+            contentPaddingVertical = 12.dp,
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("已实现盈亏", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, maxLines = 1)
+                Spacer(Modifier.width(2.dp))
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(onClickLabel = "已实现盈亏口径说明") { showTip = !showTip },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = GlassIcons.Info,
+                        contentDescription = "已实现盈亏说明",
+                        tint = if (showTip) PrimaryBlue else TextTertiary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = MoneyFormatter.formatWithSymbol(realizedPnl, displayCurrency, signed = true),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (realizedPnl.signum() == 0) TextSecondary else pnlColors.colorFor(realizedPnl),
+                    maxLines = 1,
+                    modifier = Modifier.padding(end = 4.dp),
+                )
+                Text(
+                    text = if (realizedPnl.signum() == 0) "＋ 添加" else "修改",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PrimaryBlue,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onEdit)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
+        }
+        AnimatedVisibility(visible = showTip) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 8.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(SurfaceWhite)
+                    .glassEdge(cornerRadius = 12.dp, strength = 0.7f)
+                    .border(1.dp, PrimaryBlue.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = "之前已卖出持仓的盈亏（$displayCurrency），可手动添加或修改；单独展示，不计入总市值与浮动盈亏。",
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                    lineHeight = 17.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RealizedPnlDialog(
+    currency: String,
+    initial: BigDecimal,
+    onDismiss: () -> Unit,
+    onSave: (BigDecimal) -> Unit,
+) {
+    var input by remember {
+        mutableStateOf(if (initial.signum() == 0) "" else initial.stripTrailingZeros().toPlainString())
+    }
+    val parsed: BigDecimal? = if (input.isBlank()) BigDecimal.ZERO else parseSignedDecimal(input)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("已实现盈亏（$currency）", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = sanitizeSignedDecimalInput(it).take(20) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    isError = parsed == null,
+                    label = { Text("金额（可填负数）") },
+                    placeholder = { Text("例如 120.50 或 -80") },
+                    trailingIcon = {
+                        TextButton(onClick = {
+                            input = if (input.startsWith("-")) input.drop(1) else "-$input"
+                        }) { Text("±", fontSize = 16.sp) }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(12.dp),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (parsed == null) "请输入合法数字，最多 6 位小数"
+                    else "用于补录之前已卖出持仓的盈亏；单独展示，不计入持仓市值与浮动盈亏。",
+                    fontSize = 12.sp,
+                    color = if (parsed == null) ErrorRed else TextTertiary,
+                    lineHeight = 16.sp,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { parsed?.let(onSave) }, enabled = parsed != null) {
+                Text("保存", fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 @Composable
@@ -548,7 +1304,7 @@ private fun ManageSheetContent(
                     Text(p.name, fontSize = 16.sp, color = TextPrimary)
                     Text("基准币种 ${p.baseCurrency}", fontSize = 12.sp, color = TextSecondary)
                 }
-                Text("编辑", fontSize = 14.sp, color = ChipDark)
+                Text("编辑", fontSize = 14.sp, color = PrimaryBlue)
             }
         }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -561,5 +1317,113 @@ private fun ManageSheetContent(
         ) {
             Text("＋ 新建组合", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
         }
+    }
+}
+
+@Composable
+private fun gradeColor(grade: String?): Color = when (grade) {
+    "A" -> TextPrimary
+    "B" -> PrimaryBlue
+    "C" -> WarningYellow
+    "D" -> UpRed
+    else -> TextTertiary
+}
+
+/**
+ * 首页「组合体检」入口卡（PortfolioHealthCard）：
+ * 54dp 渐变环形进度 + 「组合体检」标题 + 等级徽章（B · 良好）+ 预警摘要 + 右侧「查看体检 ›」。
+ */
+@Composable
+private fun HealthEntryCard(health: Health?, onClick: () -> Unit) {
+    val score = health?.score
+    val color = gradeColor(health?.grade)
+    LiquidGlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        corner = 20.dp,
+        contentPadding = 12.dp,
+        onClick = onClick,
+        onClickLabel = "查看组合体检",
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ScoreGauge(score = score, color = color)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("组合体检", style = ObsidianType.CardTitle, color = TextPrimary, maxLines = 1)
+                    val grade = health?.grade
+                    val label = health?.gradeLabel
+                    if (score != null && grade != null) {
+                        Spacer(Modifier.width(8.dp))
+                        val badgeText = if (!label.isNullOrBlank()) "$grade · $label" else grade
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(PrimaryBlue.copy(alpha = 0.12f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(badgeText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = PrimaryBlue, maxLines = 1)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                val warnCount = health?.warnings?.size ?: 0
+                val warnTitle = health?.warnings?.firstOrNull { !it.title.isBlank() }?.title
+                Text(
+                    text = when {
+                        score == null -> "点击查看组合体检"
+                        warnCount == 0 -> "未触发预警"
+                        warnTitle != null -> "$warnCount 条预警 · $warnTitle"
+                        else -> "$warnCount 条预警"
+                    },
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text("查看体检 ›", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = PrimaryBlue, maxLines = 1)
+        }
+    }
+}
+
+/** 体检得分环：54dp、5dp 圆角描边，轨道白 8%，进度为品牌蓝渐变（#38BDF8 → #2A82E4） */
+@Composable
+private fun ScoreGauge(score: Int?, color: Color) {
+    Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
+        val gradient = Brush.linearGradient(listOf(TextTertiary, PrimaryBlue))
+        val trackColor = DividerColor
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = 5.dp.toPx()
+            val inset = stroke / 2f
+            val arcSize = Size(size.width - stroke, size.height - stroke)
+            drawArc(
+                color = trackColor,
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = stroke, cap = StrokeCap.Round),
+            )
+            if (score != null) {
+                drawArc(
+                    brush = gradient,
+                    startAngle = -90f,
+                    sweepAngle = 360f * (score.coerceIn(0, 100) / 100f),
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+            }
+        }
+        Text(
+            text = score?.toString() ?: "—",
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (score != null) color else TextTertiary,
+            maxLines = 1,
+        )
     }
 }

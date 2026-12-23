@@ -2,7 +2,9 @@ package com.pfapp.portfolio
 
 import com.pfapp.portfolio.core.format.MoneyFormatter
 import com.pfapp.portfolio.core.format.parsePositiveDecimal
+import com.pfapp.portfolio.core.format.parseSignedDecimal
 import com.pfapp.portfolio.core.format.sanitizeDecimalInput
+import com.pfapp.portfolio.core.format.sanitizeSignedDecimalInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -61,6 +63,15 @@ class MoneyFormatterTest {
     }
 
     @Test
+    fun formatContributionPct_twoDecimalsWithSign() {
+        assertEquals("+0.12 个点", MoneyFormatter.formatContributionPct(BigDecimal("0.124")))
+        assertEquals("-0.05 个点", MoneyFormatter.formatContributionPct(BigDecimal("-0.045")))
+        assertEquals("0.00 个点", MoneyFormatter.formatContributionPct(BigDecimal.ZERO))
+        assertEquals("0.00 个点", MoneyFormatter.formatContributionPct(BigDecimal("-0.001")))
+        assertEquals("+1.01 个点", MoneyFormatter.formatContributionPct(BigDecimal("1.01")))
+    }
+
+    @Test
     fun formatTime_nullBecomesDash() {
         assertEquals("—", MoneyFormatter.formatTime(null))
         assertEquals("—", MoneyFormatter.formatDateTime(null))
@@ -90,6 +101,29 @@ class MoneyFormatterTest {
         assertNull(parsePositiveDecimal("1000000000001")) // > 1e12
         assertNull(parsePositiveDecimal("1000000000001.5"))
         assertNull(parsePositiveDecimal("12,345"))
+    }
+
+    @Test
+    fun parseSignedDecimal_acceptsNegativeAndPositive() {
+        assertEquals(BigDecimal("0"), parseSignedDecimal("0"))
+        assertEquals(BigDecimal("-120.50"), parseSignedDecimal("-120.50"))
+        assertEquals(BigDecimal("88"), parseSignedDecimal("88"))
+        assertEquals(BigDecimal("-0.000001"), parseSignedDecimal("-0.000001"))
+        assertNull(parseSignedDecimal(""))
+        assertNull(parseSignedDecimal("-"))
+        assertNull(parseSignedDecimal("--1"))
+        assertNull(parseSignedDecimal("1e3"))
+        assertNull(parseSignedDecimal("12.3456789"))
+        assertNull(parseSignedDecimal("-1000000000001"))
+    }
+
+    @Test
+    fun sanitizeSignedDecimalInput_keepsOptionalLeadingMinus() {
+        assertEquals("-12.3456", sanitizeSignedDecimalInput("-12a.3b4.56"))
+        assertEquals("12.3", sanitizeSignedDecimalInput("12.3"))
+        assertEquals("-123456789012", sanitizeSignedDecimalInput("-1234567890123"))
+        assertEquals("-", sanitizeSignedDecimalInput("-"))
+        assertEquals("", sanitizeSignedDecimalInput("abc"))
     }
 
     @Test

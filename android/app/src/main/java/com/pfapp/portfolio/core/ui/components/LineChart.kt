@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.pfapp.portfolio.core.format.MoneyFormatter
 import com.pfapp.portfolio.core.ui.theme.ChartPalette
 import com.pfapp.portfolio.core.ui.theme.DividerColor
+import com.pfapp.portfolio.core.ui.theme.SurfaceWhite
 import com.pfapp.portfolio.core.ui.theme.TextPrimary
 import com.pfapp.portfolio.core.ui.theme.TextTertiary
 import com.pfapp.portfolio.domain.model.SnapshotPoint
@@ -51,6 +52,8 @@ fun SnapshotLineChart(
     var selectedIndex by remember(points) { mutableStateOf<Int?>(null) }
     val values = remember(points) { points.map { it.totalValue.toDouble() } }
     val lineColor = ChartPalette[0]
+    val gridColor = DividerColor
+    val pointRingColor = SurfaceWhite
 
     Column(modifier = modifier.fillMaxWidth()) {
         val idx = selectedIndex
@@ -97,7 +100,7 @@ fun SnapshotLineChart(
 
                 for (k in 0..2) {
                     val gy = top + (h - top - bottom) * k / 2f
-                    drawLine(DividerColor, Offset(0f, gy), Offset(w, gy), strokeWidth = 1.dp.toPx())
+                    drawLine(gridColor, Offset(0f, gy), Offset(w, gy), strokeWidth = 1.dp.toPx())
                 }
 
                 if (n == 1) {
@@ -129,7 +132,7 @@ fun SnapshotLineChart(
                     val sel = selectedIndex
                     if (sel != null && sel in values.indices) {
                         val c = Offset(xAt(sel), yAt(values[sel]))
-                        drawCircle(Color.White, radius = 5.5.dp.toPx(), center = c)
+                        drawCircle(pointRingColor, radius = 5.5.dp.toPx(), center = c)
                         drawCircle(lineColor, radius = 4.dp.toPx(), center = c)
                     }
                 }

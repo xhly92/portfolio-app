@@ -1,0 +1,165 @@
+package com.pfapp.portfolio.feature.performance
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pfapp.portfolio.core.format.MoneyFormatter
+import com.pfapp.portfolio.core.ui.components.AppCard
+import com.pfapp.portfolio.core.ui.components.PageHeader
+import com.pfapp.portfolio.core.ui.components.ReturnRateChart
+import com.pfapp.portfolio.core.ui.components.SegmentedTabs
+import com.pfapp.portfolio.core.ui.theme.ChipLightBg
+import com.pfapp.portfolio.core.ui.theme.ErrorRed
+import com.pfapp.portfolio.core.ui.theme.LocalPnlColors
+import com.pfapp.portfolio.core.ui.theme.PageBg
+import com.pfapp.portfolio.core.ui.theme.TextSecondary
+import com.pfapp.portfolio.core.ui.theme.TextTertiary
+import com.pfapp.portfolio.domain.model.PerformanceCurve
+import java.math.BigDecimal
+
+private val RANGE_KEYS = listOf("day", "week", "month", "year")
+private val RANGE_LABELS = listOf("日", "周", "月", "年")
+
+private fun rangeCaption(range: String): String = when (range) {
+    "day" -> "最近交易日分时走势（北京时间）"
+    "week" -> "近 1 周走势（每个交易日收盘）"
+    "month" -> "近 1 月走势（每个交易日收盘）"
+    else -> "近 1 年走势（每个交易日收盘）"
+}
+
+@Composable
+fun PerformanceScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    vm: PerformanceViewModel = hiltViewModel(),
+) {
+    val state by vm.uiState.collectAsStateWithLifecycle()
+    val pnlColors = LocalPnlColors.current
+
+    Column(modifier = modifier.fillMaxSize().statusBarsPadding()) {
+        PageHeader(title = "收益走势", onBack = onBack)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = state.portfolioName ?: if (state.portfolioId == null) "全部资产" else "组合",
+                    fontSize = 14.sp,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(ChipLightBg)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text(state.currency, fontSize = 12.sp, color = TextSecondary)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            val curve: PerformanceCurve? = state.curve
+            Text("持仓收益率（按成本价）", fontSize = 13.sp, color = TextSecondary)
+            Spacer(Modifier.height(4.dp))
+            val retPct = curve?.rangeReturnPct ?: BigDecimal.ZERO
+            Text(
+                text = if (curve != null) MoneyFormatter.formatPct(retPct, signed = true) else "--",
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Bold,
+                color = pnlColors.colorFor(retPct),
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = if (curve != null) {
+                    "累计收益 ${MoneyFormatter.formatWithSymbol(curve.rangeReturn, curve.currency, signed = true)}"
+                } else {
+                    " "
+                },
+                fontSize = 14.sp,
+                color = pnlColors.colorFor(curve?.rangeReturn ?: BigDecimal.ZERO),
+            )
+            Spacer(Modifier.height(10.dp))
+
+            SegmentedTabs(
+                options = RANGE_LABELS,
+                selectedIndex = RANGE_KEYS.indexOf(state.range).coerceAtLeast(0),
+                onSelect = { vm.selectRange(RANGE_KEYS[it]) },
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(rangeCaption(state.range), fontSize = 12.sp, color = TextSecondary)
+            Spacer(Modifier.height(6.dp))
+
+            AppCard(contentPadding = 12.dp) {
+                when {
+                    state.loading && curve == null -> Box(
+                        modifier = Modifier.fillMaxWidth().height(220.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { CircularProgressIndicator() }
+
+                    state.errorMessage != null && curve == null -> Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(state.errorMessage ?: "", fontSize = 13.sp, color = ErrorRed, textAlign = TextAlign.Center)
+                        TextButton(onClick = vm::retry) { Text("重试") }
+                    }
+
+                    curve == null || curve.points.size < 2 -> Text(
+                        text = "暂无走势数据（历史行情源暂不可用，或当前没有持仓）",
+                        fontSize = 13.sp,
+                        color = TextSecondary,
+                        modifier = Modifier.padding(vertical = 24.dp),
+                    )
+
+                    else -> Column {
+                        ReturnRateChart(points = curve.points, currency = curve.currency)
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "区间 ${curve.startDate} → ${curve.endDate}",
+                            fontSize = 11.sp,
+                            color = TextTertiary,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "说明：收益率 =（持仓市值 + 已实现盈亏）÷ 持仓成本 − 1；持仓成本 = 当前持股数 × 成本价，按最新汇率折算。曲线按当前持仓回溯估算，不反映历史调仓；周/月/年按每个交易日收盘价，日按最近交易日分时（北京时间）。",
+                fontSize = 12.sp,
+                color = TextTertiary,
+                lineHeight = 18.sp,
+            )
+        }
+    }
+}

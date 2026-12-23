@@ -46,6 +46,7 @@ import com.pfapp.portfolio.core.format.sanitizeDecimalInput
 import com.pfapp.portfolio.core.ui.components.AppCard
 import com.pfapp.portfolio.core.ui.components.ConfirmDialog
 import com.pfapp.portfolio.core.ui.components.InfoRow
+import com.pfapp.portfolio.core.ui.components.InsightsSections
 import com.pfapp.portfolio.core.ui.components.MarketBadge
 import com.pfapp.portfolio.core.ui.components.PageHeader
 import com.pfapp.portfolio.core.ui.components.PnLText
@@ -57,6 +58,7 @@ import com.pfapp.portfolio.core.ui.theme.LocalPnlColors
 import com.pfapp.portfolio.core.ui.theme.PageBg
 import com.pfapp.portfolio.core.ui.theme.TextPrimary
 import com.pfapp.portfolio.core.ui.theme.TextSecondary
+import com.pfapp.portfolio.core.ui.theme.OnChipDark
 import com.pfapp.portfolio.domain.model.AssetDetail
 import com.pfapp.portfolio.domain.model.HoldingBasic
 
@@ -65,6 +67,7 @@ fun HoldingDetailScreen(
     onBack: () -> Unit,
     onChanged: () -> Unit,
     onDeleted: () -> Unit,
+    onOpenArticle: (url: String, title: String?) -> Unit,
     vm: HoldingDetailViewModel = hiltViewModel(),
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -77,7 +80,7 @@ fun HoldingDetailScreen(
         vm.messages.collect { snackbarHostState.showSnackbar(it) }
     }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, containerColor = PageBg) { padding ->
+    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, containerColor = Color.Transparent) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -115,6 +118,31 @@ fun HoldingDetailScreen(
                                     "${MoneyFormatter.formatWithSymbol(holding.pnlDisplay, state.displayCurrency, signed = true)}（${MoneyFormatter.formatPct(holding.pnlPct, signed = true)}）",
                                     valueColor = pnlColors.colorFor(holding.pnlDisplay),
                                 )
+                                // ---- 今日表现：每股涨跌额 / 今日盈亏 / 对组合的贡献（百分点）----
+                                val todayPct = holding.todayPnlPct
+                                if (todayPct != null) {
+                                    val change = holding.todayChange?.let { MoneyFormatter.formatWithSymbol(it, holding.currency, signed = true) }
+                                    val text = if (change != null) "$change（${MoneyFormatter.formatPct(todayPct, signed = true)}）"
+                                    else MoneyFormatter.formatPct(todayPct, signed = true)
+                                    InfoRow("今日涨跌", text, valueColor = pnlColors.colorFor(todayPct))
+                                }
+                                holding.todayPnlDisplay?.let { tp ->
+                                    val approx = if (state.displayCurrency != holding.currency) {
+                                        "（原币 ${holding.todayPnl?.let { MoneyFormatter.formatWithSymbol(it, holding.currency, signed = true) } ?: "—"}）"
+                                    } else ""
+                                    InfoRow(
+                                        "今日盈亏",
+                                        MoneyFormatter.formatWithSymbol(tp, state.displayCurrency, signed = true) + approx,
+                                        valueColor = pnlColors.colorFor(tp),
+                                    )
+                                }
+                                holding.todayContributionPct?.let { c ->
+                                    InfoRow(
+                                        "对组合贡献",
+                                        MoneyFormatter.formatContributionPct(c),
+                                        valueColor = if (c.signum() == 0) TextPrimary else pnlColors.colorFor(c),
+                                    )
+                                }
                                 InfoRow("占组合比例", MoneyFormatter.formatPct(holding.weight))
                                 InfoRow("所属组合", state.portfolioName ?: "—")
                             }
@@ -145,13 +173,22 @@ fun HoldingDetailScreen(
                             }
                         }
 
+                        // ---- 风险提示 / 机构评级 / 分红 / 相关新闻 ----
+                        InsightsSections(
+                            insights = state.insights,
+                            loading = state.insightsLoading,
+                            error = state.insightsError,
+                            onRetry = { vm.loadInsights() },
+                            onOpenUrl = onOpenArticle,
+                        )
+
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Button(
                                 onClick = { showEdit = true },
                                 enabled = !state.busy,
                                 modifier = Modifier.weight(1f).height(48.dp),
                                 shape = RoundedCornerShape(50),
-                                colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = Color.White),
+                                colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = OnChipDark),
                             ) { Text("修改持仓") }
                             OutlinedButton(
                                 onClick = { showSector = true },

@@ -107,6 +107,21 @@ class HealthViewModel @Inject constructor(
         if (relevantChanged) load(showLoading = true, silent = false)
     }
 
+    /**
+     * 筛选条 chips：优先读本地缓存；写操作（增删改组合）会让 `portfolios:*` 缓存失效，
+     * 此时借 overview 接口回源一次把最新列表补回来，避免一直显示旧的 chips。
+     * 返回 null 表示回源失败（非 401），调用方保留内存里的旧列表；401 继续上抛。
+     */
+    private suspend fun resolveChips(currency: String): List<PortfolioBrief>? {
+        portfolioRepository.portfolios(currency)?.let { return it }
+        return try {
+            portfolioRepository.overview(currency).data.portfolios
+        } catch (e: AppError) {
+            if (e is AppError.Unauthorized) throw e
+            null
+        }
+    }
+
     fun load(showLoading: Boolean, silent: Boolean) {
         val s = _uiState.value
         loadJob?.cancel()
@@ -127,7 +142,7 @@ class HealthViewModel @Inject constructor(
                     }
                 } else {
                     val res = portfolioRepository.summary(selectedId, currency)
-                    val chips = portfolioRepository.portfolios(currency) ?: _uiState.value.portfolios
+                    val chips = resolveChips(currency) ?: _uiState.value.portfolios
                     _uiState.update {
                         it.copy(
                             initialized = true, loading = false, unconfigured = false, errorMessage = null,
@@ -217,9 +232,10 @@ class HealthViewModel @Inject constructor(
                     _messages.trySend(msg)
                 } else {
                     val sum = portfolioRepository.refreshSummary(s.selectedPortfolioId, s.displayCurrency)
+                    val chips = resolveChips(s.displayCurrency) ?: _uiState.value.portfolios
                     _uiState.update {
                         it.copy(
-                            summary = sum, overview = null, fromCache = false, cacheSavedAt = System.currentTimeMillis(),
+                            summary = sum, overview = null, portfolios = chips, fromCache = false, cacheSavedAt = System.currentTimeMillis(),
                             marketOpen = sum.marketOpen, errorMessage = null, initialized = true,
                         )
                     }

@@ -1,0 +1,551 @@
+{
+  "meta": {
+    "purpose": "Machine-readable UI specification for Coding AI (Cursor / Claude Code / Gemini) to implement Jetpack Compose UI 1:1 without changing existing business logic or adding fabricated modules.",
+    "strictConstraint": "Keep ALL existing features, tabs, data fields, and navigation structure identical to the user's current app. Only upgrade visual hierarchy, glassmorphism styling, typography, spacing, and charts.",
+    "composeRecommendations": {
+      "backdropBlurLibrary": "dev.chrisbanes.haze:haze (fallback to solid gradient #0F172A on Android < 12)",
+      "numericFormatting": "TextStyle(fontFeatureSettings = \"tnum\") + buildAnnotatedString for integer/decimal hierarchy",
+      "charts": "Jetpack Compose Canvas with StrokeCap.Round + soft outer glow arc",
+      "bottomNav": "Floating capsule dock with animateDpAsState(spring(dampingRatio = 0.72f, stiffness = 380f))"
+    }
+  },
+  "sharedComponents": {
+    "AmbientAuroraBackground": {
+      "type": "Box",
+      "background": "#070B14",
+      "glowOrbs": [
+        {
+          "position": "TopLeft (-40dp, -30dp)",
+          "radius": "220dp",
+          "color": "rgba(42, 130, 228, 0.24)"
+        },
+        {
+          "position": "TopRight (360dp, 180dp)",
+          "radius": "190dp",
+          "color": "rgba(6, 182, 212, 0.16)"
+        },
+        {
+          "position": "BottomCenter (196dp, 760dp)",
+          "radius": "210dp",
+          "color": "rgba(99, 102, 241, 0.13)"
+        }
+      ]
+    },
+    "FloatingGlassBottomNav": {
+      "type": "Row",
+      "heightDp": 64,
+      "marginHorizontalDp": 20,
+      "marginBottomDp": 16,
+      "cornerRadiusDp": 32,
+      "background": "color.bg.glassDock + blur 32dp",
+      "border": "1dp specular gradient",
+      "items": [
+        {
+          "id": "tab_portfolio",
+          "label": "组合",
+          "icon": "briefcase_chart_outline (1.75dp stroke)"
+        },
+        {
+          "id": "tab_assets",
+          "label": "资产",
+          "icon": "pie_wallet_outline (1.75dp stroke)"
+        },
+        {
+          "id": "tab_ai",
+          "label": "AI 诊断",
+          "icon": "sparkles_four_point (1.75dp stroke)"
+        },
+        {
+          "id": "tab_settings",
+          "label": "设置",
+          "icon": "settings_gear_outline (1.75dp stroke)"
+        }
+      ],
+      "activeState": {
+        "lensPillBg": "rgba(56, 189, 248, 0.16)",
+        "lensPillBorder": "1dp rgba(125, 211, 252, 0.35)",
+        "iconAndTextColor": "#38BDF8"
+      },
+      "inactiveState": {
+        "iconAndTextColor": "#64748B"
+      }
+    }
+  },
+  "screens": [
+    {
+      "screenId": "Screen_01_MyPortfolio",
+      "title": "我的组合",
+      "artboardSize": {
+        "width": 393,
+        "height": 1180
+      },
+      "layout": "LazyColumn(contentPadding = PaddingValues(start=16dp, end=16dp, top=12dp, bottom=104dp), verticalArrangement = Arrangement.spacedBy(16dp))",
+      "sections": [
+        {
+          "id": "TopHeader",
+          "layout": "Row(verticalAlignment = CenterVertically)",
+          "children": [
+            {
+              "id": "PageTitle",
+              "text": "我的组合",
+              "style": "typography.scale.pageTitle",
+              "color": "#F8FAFC"
+            },
+            {
+              "id": "FxRatePill",
+              "text": "USD/CNY 6.7042 ⌄",
+              "style": "caption",
+              "bg": "rgba(255,255,255,0.07)",
+              "border": "1dp rgba(255,255,255,0.12)",
+              "radius": 999,
+              "action": "Tap to toggle USD/CNY view or inspect FX"
+            },
+            {
+              "id": "AddButton",
+              "type": "IconButton",
+              "sizeDp": 38,
+              "icon": "Plus",
+              "bg": "rgba(56,189,248,0.15)",
+              "border": "1dp rgba(125,211,252,0.32)",
+              "iconColor": "#38BDF8",
+              "alignment": "End"
+            }
+          ]
+        },
+        {
+          "id": "PortfolioFilterRow",
+          "layout": "Row(horizontalArrangement = SpaceBetween, verticalAlignment = CenterVertically)",
+          "uxImprovement": "Separate view-switching tabs (left) from the management action button (right) so they are not visually identical pills.",
+          "leftTabs": [
+            {
+              "label": "全部资产",
+              "active": false,
+              "bg": "rgba(255,255,255,0.05)",
+              "textColor": "#94A3B8"
+            },
+            {
+              "label": "美股长持",
+              "active": true,
+              "bg": "linear-gradient(135deg, #2A82E4, #0EA5E9)",
+              "textColor": "#FFFFFF"
+            }
+          ],
+          "rightAction": {
+            "label": "管理",
+            "icon": "sliders_outline",
+            "style": "ghostTextButton",
+            "textColor": "#94A3B8"
+          }
+        },
+        {
+          "id": "HeroNetWorthCard",
+          "component": "LiquidGlassHeroCard",
+          "radiusDp": 24,
+          "paddingDp": 20,
+          "background": "linear-gradient(145deg, rgba(30,45,74,0.82), rgba(14,22,38,0.92))",
+          "border": "1dp linear-gradient(135deg, rgba(255,255,255,0.32), rgba(125,211,252,0.16), rgba(255,255,255,0.05))",
+          "children": [
+            {
+              "row": "Header",
+              "left": {
+                "text": "总资产净值 (USD)",
+                "sizeSp": 13,
+                "color": "#94A3B8"
+              },
+              "right": {
+                "type": "StatusPill",
+                "dotColor": "#34D399",
+                "text": "盘中同步中",
+                "bg": "rgba(52,211,153,0.12)",
+                "border": "1dp rgba(52,211,153,0.28)",
+                "textColor": "#6EE7B7"
+              }
+            },
+            {
+              "row": "MainBalance",
+              "marginTopDp": 10,
+              "currencySymbol": {
+                "text": "$",
+                "sizeSp": 24,
+                "weight": 600,
+                "color": "rgba(248,250,252,0.68)"
+              },
+              "integerPart": {
+                "text": "99,431",
+                "sizeSp": 38,
+                "weight": 700,
+                "color": "#F8FAFC",
+                "tnum": true
+              },
+              "decimalPart": {
+                "text": ".48",
+                "sizeSp": 22,
+                "weight": 500,
+                "color": "rgba(248,250,252,0.55)",
+                "tnum": true
+              }
+            },
+            {
+              "row": "Divider",
+              "heightDp": 0.5,
+              "color": "rgba(255,255,255,0.09)",
+              "marginVerticalDp": 16
+            },
+            {
+              "row": "SymmetricalPnLGrid",
+              "uxImprovement": "Left and right columns now share identical font sizes, spacing, and pill formatting (no mismatched parentheses).",
+              "columns": [
+                {
+                  "label": "今日盈亏 · 美股",
+                  "amount": "+$483.06",
+                  "amountColor": "#34D399",
+                  "percentPill": "+0.49%",
+                  "pillBg": "rgba(52,211,153,0.14)",
+                  "pillTextColor": "#34D399"
+                },
+                {
+                  "label": "累计总收益",
+                  "amount": "-$6,066.30",
+                  "amountColor": "#FB7185",
+                  "percentPill": "-5.74%",
+                  "pillBg": "rgba(251,113,133,0.14)",
+                  "pillTextColor": "#FB7185"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "PortfolioHealthCard",
+          "component": "LiquidGlassCard",
+          "radiusDp": 20,
+          "paddingDp": 16,
+          "layout": "Row(verticalAlignment = CenterVertically, horizontalArrangement = SpaceBetween)",
+          "children": [
+            {
+              "id": "ScoreGauge",
+              "type": "CircularRing",
+              "diameterDp": 54,
+              "strokeDp": 5,
+              "progress": 0.84,
+              "arcGradient": [
+                "#38BDF8",
+                "#2A82E4"
+              ],
+              "centerText": "84"
+            },
+            {
+              "id": "HealthInfo",
+              "title": "组合体检",
+              "gradeBadge": {
+                "text": "B · 良好",
+                "bg": "rgba(56,189,248,0.14)",
+                "textColor": "#7DD3FC"
+              },
+              "subtitle": "2 条预警 · 单一市场暴露过高..."
+            },
+            {
+              "id": "DetailLink",
+              "text": "查看体检 ›",
+              "color": "#38BDF8",
+              "sizeSp": 13,
+              "weight": 600
+            }
+          ]
+        },
+        {
+          "id": "HoldingsSection",
+          "uxImprovement": "Merge individual holding cards into ONE unified glass container with 0.5dp inset dividers and subtle weight progress bars.",
+          "sectionHeader": {
+            "left": "持仓标的 (2)",
+            "right": "市值 · 今日贡献"
+          },
+          "container": {
+            "type": "UnifiedGlassCard",
+            "radiusDp": 20,
+            "paddingHorizontalDp": 16,
+            "paddingVerticalDp": 4
+          },
+          "items": [
+            {
+              "ticker": "VOO",
+              "badge": "ETF",
+              "weightText": "占比 74.91%",
+              "weightRatio": 0.7491,
+              "marketValue": "$672.50",
+              "todayContribution": "+0.57%",
+              "contributionColor": "#34D399"
+            },
+            {
+              "ticker": "SPMO",
+              "badge": "ETF",
+              "weightText": "占比 25.09%",
+              "weightRatio": 0.2509,
+              "marketValue": "$129.62",
+              "todayContribution": "+0.23%",
+              "contributionColor": "#34D399"
+            }
+          ]
+        },
+        {
+          "id": "RealizedPnLCompactBar",
+          "uxImprovement": "Compress 3-line permanent disclaimer into an expandable info icon (ⓘ) tooltip so the primary screen stays clean and scannable.",
+          "component": "LiquidGlassCard",
+          "radiusDp": 16,
+          "paddingHorizontalDp": 16,
+          "paddingVerticalDp": 14,
+          "left": {
+            "label": "已实现盈亏",
+            "infoIcon": true,
+            "tooltipText": "之前已卖出持仓的盈亏 (USD)，可手动添加或修改；不计入总市值与浮动盈亏。"
+          },
+          "right": {
+            "amount": "+$227.67",
+            "amountColor": "#34D399",
+            "editAction": "修改"
+          }
+        },
+        {
+          "id": "HoldingsFeedSection",
+          "sectionHeader": {
+            "left": "持仓动态",
+            "subtitle": "新闻 · 社区 · 评级 · 分红 · 风险"
+          },
+          "filterChips": [
+            "全部 (active)",
+            "新闻",
+            "社区",
+            "评级",
+            "分红"
+          ],
+          "riskAlertBanners": {
+            "uxImprovement": "Compact tinted crimson banners with 3dp glowing left bar instead of oversized blank white cards.",
+            "items": [
+              {
+                "tag": "风险",
+                "title": "单一市场暴露过高",
+                "source": "体检 ›"
+              },
+              {
+                "tag": "风险",
+                "title": "防御资产不足",
+                "source": "体检 ›"
+              }
+            ]
+          },
+          "newsUnifiedCard": {
+            "uxImprovement": "Single unified glass card with 0.5dp dividers for high reading density.",
+            "items": [
+              {
+                "tag": "新闻",
+                "symbol": "VOO",
+                "meta": "Seeking Alpha · 7 小时前",
+                "title": "世界市场观察列表：2026 年 12 月 21 日",
+                "summary": "截至 2026 年 12 月 21 日，我们观察名单上的 9 个指数中有 6 个仍处于正值区域。"
+              },
+              {
+                "tag": "新闻",
+                "symbol": "SPMO",
+                "meta": "Seeking Alpha · 7 小时前",
+                "title": "世界市场观察列表：2026 年 12 月 21 日",
+                "summary": "截至 2026 年 12 月 21 日，我们观察名单上的 9 个指数中有 6 个仍处于正值区域。"
+              },
+              {
+                "tag": "新闻",
+                "symbol": "VOO",
+                "meta": "trefis.com · 9 小时前",
+                "title": "标准普尔 500 指数连续三天上涨 1%",
+                "summary": "截至 12 月 18 日收盘，标准普尔 500 指数连续三天上涨超过 1%，此前该指数已累计上涨 39 ..."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "screenId": "Screen_02_FamilyAssets",
+      "title": "家庭资产",
+      "artboardSize": {
+        "width": 393,
+        "height": 852
+      },
+      "layout": "LazyColumn(contentPadding = PaddingValues(start=16dp, end=16dp, top=12dp, bottom=104dp), verticalArrangement = Arrangement.spacedBy(16dp))",
+      "sections": [
+        {
+          "id": "TopHeader",
+          "left": {
+            "text": "家庭资产",
+            "style": "typography.scale.pageTitle"
+          },
+          "right": {
+            "id": "PrivacyToggleButton",
+            "type": "CompactGlassPill",
+            "icon": "eye_outline / eye_off_outline",
+            "text": "隐藏金额",
+            "uxImprovement": "Refined compact glass pill with eye icon; toggles privacy masking."
+          }
+        },
+        {
+          "id": "FamilyNetWorthHeroCard",
+          "component": "LiquidGlassHeroCard",
+          "radiusDp": 24,
+          "paddingDp": 20,
+          "children": [
+            {
+              "row": "Header",
+              "left": {
+                "text": "家庭净资产 (CNY)",
+                "sizeSp": 13,
+                "color": "#94A3B8"
+              },
+              "right": {
+                "type": "GlassPill",
+                "text": "本月首期",
+                "bg": "rgba(255,255,255,0.08)",
+                "textColor": "#CBD5E1"
+              }
+            },
+            {
+              "row": "MainBalance",
+              "currencySymbol": {
+                "text": "¥",
+                "sizeSp": 24,
+                "color": "rgba(248,250,252,0.68)"
+              },
+              "integerPart": {
+                "text": "1,371,608",
+                "sizeSp": 36,
+                "weight": 700,
+                "color": "#F8FAFC",
+                "tnum": true
+              },
+              "decimalPart": {
+                "text": ".50",
+                "sizeSp": 22,
+                "weight": 500,
+                "color": "rgba(248,250,252,0.55)",
+                "tnum": true
+              }
+            },
+            {
+              "row": "Timestamp",
+              "text": "更新于 2026年12月",
+              "sizeSp": 12,
+              "color": "#64748B",
+              "marginTopDp": 6
+            },
+            {
+              "row": "Divider",
+              "heightDp": 0.5,
+              "color": "rgba(255,255,255,0.09)",
+              "marginVerticalDp": 16
+            },
+            {
+              "row": "ThreeColumnMetrics",
+              "uxImprovement": "Proportional column widths (weight 1.35f / 1f / 1f) + 14.5sp semi-bold tnum so left big number never collides with middle column.",
+              "columns": [
+                {
+                  "label": "总资产",
+                  "value": "¥1,371,608.50",
+                  "weight": 1.35
+                },
+                {
+                  "label": "总负债",
+                  "value": "¥0.00",
+                  "weight": 0.9
+                },
+                {
+                  "label": "资产负债率",
+                  "value": "0.00%",
+                  "weight": 0.9,
+                  "align": "End"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "AssetAllocationCard",
+          "component": "LiquidGlassCard",
+          "radiusDp": 22,
+          "paddingDp": 20,
+          "uxImprovement": "Replaced heavy solid pie chart & tangled leader lines with a glowing 22dp Donut Chart + centered total + scalable structured legend rows.",
+          "header": {
+            "left": "资产构成",
+            "right": "共 2 大类"
+          },
+          "donutChart": {
+            "diameterDp": 180,
+            "strokeWidthDp": 20,
+            "segmentGapDegrees": 8,
+            "strokeCap": "Round",
+            "centerTopLabel": "总资产",
+            "centerMainValue": "¥137.16万",
+            "segments": [
+              {
+                "name": "现金",
+                "percent": 51.4,
+                "amount": "¥70.5万",
+                "gradient": [
+                  "#2A82E4",
+                  "#38BDF8"
+                ]
+              },
+              {
+                "name": "投资",
+                "percent": 48.6,
+                "amount": "¥66.66万",
+                "gradient": [
+                  "#D97706",
+                  "#F59E0B"
+                ]
+              }
+            ]
+          },
+          "legendList": [
+            {
+              "name": "现金",
+              "dotColor": "#38BDF8",
+              "percent": "51.4%",
+              "amount": "¥70.5万",
+              "barRatio": 0.514
+            },
+            {
+              "name": "投资",
+              "dotColor": "#F59E0B",
+              "percent": "48.6%",
+              "amount": "¥66.66万",
+              "barRatio": 0.486
+            }
+          ]
+        },
+        {
+          "id": "CategoryDetailsCard",
+          "component": "LiquidGlassCard",
+          "radiusDp": 20,
+          "paddingDp": 16,
+          "header": {
+            "left": "分类明细",
+            "right": "展开全部 ⌄"
+          },
+          "rows": [
+            {
+              "icon": "wallet",
+              "name": "现金类资产",
+              "sub": "占比 51.4%",
+              "amount": "¥705,000.00",
+              "accent": "#38BDF8"
+            },
+            {
+              "icon": "trending_up",
+              "name": "投资类资产",
+              "sub": "占比 48.6%",
+              "amount": "¥666,608.50",
+              "accent": "#F59E0B"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

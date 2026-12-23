@@ -95,8 +95,11 @@ data class HoldingViewDto(
     val pnl: String = "0",
     @SerialName("pnl_display") val pnlDisplay: String = "0",
     @SerialName("pnl_pct") val pnlPct: String = "0",
+    @SerialName("today_change") val todayChange: String? = null,
     @SerialName("today_pnl") val todayPnl: String? = null,
     @SerialName("today_pnl_pct") val todayPnlPct: String? = null,
+    @SerialName("today_pnl_display") val todayPnlDisplay: String? = null,
+    @SerialName("today_contribution_pct") val todayContributionPct: String? = null,
 )
 
 @Serializable
@@ -109,6 +112,8 @@ data class PortfolioBriefOutDto(
     @SerialName("total_cost") val totalCost: String = "0",
     @SerialName("total_pnl") val totalPnl: String = "0",
     @SerialName("total_pnl_pct") val totalPnlPct: String = "0",
+    @SerialName("realized_pnl") val realizedPnl: String = "0",
+    @SerialName("realized_pnl_base") val realizedPnlBase: String = "0",
     @SerialName("today_pnl") val todayPnl: List<TodayPnlOutDto> = emptyList(),
     @SerialName("health_score") val healthScore: Int? = null,
     @SerialName("health_grade") val healthGrade: String? = null,
@@ -119,6 +124,7 @@ data class PortfolioOutDto(
     val id: String = "",
     val name: String = "",
     @SerialName("base_currency") val baseCurrency: String = "CNY",
+    @SerialName("realized_pnl") val realizedPnl: String = "0",
     @SerialName("created_at") val createdAt: String? = null,
 )
 
@@ -138,6 +144,8 @@ data class OverviewOutDto(
     @SerialName("total_cost") val totalCost: String = "0",
     @SerialName("total_pnl") val totalPnl: String = "0",
     @SerialName("total_pnl_pct") val totalPnlPct: String = "0",
+    @SerialName("realized_pnl") val realizedPnl: String = "0",
+    @SerialName("prev_value_display") val prevValueDisplay: String = "0",
     @SerialName("today_pnl") val todayPnl: List<TodayPnlOutDto> = emptyList(),
     val health: HealthOutDto = HealthOutDto(),
     val allocation: AllocationOutDto = AllocationOutDto(),
@@ -156,6 +164,8 @@ data class PortfolioSummaryOutDto(
     @SerialName("total_cost") val totalCost: String = "0",
     @SerialName("total_pnl") val totalPnl: String = "0",
     @SerialName("total_pnl_pct") val totalPnlPct: String = "0",
+    @SerialName("realized_pnl") val realizedPnl: String = "0",
+    @SerialName("prev_value_display") val prevValueDisplay: String = "0",
     @SerialName("today_pnl") val todayPnl: List<TodayPnlOutDto> = emptyList(),
     val health: HealthOutDto = HealthOutDto(),
     val allocation: AllocationOutDto = AllocationOutDto(),
@@ -248,12 +258,14 @@ data class HoldingMutationOutDto(
 data class PortfolioCreateDto(
     val name: String,
     @SerialName("base_currency") val baseCurrency: String? = null,
+    @SerialName("realized_pnl") val realizedPnl: String? = null,
 )
 
 @Serializable
 data class PortfolioUpdateDto(
     val name: String? = null,
     @SerialName("base_currency") val baseCurrency: String? = null,
+    @SerialName("realized_pnl") val realizedPnl: String? = null,
 )
 
 @Serializable
@@ -277,4 +289,317 @@ data class MarketRefreshRequestDto(
 @Serializable
 data class AssetSectorUpdateDto(
     val sector: String,
+)
+
+// ---------- 资讯 / 评级 / 分红 / 动态流 ----------
+
+@Serializable
+data class NewsItemOutDto(
+    val id: String = "",
+    val kind: String = "news",
+    val title: String = "",
+    val summary: String? = null,
+    val source: String? = null,
+    val url: String? = null,
+    @SerialName("published_at") val publishedAt: String? = null,
+    @SerialName("symbol_key") val symbolKey: String? = null,
+)
+
+@Serializable
+data class NewsBlockOutDto(
+    val available: Boolean = false,
+    val reason: String? = null,
+    val source: String? = null,
+    val items: List<NewsItemOutDto> = emptyList(),
+)
+
+@Serializable
+data class RatingPeriodOutDto(
+    val period: String = "",
+    @SerialName("strong_buy") val strongBuy: Int = 0,
+    val buy: Int = 0,
+    val hold: Int = 0,
+    val sell: Int = 0,
+    @SerialName("strong_sell") val strongSell: Int = 0,
+)
+
+@Serializable
+data class RatingActionOutDto(
+    val date: String? = null,
+    val firm: String? = null,
+    @SerialName("from_grade") val fromGrade: String? = null,
+    @SerialName("to_grade") val toGrade: String? = null,
+    val action: String = "change",
+    val title: String? = null,
+    val url: String? = null,
+)
+
+@Serializable
+data class RatingBlockOutDto(
+    val available: Boolean = false,
+    val reason: String? = null,
+    val source: String? = null,
+    val periods: List<RatingPeriodOutDto> = emptyList(),
+    val actions: List<RatingActionOutDto> = emptyList(),
+)
+
+@Serializable
+data class DividendItemOutDto(
+    @SerialName("ex_date") val exDate: String? = null,
+    @SerialName("pay_date") val payDate: String? = null,
+    val amount: String = "0",
+)
+
+@Serializable
+data class DividendBlockOutDto(
+    val available: Boolean = false,
+    val reason: String? = null,
+    val source: String? = null,
+    val currency: String? = null,
+    val frequency: String? = null,
+    @SerialName("ttm_amount") val ttmAmount: String? = null,
+    @SerialName("yield_pct") val yieldPct: String? = null,
+    val items: List<DividendItemOutDto> = emptyList(),
+)
+
+@Serializable
+data class AlertOutDto(
+    val code: String = "",
+    val level: String = "yellow",
+    val title: String = "",
+    val message: String = "",
+    val symbols: List<String> = emptyList(),
+    val source: String = "alert",
+)
+
+@Serializable
+data class InsightsOutDto(
+    @SerialName("symbol_key") val symbolKey: String = "",
+    val market: String = "",
+    @SerialName("as_of") val asOf: String? = null,
+    val news: NewsBlockOutDto = NewsBlockOutDto(),
+    val rating: RatingBlockOutDto = RatingBlockOutDto(),
+    val dividends: DividendBlockOutDto = DividendBlockOutDto(),
+    val warnings: List<AlertOutDto> = emptyList(),
+)
+
+@Serializable
+data class FeedItemOutDto(
+    val id: String = "",
+    val kind: String = "news",
+    val title: String = "",
+    val summary: String? = null,
+    val source: String? = null,
+    val url: String? = null,
+    @SerialName("published_at") val publishedAt: String? = null,
+    @SerialName("symbol_key") val symbolKey: String? = null,
+    val level: String? = null,
+)
+
+@Serializable
+data class FeedOutDto(
+    val scope: String = "",
+    @SerialName("as_of") val asOf: String? = null,
+    val items: List<FeedItemOutDto> = emptyList(),
+    @SerialName("has_more") val hasMore: Boolean = false,
+)
+
+// ---------- 文章页整页翻译 ----------
+
+@Serializable
+data class TranslateRequestDto(
+    val texts: List<String> = emptyList(),
+)
+
+@Serializable
+data class TranslateResponseDto(
+    val translations: List<String> = emptyList(),
+)
+
+// ---------- 家庭资产 ----------
+
+@Serializable
+data class FamilyAssetItemOutDto(
+    val id: String = "",
+    val category: String = "",
+    val name: String = "",
+    val amount: String = "0",
+    val currency: String = "CNY",
+    @SerialName("amount_cny") val amountCny: String = "0",
+    val note: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
+)
+
+@Serializable
+data class FamilyAssetCategoryOutDto(
+    val key: String = "",
+    val label: String = "",
+    val value: String = "0",
+    val weight: String = "0",
+    val count: Int = 0,
+    @SerialName("is_auto") val isAuto: Boolean = false,
+    @SerialName("is_liability") val isLiability: Boolean = false,
+)
+
+@Serializable
+data class FamilyAssetInvestmentOutDto(
+    val value: String = "0",
+    @SerialName("portfolios_count") val portfoliosCount: Int = 0,
+)
+
+@Serializable
+data class FamilyAssetHintsOutDto(
+    @SerialName("big_asset_without_liability") val bigAssetWithoutLiability: Boolean = false,
+)
+
+@Serializable
+data class FamilyAssetSummaryOutDto(
+    val currency: String = "CNY",
+    @SerialName("total_assets") val totalAssets: String = "0",
+    @SerialName("total_liabilities") val totalLiabilities: String = "0",
+    @SerialName("net_worth") val netWorth: String = "0",
+    @SerialName("debt_ratio") val debtRatio: String = "0",
+    @SerialName("month_delta") val monthDelta: String? = null,
+    @SerialName("month_delta_pct") val monthDeltaPct: String? = null,
+    @SerialName("month_label") val monthLabel: String = "",
+    @SerialName("updated_at") val updatedAt: String? = null,
+    val investment: FamilyAssetInvestmentOutDto = FamilyAssetInvestmentOutDto(),
+    val categories: List<FamilyAssetCategoryOutDto> = emptyList(),
+    val items: List<FamilyAssetItemOutDto> = emptyList(),
+    val hints: FamilyAssetHintsOutDto = FamilyAssetHintsOutDto(),
+)
+
+@Serializable
+data class FamilyAssetItemDto(
+    val category: String,
+    val name: String,
+    val amount: String,
+    val currency: String = "CNY",
+    val note: String? = null,
+)
+
+@Serializable
+data class FamilyAssetSnapshotOutDto(
+    val month: String = "",
+    @SerialName("total_assets") val totalAssets: String = "0",
+    @SerialName("total_liabilities") val totalLiabilities: String = "0",
+    @SerialName("net_worth") val netWorth: String = "0",
+    val delta: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable
+data class FamilyAssetSnapshotListOutDto(
+    val currency: String = "CNY",
+    val points: List<FamilyAssetSnapshotOutDto> = emptyList(),
+)
+
+// ---------- 收益走势（日 / 周 / 月 / 年） ----------
+
+@Serializable
+data class PerformancePointOutDto(
+    val label: String = "",
+    val value: String = "0",
+    @SerialName("return_pct") val returnPct: String = "0",
+)
+
+@Serializable
+data class PerformanceCurveOutDto(
+    @SerialName("portfolio_id") val portfolioId: String? = null,
+    val range: String = "month",
+    val currency: String = "CNY",
+    val points: List<PerformancePointOutDto> = emptyList(),
+    @SerialName("base_value") val baseValue: String = "0",
+    @SerialName("range_return") val rangeReturn: String = "0",
+    @SerialName("range_return_pct") val rangeReturnPct: String = "0",
+    @SerialName("start_date") val startDate: String = "",
+    @SerialName("end_date") val endDate: String = "",
+    val estimated: Boolean = true,
+)
+
+// ---------- AI 诊断 ----------
+
+@Serializable
+data class AiRiskOutDto(
+    val level: String = "info",
+    val title: String = "",
+    val detail: String = "",
+)
+
+@Serializable
+data class AiSuggestionOutDto(
+    val stage: String? = null,
+    val title: String = "",
+    val detail: String = "",
+)
+
+@Serializable
+data class AiDimensionOutDto(
+    val id: String = "",
+    val name: String = "",
+    val score: Double = 0.0,
+    val weight: Double = 0.0,
+    val weighted: Double = 0.0,
+    val status: String = "",
+    val problems: String = "",
+    val basis: String = "",
+    @SerialName("info_gap") val infoGap: String = "",
+)
+
+@Serializable
+data class AiRiskItemOutDto(
+    val priority: String = "month",
+    val risk: String = "",
+    val impact: String = "",
+    val trigger: String = "",
+)
+
+@Serializable
+data class AiReportOutDto(
+    val id: String = "",
+    val headline: String = "",
+    val summary: String = "",
+    val overview: String = "",
+    @SerialName("total_score") val totalScore: Double? = null,
+    val grade: String? = null,
+    val dimensions: List<AiDimensionOutDto> = emptyList(),
+    @SerialName("risk_list") val riskList: List<AiRiskItemOutDto> = emptyList(),
+    @SerialName("info_gaps") val infoGaps: List<String> = emptyList(),
+    val risks: List<AiRiskOutDto> = emptyList(),
+    val suggestions: List<AiSuggestionOutDto> = emptyList(),
+    val watch: List<String> = emptyList(),
+    val disclaimer: String = "",
+    @SerialName("health_score") val healthScore: Int? = null,
+    @SerialName("prompt_version") val promptVersion: String = "",
+    val model: String = "",
+    @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable
+data class AiQuotaOutDto(
+    val limit: Int = 0, // 0 = 不限次数
+    val used: Int = 0,
+    val remaining: Int = 0,
+    @SerialName("resets_at") val resetsAt: String? = null,
+)
+
+@Serializable
+data class AiDiagnosisStateOutDto(
+    val enabled: Boolean = false,
+    val scope: String = "all",
+    @SerialName("portfolio_id") val portfolioId: String? = null,
+    @SerialName("portfolio_name") val portfolioName: String = "",
+    @SerialName("can_generate") val canGenerate: Boolean = false,
+    val reason: String? = null,
+    @SerialName("input_hash") val inputHash: String = "",
+    @SerialName("is_cached") val isCached: Boolean = false,
+    @SerialName("is_stale") val isStale: Boolean = false,
+    val report: AiReportOutDto? = null,
+    val quota: AiQuotaOutDto = AiQuotaOutDto(),
+)
+
+@Serializable
+data class AiDiagnosisGenerateInDto(
+    @SerialName("portfolio_id") val portfolioId: String? = null,
+    val force: Boolean = false,
 )

@@ -137,14 +137,16 @@ def compute_summary(
     market_status: dict[str, bool],
     now: datetime | None = None,
     stale_after: timedelta = DEFAULT_STALE_AFTER,
+    realized_pnl: Decimal = ZERO,
 ) -> dict:
     now = now or datetime.now(timezone.utc)
     if display_currency not in SUPPORTED_CURRENCIES:
         raise ValueError(f"unsupported currency: {display_currency}")
 
     holding_rows: list[dict] = []
-    total_value = ZERO
+    holdings_value = ZERO  # 仅持仓市值合计（计算权重/分布用，不含已实现盈亏）
     total_cost = ZERO
+    prev_value_display = ZERO
     per_market_today: dict[str, dict[str, Decimal]] = {}
     raw: list[dict] = []
 
@@ -153,15 +155,19 @@ def compute_summary(
         cost_native = v.quantity * v.avg_cost
         pnl_native = mv_native - cost_native
         pnl_pct = (pnl_native / cost_native * 100) if cost_native > 0 else ZERO
+        today_change = (v.last_price - v.prev_close) if v.prev_close > 0 else ZERO
         today_native = (v.quantity * (v.last_price - v.prev_close)) if v.prev_close > 0 else ZERO
         today_pct = ((v.last_price - v.prev_close) / v.prev_close * 100) if v.prev_close > 0 else ZERO
 
         mv_display = convert_currency(mv_native, v.currency, display_currency, fx_usd_cny)
         cost_display = convert_currency(cost_native, v.currency, display_currency, fx_usd_cny)
         pnl_display = mv_display - cost_display
+        today_display = convert_currency(today_native, v.currency, display_currency, fx_usd_cny)
+        prev_display = convert_currency(v.quantity * v.prev_close, v.currency, display_currency, fx_usd_cny)
 
-        total_value += mv_display
+        holdings_value += mv_display
         total_cost += cost_display
+        prev_value_display += prev_display
 
         bucket = per_market_today.setdefault(
             v.market, {"amount": ZERO, "prev_value": ZERO, "currency": v.currency}
@@ -180,19 +186,23 @@ def compute_summary(
                 "pnl_native": pnl_native,
                 "pnl_display": pnl_display,
                 "pnl_pct": pnl_pct,
+                "today_change": today_change,
                 "today_native": today_native,
+                "today_display": today_display,
                 "today_pct": today_pct,
                 "stale": stale,
                 "price_ts_utc": price_ts_utc,
             }
         )
 
-    total_pnl = total_value - total_cost
+    # 总资产净值只算当前持仓市值（不含已实现盈亏）；累计总收益 = (总资产净值 + 已实现盈亏) - 当前持仓总成本
+    total_value = holdings_value
+    total_pnl = (total_value + realized_pnl) - total_cost
     total_pnl_pct = (total_pnl / total_cost * 100) if total_cost > 0 else ZERO
 
     weights: dict[int, Decimal] = {}
     for idx, r in enumerate(raw):
-        w = (r["mv_display"] / total_value * 100) if total_value > 0 else ZERO
+        w = (r["mv_display"] / holdings_value * 100) if holdings_value > 0 else ZERO
         weights[idx] = w
         v: HoldingView = r["view"]
         holding_rows.append(
@@ -218,8 +228,14 @@ def compute_summary(
                 "pnl": q2(r["pnl_native"]),
                 "pnl_display": q2(r["pnl_display"]),
                 "pnl_pct": q2(r["pnl_pct"]),
+                "today_change": q4(r["today_change"]),
                 "today_pnl": q2(r["today_native"]),
                 "today_pnl_pct": q2(r["today_pct"]),
+                "today_pnl_display": q2(r["today_display"]),
+                # 对组合今日的贡献（百分点）：该持仓今日盈亏折算值 / 组合昨日总市值 × 100
+                "today_contribution_pct": q2(
+                    (r["today_display"] / prev_value_display * 100) if prev_value_display > 0 else ZERO
+                ),
             }
         )
     holding_rows.sort(key=lambda h: h["market_value_display"], reverse=True)
@@ -256,7 +272,7 @@ def compute_summary(
                 item["meta"]["is_open"] = bool(market_status.get(key, False))
         out = []
         for item in agg.values():
-            weight = (item["value"] / total_value * 100) if total_value > 0 else ZERO
+            weight = (item["value"] / holdings_value * 100) if holdings_value > 0 else ZERO
             row = {"key": item["key"], "label": item["label"], "weight": q2(weight), "value": q2(item["value"])}
             if field == "market":
                 row["is_open"] = item["meta"]["is_open"]
@@ -291,6 +307,8 @@ def compute_summary(
         "total_cost": q2(total_cost),
         "total_pnl": q2(total_pnl),
         "total_pnl_pct": q2(total_pnl_pct),
+        "realized_pnl": q2(realized_pnl),
+        "prev_value_display": q2(prev_value_display),
         "today_pnl": today_pnl_rows,
         "health": {
             "score": health.score,
@@ -372,7 +390,16 @@ async def build_summary(
     status = {m: market_in_session(m) for m in ("CN", "US")}
     views = await load_holding_views(session, [portfolio.id])
     views = await refresh_missing_prices(session, market_service, views)
-    result = compute_summary(views, display_currency=currency, fx_usd_cny=fx_rate, market_status=status)
+    realized_display = convert_currency(
+        Decimal(portfolio.realized_pnl or 0), portfolio.base_currency, currency, fx_rate
+    )
+    result = compute_summary(
+        views,
+        display_currency=currency,
+        fx_usd_cny=fx_rate,
+        market_status=status,
+        realized_pnl=realized_display,
+    )
     result.update(
         {
             "portfolio": portfolio,
@@ -401,13 +428,34 @@ async def build_overview(
     views = await refresh_missing_prices(session, market_service, views)
 
     merged = merge_views_by_symbol(views)
-    result = compute_summary(merged, display_currency=currency, fx_usd_cny=fx_rate, market_status=status)
+    realized_total_display = sum(
+        (
+            convert_currency(Decimal(p.realized_pnl or 0), p.base_currency, currency, fx_rate)
+            for p in portfolios
+        ),
+        ZERO,
+    )
+    result = compute_summary(
+        merged,
+        display_currency=currency,
+        fx_usd_cny=fx_rate,
+        market_status=status,
+        realized_pnl=realized_total_display,
+    )
 
     # 每个组合的简要汇总
     portfolio_briefs: list[dict] = []
     for p in portfolios:
         p_views = [v for v in views if v.portfolio_id == p.id]
-        metrics = compute_summary(p_views, display_currency=currency, fx_usd_cny=fx_rate, market_status=status)
+        p_realized_base = Decimal(p.realized_pnl or 0)
+        p_realized_display = convert_currency(p_realized_base, p.base_currency, currency, fx_rate)
+        metrics = compute_summary(
+            p_views,
+            display_currency=currency,
+            fx_usd_cny=fx_rate,
+            market_status=status,
+            realized_pnl=p_realized_display,
+        )
         portfolio_briefs.append(
             {
                 "id": p.id,
@@ -418,6 +466,8 @@ async def build_overview(
                 "total_cost": metrics["total_cost"],
                 "total_pnl": metrics["total_pnl"],
                 "total_pnl_pct": metrics["total_pnl_pct"],
+                "realized_pnl": metrics["realized_pnl"],
+                "realized_pnl_base": q2(p_realized_base),
                 "today_pnl": metrics["today_pnl"],
                 "health_score": metrics["health"]["score"],
                 "health_grade": metrics["health"]["grade"],
