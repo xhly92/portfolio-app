@@ -29,11 +29,17 @@ class Settings(BaseSettings):
     content_earnings_ttl_seconds: int = 86400  # 财报日 24 小时
     content_max_symbols_per_feed: int = 12  # 单次组合动态最多覆盖前 N 大重仓
     content_max_news_per_symbol: int = 10  # 单只标的最新新闻条数
-    # 社区讨论（Reddit / Hacker News / 东方财富股吧）：单独开关，不影响新闻/评级/分红
+    content_news_max_age_days: int = 14  # 新闻时效：超过 14 天的丢掉，避免把老稿顶上来
+    # 社区讨论（雪球 / StockTwits / Hacker News / 东方财富股吧）：单独开关，不影响新闻/评级/分红
     content_community_enabled: bool = True
     content_community_ttl_seconds: int = 1800  # 社区帖 30 分钟（更新快、上游接口不稳定）
+    content_community_max_age_days: int = 60  # 社区时效：超过 60 天的帖不再进动态流（实测 30 天 12 条、60 天 18 条、180 天 35 条）
     content_max_community_posts_per_symbol: int = 60  # 单只标的社区帖缓存上限（「社区」筛选至少能翻 50 条）
     content_max_community_feed_items: int = 120  # 首页动态流里社区帖总上限
+    # StockTwits（美股散户讨论 + Bullish/Bearish 情绪）默认关闭：其站点走 Cloudflare，
+    # 大陆 IP 403、脚本 HTTP 客户端（httpx）即便换出口也 404，实测无法稳定取数。
+    # 若部署在能正常访问的出口（如美西机房）可置 1 打开。
+    content_stocktwits_enabled: bool = False
     # 免 key 的额外新闻源（美股：Yahoo Finance RSS + Seeking Alpha 免费快讯；A 股：东财个股新闻搜索）
     content_extra_news_enabled: bool = True
     content_negative_ttl_seconds: int = 300  # 失败/无权限负缓存 5 分钟

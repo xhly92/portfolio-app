@@ -1,8 +1,11 @@
-"""社区讨论多源聚合（Reddit / Hacker News / 东方财富股吧）：纯解析函数 + 聚合 + 动态流配额（不触网）。"""
+"""社区讨论多源聚合（StockTwits / Hacker News / 东方财富股吧）：纯解析函数 + 聚合 + 动态流配额（不触网）。"""
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from app.cache import InMemoryCache
 from app.services.content import (
@@ -11,10 +14,15 @@ from app.services.content import (
     ContentError,
     ContentService,
     NewsItem,
-    parse_arctic_posts,
+    BlueskyCommunityProvider,
+    StockTwitsCommunityProvider,
+    XueqiuCommunityProvider,
+    parse_bluesky_posts,
     parse_guba_posts,
     parse_hn_hits,
-    parse_pullpush_posts,
+    parse_stocktwits_messages,
+    parse_xueqiu_posts,
+    summarize_stocktwits_sentiment,
 )
 
 STOCK_ROW = {
@@ -73,40 +81,6 @@ def test_parse_guba_posts_bad_html_returns_empty():
     assert parse_guba_posts("article_list={not json", symbol="600519", market="CN") == []
 
 
-def test_parse_pullpush_posts_filters_and_formats():
-    now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
-    fresh = (now - timedelta(days=3)).timestamp()
-    old = (now - timedelta(days=400)).timestamp()
-    payload = {
-        "data": [
-            {
-                "id": "abc",
-                "title": "NVDA earnings preview",
-                "selftext": "Data center demand looks strong." * 8,
-                "subreddit": "stocks",
-                "permalink": "/r/stocks/comments/abc/nvda_earnings_preview/",
-                "created_utc": fresh,
-                "score": 42,
-                "num_comments": 17,
-                "stickied": False,
-            },
-            {"id": "pinned", "title": "Daily discussion", "subreddit": "stocks", "created_utc": fresh, "stickied": True},
-            {"id": "gone", "title": "[removed]", "subreddit": "stocks", "created_utc": fresh},
-            {"id": "nsfw", "title": "NVDA talk", "subreddit": "stocks", "created_utc": fresh, "over_18": True},
-            {"id": "ancient", "title": "NVDA in 2024", "subreddit": "stocks", "created_utc": old},
-        ]
-    }
-    items = parse_pullpush_posts(payload, symbol="NVDA", now=now)
-    assert len(items) == 1
-    it = items[0]
-    assert it.kind == "community"
-    assert it.source == "Reddit · r/stocks"
-    assert it.url == "https://www.reddit.com/r/stocks/comments/abc/nvda_earnings_preview/"
-    assert it.summary is not None and it.summary.endswith("👍 42 · 💬 17")
-    assert "Data center demand" in it.summary and "…" in it.summary
-    assert it.published_at == datetime.fromtimestamp(fresh, tz=timezone.utc)
-
-
 def test_parse_hn_hits_filters_low_points_and_builds_fallback_url():
     payload = {
         "hits": [
@@ -154,7 +128,7 @@ class _StubCommunityProvider:
         return list(self.items)
 
 
-def _post(pid: str, title: str, *, url: str, published: datetime, source: str = "Reddit · r/stocks") -> NewsItem:
+def _post(pid: str, title: str, *, url: str, published: datetime, source: str = "StockTwits") -> NewsItem:
     return NewsItem(
         id=pid,
         title=title,
@@ -168,11 +142,11 @@ def _post(pid: str, title: str, *, url: str, published: datetime, source: str = 
 
 async def test_community_block_merges_sources_dedupes_and_caches(settings):
     now = datetime.now(timezone.utc)
-    reddit = _StubCommunityProvider(
-        "reddit",
+    stocktwits = _StubCommunityProvider(
+        "stocktwits",
         items=[
-            _post("r1", "NVDA post A", url="https://www.reddit.com/r/stocks/comments/1", published=now - timedelta(minutes=5)),
-            _post("r2", "NVDA post B", url="https://www.reddit.com/r/stocks/comments/2", published=now - timedelta(hours=3)),
+            _post("r1", "NVDA post A", url="https://stocktwits.com/trader/message/1", published=now - timedelta(minutes=5)),
+            _post("r2", "NVDA post B", url="https://stocktwits.com/trader/message/2", published=now - timedelta(hours=3)),
         ],
     )
     guba = _StubCommunityProvider(
@@ -182,21 +156,36 @@ async def test_community_block_merges_sources_dedupes_and_caches(settings):
             _post("g2", "NVDA post A", url="https://other.example.com/x", published=now - timedelta(hours=2), source="Hacker News"),  # 同标题去重
         ],
     )
-    content = ContentService(settings, InMemoryCache(), us_community_providers=[reddit, guba])
+    content = ContentService(settings, InMemoryCache(), us_community_providers=[stocktwits, guba])
     body = await content.community_block("US:NVDA", "US", "NVDA")
     assert body["available"] is True
-    assert body["source"] == "reddit+guba"
+    assert body["source"] == "stocktwits+guba"
     assert [i["id"] for i in body["items"]] == ["g1", "r1", "r2"]
     assert all(i["kind"] == "community" and i["symbol_key"] == "US:NVDA" for i in body["items"])
 
     # 命中缓存，不重复调用源
     await content.community_block("US:NVDA", "US", "NVDA")
-    assert len(reddit.calls) == 1 and len(guba.calls) == 1 and reddit.calls == [("NVDA", "US")]
+    assert len(stocktwits.calls) == 1 and len(guba.calls) == 1 and stocktwits.calls == [("NVDA", "US")]
+
+
+async def test_community_block_drops_posts_older_than_30_days(settings):
+    now = datetime.now(timezone.utc)
+    stale = _StubCommunityProvider(
+        "guba",
+        items=[
+            _post("old", "2019 年的老帖", url="https://guba.eastmoney.com/news,usnvda,9.html", published=now - timedelta(days=2000), source="东方财富股吧"),
+            _post("mid", "半年前", url="https://guba.eastmoney.com/news,usnvda,8.html", published=now - timedelta(days=180), source="东方财富股吧"),
+            _post("fresh", "今天的帖", url="https://guba.eastmoney.com/news,usnvda,7.html", published=now - timedelta(hours=1), source="东方财富股吧"),
+        ],
+    )
+    content = ContentService(settings, InMemoryCache(), us_community_providers=[stale])
+    body = await content.community_block("US:NVDA", "US", "NVDA")
+    assert [i["id"] for i in body["items"]] == ["fresh"]
 
 
 async def test_community_block_partial_and_total_failure(settings):
     now = datetime.now(timezone.utc)
-    bad = _StubCommunityProvider("reddit", error=ContentError(REASON_UPSTREAM_ERROR, "timeout"))
+    bad = _StubCommunityProvider("stocktwits", error=ContentError(REASON_UPSTREAM_ERROR, "timeout"))
     ok = _StubCommunityProvider(
         "guba",
         items=[_post("g1", "英伟达讨论帖", url="https://guba.eastmoney.com/news,usnvda,1.html", published=now, source="东方财富股吧")],
@@ -247,24 +236,6 @@ def _raw_holdings(n: int) -> dict:
     return {"holdings": holdings, "health": {"warnings": []}}
 
 
-async def test_parse_arctic_posts_filters_by_symbol_in_title_or_body():
-    now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
-    fresh = (now - timedelta(hours=2)).timestamp()
-    payload = {
-        "data": [
-            {"id": "1", "title": "VOO vs SCHD for long term", "selftext": "", "subreddit": "ETFs", "created_utc": fresh, "score": 12, "num_comments": 8},
-            {"id": "2", "title": "My 3 fund portfolio", "selftext": "60% VTI 30% VOO 10% bonds", "subreddit": "Bogleheads", "created_utc": fresh, "score": 5, "num_comments": 1},
-            {"id": "3", "title": "VTI only portfolio", "selftext": "No broad index here", "subreddit": "Bogleheads", "created_utc": fresh, "score": 9},
-            {"id": "4", "title": "Unrelated earnings", "selftext": "Apple beat estimates", "subreddit": "stocks", "created_utc": fresh, "score": 99},
-            {"id": "5", "title": "SPMO momentum discussion", "selftext": "", "subreddit": "ETFs", "created_utc": fresh, "score": 3},
-            {"id": "6", "title": "VOO removed", "selftext": "", "subreddit": "stocks", "created_utc": fresh, "removed_by_category": "moderator"},
-        ]
-    }
-    ids = [i.id for i in parse_arctic_posts(payload, symbol="VOO", now=now)]
-    assert ids == ["reddit:1", "reddit:2"]
-    assert [i.id for i in parse_arctic_posts(payload, symbol="SPMO", now=now)] == ["reddit:5"]
-
-
 async def test_build_feed_includes_community_items_with_per_symbol_cap(settings):
     settings.content_max_community_posts_per_symbol = 6
     now = datetime.now(timezone.utc)
@@ -272,10 +243,10 @@ async def test_build_feed_includes_community_items_with_per_symbol_cap(settings)
         [NewsItem(id="n1", title="NVDA news", source="Reuters", url="https://reuters.com/nvda", published_at=now - timedelta(hours=1))]
     )
     posts = [
-        _post(f"r{i}", f"社区帖 {i}", url=f"https://www.reddit.com/r/stocks/comments/{i}", published=now - timedelta(minutes=i))
+        _post(f"r{i}", f"社区帖 {i}", url=f"https://stocktwits.com/trader/message/{i}", published=now - timedelta(minutes=i))
         for i in range(8)
     ]
-    community = _StubCommunityProvider("reddit", items=posts)
+    community = _StubCommunityProvider("stocktwits", items=posts)
     content = ContentService(
         settings,
         InMemoryCache(),
@@ -311,10 +282,10 @@ async def test_build_feed_returns_at_least_50_community_items_for_two_holdings(s
     now = datetime.now(timezone.utc)
     holdings = _raw_holdings(2)
     posts = {
-        "US:SYM0": [_post(f"a{i}", f"A 帖 {i}", url=f"https://www.reddit.com/r/stocks/comments/a{i}", published=now - timedelta(minutes=i)) for i in range(40)],
-        "US:SYM1": [_post(f"b{i}", f"B 帖 {i}", url=f"https://www.reddit.com/r/investing/comments/b{i}", published=now - timedelta(minutes=i)) for i in range(15)],
+        "US:SYM0": [_post(f"a{i}", f"A 帖 {i}", url=f"https://stocktwits.com/trader/message/a{i}", published=now - timedelta(minutes=i)) for i in range(40)],
+        "US:SYM1": [_post(f"b{i}", f"B 帖 {i}", url=f"https://stocktwits.com/trader/message/b{i}", published=now - timedelta(minutes=i)) for i in range(15)],
     }
-    providers = [_StubCommunityProvider("reddit", items=posts["US:SYM0"]), _StubCommunityProvider("guba", items=posts["US:SYM1"])]
+    providers = [_StubCommunityProvider("stocktwits", items=posts["US:SYM0"]), _StubCommunityProvider("guba", items=posts["US:SYM1"])]
     content = ContentService(settings, InMemoryCache(), us_community_providers=providers)
     feed = await content.build_feed(holdings, scope="overview", limit=200)
     community_items = [it for it in feed["items"] if it["kind"] == "community"]
@@ -350,3 +321,394 @@ def test_parse_hn_hits_requires_symbol_or_alias_in_title():
     }
     assert parse_hn_hits(payload, symbol="SPMO") == []
     assert [i.id for i in parse_hn_hits(payload, symbol="NVDA")] == ["hn:555"]
+
+
+# --------------------------------------------------------------------------- StockTwits（散户讨论 + 情绪）
+
+_NOW_ST = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+
+
+def _st_msg(
+    mid: int,
+    body: str,
+    *,
+    sentiment: str | None = None,
+    likes: int = 0,
+    user: str = "trader",
+    age_hours: float = 1.0,
+) -> dict:
+    return {
+        "id": mid,
+        "body": body,
+        "created_at": (_NOW_ST - timedelta(hours=age_hours)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "user": {"username": user},
+        "likes": {"total": likes},
+        "entities": {"sentiment": {"basic": sentiment}} if sentiment else {},
+    }
+
+
+def test_parse_stocktwits_messages_formats_and_filters():
+    payload = {
+        "messages": [
+            _st_msg(1, "$NVDA breaking out, calls printing", sentiment="Bullish", likes=7),
+            _st_msg(2, "NVDA looks weak into earnings", sentiment="Bearish"),
+            _st_msg(3, "ok"),
+            _st_msg(4, "very old NVDA post nobody cares", age_hours=24 * 400),
+            "garbage",
+        ]
+    }
+    items = parse_stocktwits_messages(payload, symbol="NVDA", now=_NOW_ST)
+    assert [i.id for i in items] == ["stocktwits:1", "stocktwits:2"]
+    assert items[0].source == "StockTwits" and items[0].kind == "community"
+    assert items[0].url == "https://stocktwits.com/trader/message/1"
+    assert items[0].title == "$NVDA breaking out, calls printing"
+    assert items[0].summary == "看多 · 👍 7 · @trader"
+    assert items[1].summary == "看空 · @trader"
+    assert items[0].published_at == _NOW_ST - timedelta(hours=1)
+
+
+def test_parse_stocktwits_messages_truncates_long_body():
+    body = "NVDA " + "data center demand " * 20
+    items = parse_stocktwits_messages({"messages": [_st_msg(9, body)]}, symbol="NVDA", now=_NOW_ST)
+    assert len(items) == 1 and items[0].title.endswith("…") and len(items[0].title) <= 121
+
+
+def test_summarize_stocktwits_sentiment_counts_tagged_messages():
+    msgs = [_st_msg(i, f"bull {i}", sentiment="Bullish") for i in range(7)]
+    msgs += [_st_msg(100 + i, f"bear {i}", sentiment="Bearish") for i in range(4)]
+    msgs += [_st_msg(200, "no tag here")]
+    item = summarize_stocktwits_sentiment({"messages": msgs}, symbol="NVDA")
+    assert item is not None
+    assert item.id == "stocktwits:sentiment:NVDA"
+    assert item.title == "散户情绪：看多 7 · 看空 4（64% 看多）"
+    assert item.summary is not None and "多空比 1.8 : 1" in item.summary
+    assert item.source == "StockTwits 情绪"
+    # 带情绪标签的样本不足 10 条时不输出汇总，避免误导
+    assert summarize_stocktwits_sentiment({"messages": msgs[:5]}, symbol="NVDA") is None
+
+
+class _FakeStockTwitsResponse:
+    def __init__(self, status: int = 200, payload: dict | None = None) -> None:
+        self.status_code = status
+        self._payload = payload
+
+    def json(self) -> dict:
+        return self._payload
+
+
+class _FakeStockTwitsHttp:
+    """按调用顺序返回预置分页的假 httpx 客户端，并记录 params。"""
+
+    def __init__(self, pages: list[dict] | None = None, *, status: int = 200, fail_from: int | None = None) -> None:
+        self.pages = pages or [{"messages": []}]
+        self.status = status
+        self.fail_from = fail_from
+        self.calls: list[dict] = []
+
+    async def get(self, url, params=None, headers=None, timeout=None):  # noqa: ANN001
+        self.calls.append(dict(params or {}))
+        idx = len(self.calls) - 1
+        if self.status != 200:
+            return _FakeStockTwitsResponse(self.status, None)
+        if self.fail_from is not None and idx >= self.fail_from:
+            return _FakeStockTwitsResponse(500, None)
+        return _FakeStockTwitsResponse(200, self.pages[min(idx, len(self.pages) - 1)])
+
+
+async def test_stocktwits_provider_pages_dedupes_and_uses_cursor():
+    page1 = {
+        "messages": [_st_msg(1, "$NVDA rip", sentiment="Bullish", likes=3)],
+        "cursor": {"more": True, "max": 111},
+    }
+    page2 = {
+        "messages": [_st_msg(1, "$NVDA rip", sentiment="Bullish", likes=3), _st_msg(2, "NVDA dump", sentiment="Bearish")],
+        "cursor": {"more": False},
+    }
+    http = _FakeStockTwitsHttp([page1, page2])
+    items = await StockTwitsCommunityProvider(http).fetch_posts("NVDA", "US")
+    # 两页里 id=1 重复，只保留一条
+    assert [i.id for i in items] == ["stocktwits:1", "stocktwits:2"]
+    assert http.calls[0]["limit"] == 30 and "max" not in http.calls[0]
+    assert http.calls[1]["max"] == 111
+
+
+async def test_stocktwits_provider_prepends_sentiment_summary():
+    msgs = [_st_msg(i, f"NVDA msg {i}", sentiment="Bullish") for i in range(12)]
+    items = await StockTwitsCommunityProvider(_FakeStockTwitsHttp([{"messages": msgs}])).fetch_posts("NVDA", "US")
+    assert items[0].id == "stocktwits:sentiment:NVDA"
+    assert len(items) == 13
+
+
+async def test_stocktwits_provider_second_page_failure_keeps_first_page():
+    page1 = {"messages": [_st_msg(1, "NVDA breakout")], "cursor": {"more": True, "max": 9}}
+    http = _FakeStockTwitsHttp([page1], fail_from=1)
+    items = await StockTwitsCommunityProvider(http).fetch_posts("NVDA", "US")
+    assert [i.id for i in items] == ["stocktwits:1"]
+
+
+async def test_stocktwits_provider_403_is_upstream_error():
+    """Cloudflare 挑战页（403 HTML）按上游故障处理，交给股吧 / HN 兜底。"""
+    with pytest.raises(ContentError):
+        await StockTwitsCommunityProvider(_FakeStockTwitsHttp(status=403)).fetch_posts("NVDA", "US")
+
+
+async def test_stocktwits_provider_skips_cn_and_caches_us():
+    http = _FakeStockTwitsHttp([{"messages": [_st_msg(1, "NVDA up")]}])
+    provider = StockTwitsCommunityProvider(http)
+    assert await provider.fetch_posts("600519", "CN") == []
+    assert http.calls == []
+    await provider.fetch_posts("NVDA", "US")
+    await provider.fetch_posts("NVDA", "US")
+    assert len(http.calls) == 1
+
+
+# --------------------------------------------------------------------------- 雪球（中文美股讨论）
+
+_NOW_XQ = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+
+
+def _xq_post(
+    pid: int,
+    text: str,
+    *,
+    likes: int = 3,
+    replies: int = 1,
+    user: str = "小明",
+    age_min: float = 5.0,
+    **extra,
+) -> dict:
+    post = {
+        "id": pid,
+        "text": text,
+        "created_at": int((_NOW_XQ - timedelta(minutes=age_min)).timestamp() * 1000),
+        "like_count": likes,
+        "reply_count": replies,
+        "user": {"screen_name": user},
+        "target": f"/1234/{pid}",
+    }
+    post.update(extra)
+    return post
+
+
+def test_parse_xueqiu_posts_formats_and_filters():
+    payload = {
+        "list": [
+            _xq_post(1, "英伟达这波数据中心需求是真的强，持仓不动"),
+            _xq_post(2, "嗯"),  # 太短
+            _xq_post(3, "被屏蔽的帖子内容", blocked=True),
+            _xq_post(4, "很久以前的英伟达讨论帖", age_min=60 * 24 * 400),
+            "garbage",
+        ]
+    }
+    items = parse_xueqiu_posts(payload, symbol="NVDA", now=_NOW_XQ)
+    assert [i.id for i in items] == ["xueqiu:1"]
+    it = items[0]
+    assert it.source == "雪球" and it.kind == "community"
+    assert it.url == "https://xueqiu.com/1234/1"
+    assert it.summary == "💬 1 · 👍 3 · @小明"
+    assert it.published_at == _NOW_XQ - timedelta(minutes=5)
+
+
+def test_parse_xueqiu_posts_prefers_text_and_truncates():
+    long_text = "英伟达" + "算力需求持续超预期，" * 20
+    html_desc = "<p>带标签的正文</p>"
+    items = parse_xueqiu_posts(
+        {"list": [_xq_post(7, long_text, description=html_desc), _xq_post(8, "", description=html_desc)]},
+        symbol="NVDA",
+        now=_NOW_XQ,
+    )
+    assert items[0].title.endswith("…") and len(items[0].title) <= 121
+    assert items[1].title == "带标签的正文"
+
+
+class _FakeXueqiuResponse:
+    def __init__(self, status: int = 200, payload: dict | None = None, cookies: dict | None = None) -> None:
+        self.status_code = status
+        self._payload = payload
+        self.cookies = cookies or {}
+
+    def json(self) -> dict:
+        return self._payload
+
+
+class _FakeXueqiuHttp:
+    """首页发 cookie、/query/ 分页返回；记录每次调用的 params 与 cookies。"""
+
+    def __init__(self, pages: list[dict] | None = None, *, home_cookies: dict | None = None, api_status: int = 200) -> None:
+        self.pages = pages or [{"list": []}]
+        self.home_cookies = {"xq_a_token": "tok-1", "acw_tc": "abc"} if home_cookies is None else home_cookies
+        self.api_status = api_status
+        self.calls: list[dict] = []
+
+    async def get(self, url, params=None, headers=None, cookies=None, timeout=None):  # noqa: ANN001
+        self.calls.append({"url": url, "params": dict(params or {}), "cookies": dict(cookies or {})})
+        if "/query/" in url:
+            if self.api_status != 200:
+                return _FakeXueqiuResponse(self.api_status, None)
+            page = int((params or {}).get("page", 1))
+            return _FakeXueqiuResponse(200, self.pages[min(page - 1, len(self.pages) - 1)])
+        return _FakeXueqiuResponse(200, {}, self.home_cookies)
+
+
+async def test_xueqiu_provider_bootstraps_cookie_then_pages():
+    page1 = {"list": [_xq_post(1, "英伟达盘前走强", age_min=2), _xq_post(2, "NVDA 期权今天很活跃", age_min=10)]}
+    page2 = {"list": [_xq_post(2, "NVDA 期权今天很活跃", age_min=10), _xq_post(3, "刚加了点英伟达", age_min=1)]}
+    http = _FakeXueqiuHttp([page1, page2])
+    items = await XueqiuCommunityProvider(http, pages=2).fetch_posts("NVDA", "US")
+
+    # 首页换 cookie → 两页时间流，跨页去重 + 按时间倒序
+    assert http.calls[0]["url"] == "https://xueqiu.com/"
+    assert [i.id for i in items] == ["xueqiu:3", "xueqiu:1", "xueqiu:2"]
+    query_calls = [c for c in http.calls if "/query/" in c["url"]]
+    assert [c["params"]["page"] for c in query_calls] == [1, 2]
+    assert query_calls[0]["params"]["symbol"] == "NVDA" and query_calls[0]["params"]["sort"] == "time"
+    assert query_calls[0]["cookies"]["xq_a_token"] == "tok-1"
+
+
+async def test_xueqiu_provider_caches_and_skips_cn():
+    http = _FakeXueqiuHttp([{"list": [_xq_post(1, "英伟达很强")]}])
+    provider = XueqiuCommunityProvider(http, pages=1)
+    assert await provider.fetch_posts("600519", "CN") == []
+    assert http.calls == []
+    await provider.fetch_posts("NVDA", "US")
+    calls_after_first = len([c for c in http.calls if "/query/" in c["url"]])
+    await provider.fetch_posts("NVDA", "US")
+    assert len([c for c in http.calls if "/query/" in c["url"]]) == calls_after_first == 1
+
+
+async def test_xueqiu_provider_without_token_is_upstream_error():
+    http = _FakeXueqiuHttp([{"list": []}], home_cookies={"acw_tc": "only"})
+    with pytest.raises(ContentError):
+        await XueqiuCommunityProvider(http).fetch_posts("NVDA", "US")
+
+
+async def test_xueqiu_provider_second_page_failure_keeps_first_page():
+    http = _FakeXueqiuHttp([{"list": [_xq_post(1, "英伟达很强")]}], api_status=200)
+    provider = XueqiuCommunityProvider(http)
+    # 第 1 页成功后把状态改成 500，模拟第 2 页失败
+    orig = http.get
+
+    async def flaky(url, **kw):
+        if "/query/" in url and int((kw.get("params") or {}).get("page", 1)) == 2:
+            http.calls.append({"url": url, "params": dict(kw.get("params") or {}), "cookies": {}})
+            return _FakeXueqiuResponse(500, None)
+        return await orig(url, **kw)
+
+    http.get = flaky
+    items = await provider.fetch_posts("NVDA", "US")
+    assert [i.id for i in items] == ["xueqiu:1"]
+
+
+async def test_xueqiu_provider_cools_down_when_token_unavailable():
+    """拿不到匿名 token（WAF / IP 黑名单）后进入冷却期，不再逐标的打首页。"""
+    http = _FakeXueqiuHttp([{"list": []}], home_cookies={})
+    provider = XueqiuCommunityProvider(http)
+    with pytest.raises(ContentError):
+        await provider.fetch_posts("NVDA", "US")
+    calls_after_first = len(http.calls)
+    with pytest.raises(ContentError):
+        await provider.fetch_posts("VOO", "US")
+    assert len(http.calls) == calls_after_first  # 冷却期内零请求
+    assert provider._fail_until > 0
+
+
+# --------------------------------------------------------------------------- Bluesky（英文散户讨论）
+
+_NOW_BSKY = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+
+
+def _bsky_post(rkey: str, text: str, *, handle: str = "trader.bsky.social", likes: int = 0, replies: int = 0, age_min: float = 5.0) -> dict:
+    return {
+        "uri": f"at://did:plc:abcdef/app.bsky.feed.post/{rkey}",
+        "cid": "bafyrei" + rkey,
+        "author": {"handle": handle},
+        "likeCount": likes,
+        "replyCount": replies,
+        "record": {
+            "text": text,
+            "createdAt": (_NOW_BSKY - timedelta(minutes=age_min)).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+        },
+    }
+
+
+def test_parse_bluesky_posts_filters_by_symbol_and_formats():
+    payload = {
+        "posts": [
+            _bsky_post("1", "$NVDA earnings look strong into the print", likes=12, replies=3),
+            _bsky_post("2", "nvda just broke resistance", age_min=9),
+            _bsky_post("3", "NVDAX is not a real ticker"),  # 尾随字母，不应命中
+            _bsky_post("4", "Totally unrelated weekend plans"),
+            _bsky_post("5", "ok"),  # 太短
+            _bsky_post("6", "ancient NVDA take", age_min=60 * 24 * 400),
+        ]
+    }
+    items = parse_bluesky_posts(payload, symbol="NVDA", now=_NOW_BSKY)
+    assert [i.id for i in items] == ["bluesky:1", "bluesky:2"]
+    it = items[0]
+    assert it.kind == "community" and it.source == "Bluesky"
+    assert it.url == "https://bsky.app/profile/trader.bsky.social/post/1"
+    assert it.summary == "💬 3 · 👍 12 · @trader.bsky.social"
+    assert it.published_at == _NOW_BSKY - timedelta(minutes=5)
+
+
+def test_parse_bluesky_posts_short_ticker_needs_cashtag_or_uppercase():
+    payload = {
+        "posts": [
+            _bsky_post("a", "AI capex keeps growing", likes=1),
+            _bsky_post("b", "ai hype is over", likes=1),
+            _bsky_post("c", "$AI looks toppy now", likes=1),
+        ]
+    }
+    assert [i.id for i in parse_bluesky_posts(payload, symbol="AI", now=_NOW_BSKY)] == ["bluesky:a", "bluesky:c"]
+
+
+def test_parse_bluesky_posts_three_letter_ticker_ignores_lowercase_noise():
+    payload = {
+        "posts": [
+            _bsky_post("v1", "Voo 3h atrasado pqp", likes=1),  # 葡语「航班」，不应命中
+            _bsky_post("v2", "$VOO is my core holding", likes=2),
+            _bsky_post("v3", "Added to VOO again today", likes=1),
+        ]
+    }
+    assert [i.id for i in parse_bluesky_posts(payload, symbol="VOO", now=_NOW_BSKY)] == ["bluesky:v2", "bluesky:v3"]
+
+
+class _FakeBlueskyHttp:
+    def __init__(self, payload: dict, *, status: int = 200) -> None:
+        self.payload = payload
+        self.status = status
+        self.calls: list[dict] = []
+
+    async def get(self, url, params=None, headers=None, timeout=None):  # noqa: ANN001
+        self.calls.append({"url": url, "params": dict(params or {})})
+
+        class _R:
+            status_code = self.status
+            text = ""
+
+            def json(self_inner):  # noqa: ANN001
+                return self.payload
+
+        return _R()
+
+
+async def test_bluesky_provider_queries_latest_and_caches():
+    payload = {"posts": [_bsky_post("9", "$NVDA flows are wild today")], "cursor": "abc"}
+    http = _FakeBlueskyHttp(payload)
+    provider = BlueskyCommunityProvider(http)
+    items = await provider.fetch_posts("nvda", "US")
+    assert [i.id for i in items] == ["bluesky:9"]
+    assert http.calls[0]["params"] == {"q": "NVDA", "limit": 50, "sort": "latest"}
+    assert "api.bsky.app" in http.calls[0]["url"]
+    await provider.fetch_posts("NVDA", "US")
+    assert len(http.calls) == 1  # 命中缓存
+
+
+async def test_bluesky_provider_skips_cn_and_raises_on_error():
+    http = _FakeBlueskyHttp({"posts": []})
+    provider = BlueskyCommunityProvider(http)
+    assert await provider.fetch_posts("600519", "CN") == []
+    assert http.calls == []
+
+    with pytest.raises(ContentError):
+        await BlueskyCommunityProvider(_FakeBlueskyHttp({}, status=503)).fetch_posts("NVDA", "US")

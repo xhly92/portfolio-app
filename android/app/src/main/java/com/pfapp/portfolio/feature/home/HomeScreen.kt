@@ -694,7 +694,7 @@ private fun HomeContent(
                     }
                     item(key = "feed_disclaimer") {
                         Text(
-                            text = "资讯、评级与分红来自第三方公开来源（Finnhub / Yahoo Finance / 东方财富）；社区讨论来自 Reddit / Hacker News / 东方财富股吧，为用户个人观点、不代表事实；以上内容可能存在延迟或缺失，仅供参考，不构成投资建议。",
+                            text = "资讯、评级与分红来自第三方公开来源（Finnhub / Yahoo Finance / Google News / 东方财富）；社区讨论来自 Bluesky / 雪球 / Hacker News / 东方财富股吧，为用户个人观点、不代表事实；以上内容可能存在延迟或缺失，仅供参考，不构成投资建议。",
                             fontSize = 11.sp,
                             color = TextTertiary,
                             lineHeight = 16.sp,
@@ -854,6 +854,13 @@ private fun FeedRow(item: FeedItem, onOpenUrl: (String?) -> Unit) {
                 Spacer(Modifier.width(6.dp))
                 val symbol = item.symbolKey.substringAfter(":").ifBlank { item.symbolKey }
                 Text(symbol, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, maxLines = 1)
+            }
+            // 新闻情绪（后端词表自算）：只在有明显倾向时露标签，中性不占位
+            val mood = item.sentiment?.trim().orEmpty()
+            if (item.kind == "news" && (mood == "利多" || mood == "利空")) {
+                Spacer(Modifier.width(6.dp))
+                val moodColor = if (mood == "利多") UpRed else DownGreen
+                tinyTag(mood, moodColor.copy(alpha = 0.12f), moodColor)
             }
             Spacer(Modifier.weight(1f))
             val time = formatRelativeTime(item.publishedAt)

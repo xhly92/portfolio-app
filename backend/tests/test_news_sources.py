@@ -12,6 +12,7 @@ from app.services.content import (
     filter_news_items,
     filter_for_symbol,
     is_paywalled_url,
+    parse_google_news_rss,
     parse_market_currents,
     parse_news_search_response,
     parse_yahoo_rss,
@@ -203,6 +204,86 @@ async def test_news_block_merges_sources_and_filters_paywall(settings):
     assert p_finnhub.calls == 1 and p_yahoo.calls == 1
 
 
+def test_sentiment_scores_bullish_neutral_bearish():
+    from app.services.content.sentiment import label_for, sentiment_for, score_text
+
+    bull = sentiment_for("Nvidia beats estimates as data center revenue surges to a record high", None)
+    assert bull["label"] == "利多" and bull["score"] > 0
+
+    bear = sentiment_for("Nvidia plunges after downgrade and antitrust probe", None)
+    assert bear["label"] == "利空" and bear["score"] < 0
+
+    flat = sentiment_for("Nvidia to present at a conference next week", None)
+    assert flat == {"label": "中性", "score": 0.0}
+
+    mixed = sentiment_for("Nvidia beats on revenue but cuts guidance", None)
+    assert mixed["label"] == "中性"
+
+    assert score_text(None, "") == 0.0
+    assert label_for(0.5) == "利多" and label_for(-0.5) == "利空" and label_for(0.1) == "中性"
+
+
+def test_filter_news_items_drops_option_contract_pages():
+    now = datetime.now(timezone.utc)
+    items = [
+        NewsItem(id="opt", title="SPMO Jan 2029 60.000 put (SPMO290119P00060000) Stock Price, News, Quote & History", source="Yahoo", url="https://finance.yahoo.com/quote/x", published_at=now),
+        NewsItem(id="ok", title="Invesco SPMO tops peer momentum ETFs", source="Bloomberg", url="https://bloomberg.com/x", published_at=now),
+    ]
+    kept = filter_news_items(items)
+    assert [i.id for i in kept] == ["ok"]
+
+
+async def test_news_block_attaches_sentiment(settings):
+    now = datetime.now(timezone.utc)
+    from datetime import timedelta
+
+    provider = _StubNewsProvider(
+        "yahoo",
+        items=[
+            NewsItem(id="good", title="Nvidia beats estimates, shares surge", source="Reuters", url="https://x.com/g", published_at=now - timedelta(minutes=2)),
+            NewsItem(id="bad", title="Nvidia plunges on downgrade", source="Reuters", url="https://x.com/b", published_at=now - timedelta(minutes=3)),
+        ],
+    )
+    from app.cache import InMemoryCache
+    from app.services.content import ContentService
+
+    svc = ContentService(settings, InMemoryCache(), us_news_providers=[provider], us_community_providers=[], cn_community_providers=[])
+    block = await svc.news_block("US:NVDA", "US", "NVDA")
+    moods = {i["id"].split(":")[-1]: i["sentiment"] for i in block["items"]}
+    assert moods["good"]["label"] == "利多"
+    assert moods["bad"]["label"] == "利空"
+
+
+def test_time_key_handles_mixed_iso_formats():
+    from app.services.content.content_service import _time_key
+
+    a = NewsItem(id="a", title="A", source="x", published_at="2026-12-23T23:58:24Z")  # noqa: E501
+    b = NewsItem(id="b", title="B", source="x", published_at="2026-12-23T23:58:24+00:00")
+    c = NewsItem(id="c", title="C", source="x", published_at="2026-12-20T00:00:00+00:00")
+    d = NewsItem(id="d", title="D", source="x", published_at=None)
+    assert _time_key(a) == _time_key(b) > _time_key(c) > _time_key(d)
+
+
+async def test_news_block_drops_stale_items_and_sorts_by_time(settings):
+    now = datetime.now(timezone.utc)
+    from datetime import timedelta
+
+    provider = _StubNewsProvider(
+        "yahoo",
+        items=[
+            NewsItem(id="old", title="Story from 2019", source="Old", url="https://x.com/old", published_at=now - timedelta(days=900)),
+            NewsItem(id="mid", title="Two weeks ago", source="Mid", url="https://x.com/mid", published_at=now - timedelta(days=13)),
+            NewsItem(id="fresh", title="Fresh story", source="Fresh", url="https://x.com/fresh", published_at=now - timedelta(minutes=3)),
+        ],
+    )
+    from app.cache import InMemoryCache
+    from app.services.content import ContentService
+
+    svc = ContentService(settings, InMemoryCache(), us_news_providers=[provider], us_community_providers=[], cn_community_providers=[])
+    block = await svc.news_block("US:NVDA", "US", "NVDA")
+    assert [i["id"].split(":")[-1] for i in block["items"]] == ["fresh", "mid"]
+
+
 async def test_news_block_partial_and_total_failure(settings):
     ok = _StubNewsProvider(
         "yahoo",
@@ -220,3 +301,69 @@ async def test_news_block_partial_and_total_failure(settings):
 
     content3 = ContentService(settings, InMemoryCache())
     assert (await content3.news_block("US:NVDA", "US", "NVDA"))["reason"] == "not_configured"
+
+GOOGLE_NEWS_RSS = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <title>"NVDA" stock - Google News</title>
+  <item>
+    <title>Nvidia's next leg higher - Reuters</title>
+    <link>https://news.google.com/rss/articles/CBMi111</link>
+    <guid isPermaLink="false">CBMi111</guid>
+    <pubDate>Wed, 24 Dec 2026 00:30:00 GMT</pubDate>
+    <source url="https://www.reuters.com">Reuters</source>
+  </item>
+  <item>
+    <title>Why Nvidia bears are wrong - Barron&#39;s</title>
+    <link>https://news.google.com/rss/articles/CBMi222</link>
+    <guid isPermaLink="false">CBMi222</guid>
+    <pubDate>Wed, 23 Dec 2026 22:00:00 GMT</pubDate>
+  </item>
+  <item>
+    <title>Old Nvidia story - CNBC</title>
+    <link>https://news.google.com/rss/articles/CBMi333</link>
+    <guid isPermaLink="false">CBMi333</guid>
+    <pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate>
+    <source url="https://www.cnbc.com">CNBC</source>
+  </item>
+</channel></rss>"""
+
+
+def test_parse_google_news_rss_extracts_source_and_drops_old():
+    now = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+    items = parse_google_news_rss(GOOGLE_NEWS_RSS, symbol="NVDA", now=now, max_age_days=14)
+    assert [i.title for i in items] == ["Nvidia's next leg higher", "Why Nvidia bears are wrong"]
+    assert [i.source for i in items] == ["Reuters", "Barron's"]
+    assert items[0].id.startswith("gnews:") and items[0].kind == "news"
+    assert items[0].url == "https://news.google.com/rss/articles/CBMi111"
+    assert items[0].published_at == datetime(2026, 12, 24, 0, 30, tzinfo=timezone.utc)
+    # 同一批里 id 唯一
+    assert len({i.id for i in items}) == 2
+
+
+def test_parse_google_news_rss_drops_autogenerated_option_pages():
+    rss = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <item>
+    <title>VOO Dec 2026 630.000 call (VOO261224C00630000) stock price, news, quote and history - Yahoo Finance UK</title>
+    <link>https://news.google.com/rss/articles/CBMiAAA</link>
+    <guid>CBMiAAA</guid>
+    <pubDate>Wed, 23 Dec 2026 18:12:00 GMT</pubDate>
+  </item>
+  <item>
+    <title>Vanguard S&amp;P 500 ETF flows hit record - Bloomberg</title>
+    <link>https://news.google.com/rss/articles/CBMiBBB</link>
+    <guid>CBMiBBB</guid>
+    <pubDate>Wed, 23 Dec 2026 17:00:00 GMT</pubDate>
+  </item>
+</channel></rss>"""
+    now = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+    items = parse_google_news_rss(rss, symbol="VOO", now=now, max_age_days=14)
+    assert [i.title for i in items] == ["Vanguard S&P 500 ETF flows hit record"]
+    assert items[0].source == "Bloomberg"
+
+
+def test_parse_google_news_rss_bad_xml_raises():
+    import pytest as _pytest
+
+    with _pytest.raises(ContentError):
+        parse_google_news_rss("<rss><channel>", symbol="NVDA")

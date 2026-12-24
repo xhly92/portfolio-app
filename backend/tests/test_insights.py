@@ -290,7 +290,7 @@ async def test_feed_when_no_content_configured(client):
     body = r.json()
     assert body["scope"] == f"portfolio:{pid}"
     kinds = {i["kind"] for i in body["items"]}
-    # 无 key 时新闻/评级为空；美股分红走免 key 的 Yahoo 兜底；社区讨论源（Reddit/HN/股吧）免 key 也可用
+    # 无 key 时新闻/评级为空；美股分红走免 key 的 Yahoo 兜底；社区讨论源（雪球/HN/股吧）免 key 也可用
     assert "warning" in kinds and kinds <= {"warning", "dividend", "community"}
 
     r = await client.get("/api/v1/assets/US:NVDA/insights", headers=AUTH)

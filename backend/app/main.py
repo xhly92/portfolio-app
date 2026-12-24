@@ -22,14 +22,17 @@ from .scheduler import SchedulerManager
 from .services.ai_service import AiDiagnosisService
 from .services.market_service import MarketService
 from .services.content import (
+    BlueskyCommunityProvider,
     ContentService,
     EastmoneyContentProvider,
     FinnhubContentProvider,
+    GoogleNewsProvider,
     GubaCommunityProvider,
     HackerNewsCommunityProvider,
-    RedditCommunityProvider,
     SeekingAlphaNewsProvider,
+    StockTwitsCommunityProvider,
     Translator,
+    XueqiuCommunityProvider,
     YahooContentProvider,
 )
 from .services.providers import (
@@ -116,10 +119,13 @@ def create_app(
         )
         us_news_providers = [finnhub_content]
         if settings.content_extra_news_enabled:
-            us_news_providers += [yahoo_content, SeekingAlphaNewsProvider(http)]
-        # 社区讨论源：美股 = Reddit(PullPush) + Hacker News + 东方财富美股吧；A 股 = 东方财富股吧
+            us_news_providers += [yahoo_content, SeekingAlphaNewsProvider(http), GoogleNewsProvider(http)]
+        # 社区讨论源：美股 = Bluesky(英文散户) + 雪球(中文) + [StockTwits +] Hacker News + 东方财富美股吧；A 股 = 东方财富股吧
         guba_community = GubaCommunityProvider(http)
-        us_community_providers = [RedditCommunityProvider(http), HackerNewsCommunityProvider(http), guba_community]
+        us_community_providers = [BlueskyCommunityProvider(http), XueqiuCommunityProvider(http)]
+        if settings.content_stocktwits_enabled:
+            us_community_providers.append(StockTwitsCommunityProvider(http))
+        us_community_providers += [HackerNewsCommunityProvider(http), guba_community]
         cn_community_providers = [guba_community]
         content = content_service or ContentService(
             settings,

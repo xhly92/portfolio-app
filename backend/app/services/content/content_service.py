@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
@@ -28,15 +29,55 @@ from .base import (
 from .eastmoney_content import EastmoneyContentProvider
 from .finnhub_content import FinnhubContentProvider
 from .seeking_alpha import is_paywalled_url
+from .sentiment import sentiment_for
 from .translator import Translator
 from .yahoo_content import YahooContentProvider
 
 LEVEL_ORDER = {"red": 0, "yellow": 1, "info": 2}
+# 聚合源里的自动生成页噪声：Yahoo 的期权合约页（"SPMO Jan 2029 60.000 put (SPMO290119P00060000) stock price..."）等
+_NOISE_TITLE_RE = re.compile(
+    r"(?i)(stock price,?\s*news,?\s*quote|options?\s+chain|\b\d{3}\.\d{3}\s+(?:call|put)\b|"
+    r"\b\d{2,4}\.\d{3}\s+(?:call|put)\b)"
+)
 ACTION_TEXT = {"up": "上调", "down": "下调", "init": "首次覆盖", "reiterate": "重申", "maintain": "维持", "change": "调整"}
 
 
 def _unavailable(reason: str) -> dict:
     return {"available": False, "reason": reason}
+
+
+def _published_at(value: object) -> datetime | None:
+    """把 published_at 解析成 UTC datetime（容忍 `Z` / 带偏移 / 纯日期三种写法）。"""
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _time_key(item: NewsItem | dict) -> datetime:
+    """排序键：按真实时间倒序，缺时间的排到最后（而不是按字符串比 ISO 文本）。"""
+    value = item.get("published_at") if isinstance(item, dict) else item.published_at
+    return _published_at(value) or datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _drop_stale(items: list[NewsItem], max_age_days: int, now: datetime) -> list[NewsItem]:
+    """统一时效过滤：超过 max_age_days 的一律丢掉（无时间戳的保留，由调用方排序置底）。"""
+    if max_age_days <= 0:
+        return items
+    cutoff = now - timedelta(days=max_age_days)
+    kept: list[NewsItem] = []
+    for it in items:
+        published = _published_at(it.published_at)
+        if published is not None and published < cutoff:
+            continue
+        kept.append(it)
+    return kept
 
 
 def _dumps(obj) -> str:
@@ -64,6 +105,9 @@ def filter_news_items(items: list[NewsItem]) -> list[NewsItem]:
     seen_title: set[str] = set()
     for it in items:
         if is_paywalled_url(it.url):
+            continue
+        if it.kind != "community" and _NOISE_TITLE_RE.search(it.title or ""):
+            # 期权合约页 / Yahoo 自动生成页，不是新闻
             continue
         ukey = _url_key(it.url)
         if ukey:
@@ -224,18 +268,18 @@ class ContentService:
                     raise first_err
                 raise ContentError(REASON_UPSTREAM_ERROR, "news: all providers failed")
 
-            # 先按时间倒序，再过滤付费墙 / 去重 / 截断，最后中文化
-            merged.sort(
-                key=lambda i: i.published_at or datetime.min.replace(tzinfo=timezone.utc),
-                reverse=True,
-            )
-            items = filter_news_items(merged)
+            # 先按时间倒序，再过滤付费墙 / 时效 / 去重 / 截断，最后中文化
+            merged.sort(key=_time_key, reverse=True)
+            items = _drop_stale(merged, self.settings.content_news_max_age_days, datetime.now(timezone.utc))
+            items = filter_news_items(items)
             items = items[: self.settings.content_max_news_per_symbol]
+            # 情绪在翻译前算（词表是英文），按 id 挂到序列化结果上
+            moods = {i.id: sentiment_for(i.title, i.summary) for i in items}
             items = await self._localize_news(items)
             return {
                 "available": True,
                 "source": "+".join(used),
-                "items": [{**i.to_dict(), "symbol_key": symbol_key} for i in items],
+                "items": [{**i.to_dict(), "symbol_key": symbol_key, "sentiment": moods.get(i.id)} for i in items],
             }
 
         return await self._cached(f"nw:news:{symbol_key}", self.settings.content_news_ttl_seconds, load)
@@ -276,11 +320,9 @@ class ContentService:
                     raise first_err
                 raise ContentError(REASON_UPSTREAM_ERROR, "community: all providers failed")
 
-            merged.sort(
-                key=lambda i: i.published_at or datetime.min.replace(tzinfo=timezone.utc),
-                reverse=True,
-            )
-            items = filter_news_items(merged)
+            merged.sort(key=_time_key, reverse=True)
+            items = _drop_stale(merged, self.settings.content_community_max_age_days, datetime.now(timezone.utc))
+            items = filter_news_items(items)
             items = items[: self.settings.content_max_community_posts_per_symbol]
             items = await self._localize_news(items)
             return {
@@ -486,6 +528,7 @@ class ContentService:
                                     "url": it.get("url"),
                                     "published_at": it.get("published_at"),
                                     "symbol_key": sk,
+                                    "sentiment": it.get("sentiment"),
                                 }
                             )
                     if community_per_symbol > 0 and community.get("available"):
@@ -541,7 +584,7 @@ class ContentService:
                     else:
                         items.append(it)
             if community_feed_cap > 0 and community_pool:
-                community_pool.sort(key=lambda it: str(it.get("published_at") or ""), reverse=True)
+                community_pool.sort(key=_time_key, reverse=True)
                 items.extend(community_pool[:community_feed_cap])
 
         # 排序：warning 按级别置顶；其余按 published_at 倒序
@@ -553,7 +596,7 @@ class ContentService:
         warnings = [it for it in items if it["kind"] == "warning"]
         warnings.sort(key=lambda it: (LEVEL_ORDER.get(it.get("level") or "", 9), it.get("title") or ""))
         dated = [it for it in items if it["kind"] != "warning"]
-        dated.sort(key=lambda it: str(it.get("published_at") or ""), reverse=True)
+        dated.sort(key=_time_key, reverse=True)
         merged = warnings + dated
 
         page = merged[offset : offset + limit]

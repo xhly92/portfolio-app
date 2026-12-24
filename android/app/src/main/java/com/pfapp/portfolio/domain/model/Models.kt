@@ -387,6 +387,8 @@ data class FeedItem(
     val publishedAt: Instant?,
     val symbolKey: String?,
     val level: String?,
+    /** 新闻情绪标签：利多 / 中性 / 利空（后端本地词表自算，社区/分红等为空） */
+    val sentiment: String? = null,
 )
 
 data class Feed(

@@ -1,7 +1,7 @@
 # AGENTS.md — 给 AI 协作者的入口
 
 本仓库是「跨市场投资组合管理 App（A 股 + 美股）」的代码仓。**先读本文件，再按 §5 的索引去读对应文档。**
-**工程统一位于 `D:\Project\Test1`（2026-12-21 从 C 盘迁移，此后所有代码/构建只写 D 盘，禁止再改 C 盘代码）。** 当前后端 v2.4.0（`backend/`，Python FastAPI，116 个 pytest 通过；已部署 GCP `/opt/portfolio/portfolio-app`，**v2.4.0 待部署**；v2.4.0 落地 AI 诊断：`ai_reports` 表 + `GET/POST /api/v1/ai-diagnosis`，默认智谱免费模型 `glm-4.5-flash`，Key 仅放服务端 `.env`；社区讨论源：美股 Reddit（Arctic Shift）/ Hacker News / 东方财富美股吧，A 股东方财富股吧，动态流可返回 80+ 条社区帖）；Android 客户端 v1.22.0（`android/`，Kotlin 2.0 + Compose + Hilt + Retrofit + Room，versionCode 44，已支持深色模式；v1.22.0「AI 诊断」页（七维体检报告、不限次数），新增 `AiDiagnosisApi` 75s 读超时与 `AiDiagnosisViewModel`），本机 Windows 编译通过、39 个 JVM 单测全绿，产物 `dist/app-debug.apk`。
+**工程统一位于 `D:\Project\Test1`（2026-12-21 从 C 盘迁移，此后所有代码/构建只写 D 盘，禁止再改 C 盘代码）。** 当前后端 v2.7.1（`backend/`，Python FastAPI，143 个 pytest 通过；已部署 GCP `/opt/portfolio/portfolio-app`，**v2.6.0 待部署**；v2.4.0 落地 AI 诊断：`ai_reports` 表 + `GET/POST /api/v1/ai-diagnosis`，默认智谱免费模型 `glm-4.5-flash`，Key 仅放服务端 `.env`；社区讨论源：美股 **雪球（中文美股讨论，主源）** + [StockTwits（散户情绪，`CONTENT_STOCKTWITS_ENABLED=1` 才装）] + Hacker News + 东方财富美股吧，A 股东方财富股吧；Reddit 已弃用（官方 403/429、PullPush 废弃、Arctic Shift 归档滞后约 6 天），动态流单只标的可返回 60 条社区帖）；Android 客户端 v1.22.0（`android/`，Kotlin 2.0 + Compose + Hilt + Retrofit + Room，versionCode 44，已支持深色模式；v1.22.0「AI 诊断」页（七维体检报告、不限次数），新增 `AiDiagnosisApi` 75s 读超时与 `AiDiagnosisViewModel`），本机 Windows 编译通过、39 个 JVM 单测全绿，产物 `dist/app-debug.apk`。
 
 ## 1. 30 秒了解
 
@@ -9,14 +9,14 @@
 - **不做什么（用户已明确拍板，别自作主张加回来）**：单只债券模型、把今日盈亏跨市场合并成一个数；AI 诊断（`ai_reports` 表 + `/api/v1/ai-diagnosis`）已于 v2.4.0 按 `docs/11` 落地，但**不做** SSE 流式、不做 BYOK、不做多轮对话。
 - **技术栈**：Python 3.12 / FastAPI / SQLAlchemy 2.0 async / SQLite（本地默认）或 PostgreSQL 16（生产）/ Redis（可选，默认进程内 TTL 缓存）/ APScheduler（进程内）/ httpx / pytest。
 - **外部数据源（只有后端能访问）**：腾讯行情 `qt.gtimg.cn`（A 股 + 美股批量报价，唯一主源）、腾讯 SmartBox `smartbox.gtimg.cn`（搜索联想）、Frankfurter `api.frankfurter.dev`（USD/CNY 日频汇率 + 历史区间汇率）、东方财富 `push2his/push2.eastmoney.com`（收益走势用日 K/分时历史）、东方财富公告/研报/分红/个股新闻搜索（A 股资讯）、Finnhub（可选，美股兜底 + 美股新闻/评级/财报日，需 `FINNHUB_API_KEY`）、Yahoo Finance RSS/Chart（美股新闻 + 分红兜底）、Seeking Alpha Breaking News RSS（免费快讯；`/article/` 分析文章可能有付费墙，已全站过滤）。
-- **状态**：后端 v2.4.0，114 个 pytest 全绿，真实行情端到端跑通；AI 诊断默认智谱免费模型 `glm-4.5-flash`（Prompt `ai-diag-v4` 七维体检（总资产口径含现金/其他资产/负债，不向用户索要输入），默认不限次数 `AI_DAILY_LIMIT=0`）（服务端 `.env` 的 `LLM_API_KEY`，未配置则 App 显示「AI 诊断未开启」）。`docs/openapi.json` 为最新契约。
+- **状态**：后端 v2.7.0，143 个 pytest 全绿，真实行情端到端跑通；社区源弃用 Reddit（三条免 OAuth 路全废、Arctic Shift 归档滞后 6 天），美股改为 **Bluesky**（`api.bsky.app/xrpc/app.bsky.feed.searchPosts`，免 key、机房 IP 可直连、秒级新帖）+ 雪球 `/query/v1/symbol/search/status`（匿名 cookie、中文、单标的 20 条、900s 缓存）+ StockTwits `symbol/{sym}.json`（`cursor.max` 翻页、Bullish/Bearish 聚合情绪，Cloudflare 拦截故默认关闭，`CONTENT_STOCKTWITS_ENABLED` 可开）；Finnhub `news-sentiment`/`social-sentiment` 属付费档（403），情绪从讨论流标签自算；**GCP 香港服务器实测**：StockTwits 被 Cloudflare 拦、雪球回 `Seek IP Blacklisted`（拉黑机房 IP），服务器侧社区 = 东财股吧（3 页）+ Hacker News，雪球只在国内出口有效（失败后 600s 冷却）；AI 诊断默认智谱免费模型 `glm-4.5-flash`（Prompt `ai-diag-v4` 七维体检（总资产口径含现金/其他资产/负债，不向用户索要输入），默认不限次数 `AI_DAILY_LIMIT=0`）（服务端 `.env` 的 `LLM_API_KEY`，未配置则 App 显示「AI 诊断未开启」）。`docs/openapi.json` 为最新契约。
 - **Android 端状态**：v1.0.0 代码完成（42 个 Kotlin 主源文件 ≈5800 行 + 3 个测试类），`:app:assembleDebug` 成功、`:app:testDebugUnitTest` 26/26 通过；包名 `com.pfapp.portfolio`，应用名「我的组合」，minSdk 26 / compileSdk & targetSdk 35 / jvmTarget 17；尚未做真机 UI 手测。
 
 ## 2. 常用命令（都在 `backend/` 下执行）
 
 ```bash
 pip install -r requirements.txt                                  # 依赖
-pytest -q                                                        # 114 个测试，不触网（假 provider / 假 LLM），约 2s
+pytest -q                                                        # 143 个测试，不触网（假 provider / 假 LLM），约 18s
 uvicorn app.main:app --port 8000                                 # 起服务；默认 SQLite：backend/data/portfolio.db
 API_TOKEN=demo-token uvicorn app.main:app --port 8000            # 本地演示用 token
 python scripts/demo_flow.py --base-url http://127.0.0.1:8000 --token demo-token   # 真实行情端到端（幂等）

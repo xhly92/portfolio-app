@@ -394,6 +394,14 @@ data class FeedItemOutDto(
     @SerialName("published_at") val publishedAt: String? = null,
     @SerialName("symbol_key") val symbolKey: String? = null,
     val level: String? = null,
+    val sentiment: SentimentOutDto? = null,
+)
+
+/** 新闻情绪（后端本地词表自算）：label = 利多 / 中性 / 利空 */
+@Serializable
+data class SentimentOutDto(
+    val label: String? = null,
+    val score: Double? = null,
 )
 
 @Serializable

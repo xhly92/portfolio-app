@@ -382,6 +382,7 @@ fun FeedItemOutDto.toDomain(): FeedItem = FeedItem(
     publishedAt = publishedAt.instantOrNull(),
     symbolKey = symbolKey,
     level = level,
+    sentiment = sentiment?.label,
 )
 
 fun FeedOutDto.toDomain(): Feed = Feed(

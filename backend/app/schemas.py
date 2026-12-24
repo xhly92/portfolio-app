@@ -446,6 +446,11 @@ class InsightsOut(BaseModel):
     warnings: list[AlertOut] = []
 
 
+class SentimentOut(BaseModel):
+    label: str  # 利多 | 中性 | 利空
+    score: float  # -1 ~ 1
+
+
 class FeedItemOut(BaseModel):
     id: str
     kind: str  # news | community | rating | dividend | warning
@@ -456,6 +461,7 @@ class FeedItemOut(BaseModel):
     published_at: datetime | None = None
     symbol_key: str | None = None
     level: str | None = None  # warning 级别：red | yellow | info
+    sentiment: SentimentOut | None = None  # 仅新闻：本地词表自算的情绪
 
 
 class FeedOut(BaseModel):
