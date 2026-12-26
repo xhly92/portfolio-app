@@ -25,7 +25,7 @@ class ErrorMapperTest {
     fun unauthorized_hasFixedMessage() {
         val e = ErrorMapper.from(httpException(401, """{"detail":"未授权"}"""), json)
         assertEquals(AppError.Unauthorized, e)
-        assertTrue(e.userMessage().contains("Token"))
+        assertTrue(e.userMessage().contains("鉴权失败"))
     }
 
     @Test

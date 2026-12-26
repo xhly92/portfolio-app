@@ -47,21 +47,21 @@ object ObsidianType {
         letterSpacing = (-0.4).sp, fontFeatureSettings = TNUM_FEATURE,
     )
 
-    /** Hero 主金额整数部分：36sp Bold / 40sp / -0.8sp */
+    /** Hero 主金额整数部分：32sp Medium / 38sp / -1.0sp（大而细，不压视觉中心） */
     val HeroInteger = TextStyle(
-        fontFamily = Sans, fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.8).sp, fontFeatureSettings = TNUM_FEATURE,
+        fontFamily = Sans, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Medium,
+        letterSpacing = (-1.0).sp, fontFeatureSettings = TNUM_FEATURE,
     )
 
-    /** Hero 主金额小数部分：21sp Medium */
+    /** Hero 主金额小数部分：17sp Medium */
     val HeroDecimal = TextStyle(
-        fontFamily = Sans, fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium,
+        fontFamily = Sans, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium,
         fontFeatureSettings = TNUM_FEATURE,
     )
 
-    /** Hero 主金额币种符号：23sp SemiBold */
+    /** Hero 主金额币种符号：18sp Medium */
     val HeroCurrency = TextStyle(
-        fontFamily = Sans, fontSize = 23.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold,
+        fontFamily = Sans, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium,
         fontFeatureSettings = TNUM_FEATURE,
     )
 
@@ -97,16 +97,16 @@ object ObsidianType {
         fontFeatureSettings = TNUM_FEATURE,
     )
 
-    /** 三列指标 / 列表金额：14.5sp Bold + tnum */
+    /** 三列指标 / 列表金额：14sp Medium + tnum */
     val MetricValue = TextStyle(
-        fontFamily = Sans, fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold,
+        fontFamily = Sans, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium,
         fontFeatureSettings = TNUM_FEATURE,
     )
 
-    /** 对称盈亏栏金额：19sp Bold + tnum */
+    /** 对称盈亏栏金额：18sp Medium + tnum */
     val PnlAmount = TextStyle(
-        fontFamily = Sans, fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold,
-        fontFeatureSettings = TNUM_FEATURE,
+        fontFamily = Sans, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium,
+        letterSpacing = (-0.3).sp, fontFeatureSettings = TNUM_FEATURE,
     )
 
     /** 涨跌幅胶囊：11.5sp SemiBold + tnum */
@@ -115,9 +115,9 @@ object ObsidianType {
         fontFeatureSettings = TNUM_FEATURE,
     )
 
-    /** 列表主数字（持仓市值等）：15.5sp Bold + tnum */
+    /** 列表主数字（持仓市值等）：15.5sp Medium + tnum */
     val RowValue = TextStyle(
-        fontFamily = Sans, fontSize = 15.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold,
+        fontFamily = Sans, fontSize = 15.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium,
         fontFeatureSettings = TNUM_FEATURE,
     )
 }

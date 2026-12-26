@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,11 +19,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,6 +37,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +59,7 @@ import com.pfapp.portfolio.core.ui.theme.BannerCacheText
 import com.pfapp.portfolio.core.ui.theme.CardBorder
 import com.pfapp.portfolio.core.ui.theme.ChipDark
 import com.pfapp.portfolio.core.ui.theme.ChipLightBg
+import com.pfapp.portfolio.core.ui.theme.DividerColor
 import com.pfapp.portfolio.core.ui.theme.ErrorBg
 import com.pfapp.portfolio.core.ui.theme.ErrorRed
 import com.pfapp.portfolio.core.ui.theme.LocalAppColors
@@ -118,22 +126,21 @@ fun PnLText(
 }
 
 /**
- * 盘中同步中 / 休市中 胶囊（v1.19.0 白底版）：
- * 盘中 = 绿点 + 淡绿底 + 淡绿描边 + 深绿文字；
- * 休市 = 浅灰底 + 极淡描边 + 灰字 + 灰点。
+ * 盘中同步中 / 休市中 胶囊（轻盈玻璃 v2）：
+ * 盘中 = 淡绿底（10%）+ 淡绿描边（22%）+ 绿字 + 绿点；休市 = 白色 45% 玻璃 + 灰字 + 灰点。
  */
 @Composable
 fun StatusChip(isOpen: Boolean, onDark: Boolean = true, modifier: Modifier = Modifier) {
     val colors = LocalAppColors.current
-    val bg = if (isOpen) colors.liveDot.copy(alpha = 0.12f) else colors.chipLightBg
-    val border = if (isOpen) colors.liveDot.copy(alpha = 0.26f) else colors.cardBorder
-    val textColor = if (isOpen) colors.textPrimary else colors.textSecondary
+    val bg = if (isOpen) colors.liveDot.copy(alpha = 0.10f) else colors.surface.copy(alpha = 0.45f)
+    val border = if (isOpen) colors.liveDot.copy(alpha = 0.22f) else colors.cardBorder
+    val textColor = if (isOpen) colors.liveDot else colors.textSecondary
     val dotColor = if (isOpen) colors.liveDot else colors.textTertiary
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(999.dp))
+            .border(0.5.dp, border, RoundedCornerShape(999.dp))
             .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -144,8 +151,9 @@ fun StatusChip(isOpen: Boolean, onDark: Boolean = true, modifier: Modifier = Mod
 }
 
 /**
- * 胶囊筛选条里的一枚（v1.19.0 白底 Coolapk 风格）：
- * 选中 = 墨黑胶囊 #111827 + 白字 SemiBold；未选中 = 浅灰底 #F3F4F6 + 灰字（强调绿只留给主按钮和 Dock 选中态）。
+ * 胶囊筛选条里的一枚（轻盈玻璃 v2）：
+ * 选中 = 白色 94% 磨砂胶囊 + 深色字 SemiBold + 很轻的一层环境投影；
+ * 未选中 = 白色 34% 玻璃 + 灰字。取消墨黑实心胶囊，视觉重量交回给文字。
  */
 @Composable
 fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -155,27 +163,44 @@ fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
         modifier = modifier
             .clip(shape)
             .background(
-                brush = if (selected) SolidColor(colors.chipDark) else SolidColor(colors.chipLightBg),
+                brush = SolidColor(colors.surface.copy(alpha = if (selected) 0.94f else 0.34f)),
                 shape = shape,
             )
+            .then(
+                if (selected) {
+                    Modifier.shadow(
+                        elevation = 3.dp,
+                        shape = shape,
+                        clip = false,
+                        ambientColor = Color(0x0A17233A),
+                        spotColor = Color(0x0D17233A),
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .glassEdge(cornerRadius = 999.dp, strength = 0.55f)
-            .border(1.dp, Color.Transparent, shape)
+            .border(
+                width = 0.5.dp,
+                color = if (selected) Color.White else Color.White.copy(alpha = 0.7f),
+                shape = shape,
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            color = if (selected) colors.onChipDark else colors.textSecondary,
+            color = if (selected) colors.textPrimary else colors.textSecondary,
             fontSize = 12.5.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
-/** 分段切换（浅灰底 + 选中深色胶囊） */
+/** 分段切换（白色玻璃底 + 选中白色磨砂胶囊） */
 @Composable
 fun SegmentedTabs(
     options: List<String>,
@@ -188,10 +213,11 @@ fun SegmentedTabs(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(50))
-            .background(colors.chipLightBg)
+            .background(colors.surface.copy(alpha = 0.34f))
             .glassEdge(cornerRadius = 999.dp, strength = 0.45f)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .border(0.5.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(50))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         options.forEachIndexed { index, label ->
             val selected = index == selectedIndex
@@ -199,16 +225,29 @@ fun SegmentedTabs(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(50))
-                    .background(if (selected) colors.chipDark else Color.Transparent)
+                    .then(
+                        if (selected) {
+                            Modifier.shadow(
+                                elevation = 2.dp,
+                                shape = RoundedCornerShape(50),
+                                clip = false,
+                                ambientColor = Color(0x0817233A),
+                                spotColor = Color(0x0D17233A),
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .background(if (selected) colors.surface.copy(alpha = 0.94f) else Color.Transparent)
                     .clickable { onSelect(index) }
                     .padding(vertical = 7.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
-                    color = if (selected) colors.onChipDark else colors.textSecondary,
+                    color = if (selected) colors.textPrimary else colors.textSecondary,
                     fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                 )
             }
@@ -396,3 +435,266 @@ fun formatClock(millis: Long): String = SimpleDateFormat("HH:mm", Locale.getDefa
 
 /** 深色卡片上的浅色小字颜色（供 hero 卡使用） */
 val HeroMuted: Color @Composable @ReadOnlyComposable get() = LocalAppColors.current.textOnDarkMuted
+
+// ---------------------------------------------------------------------------------------------
+// 设置页行式组件（v1.21.0）：左侧 14sp 标签 + 右侧紧凑控件 / ›，整行可点，卡片内不再放大按钮
+// ---------------------------------------------------------------------------------------------
+
+/** 设置行：左侧标签 + 右侧任意控件，高 44dp */
+@Composable
+fun SettingRow(
+    label: String,
+    modifier: Modifier = Modifier,
+    trailing: @Composable () -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(44.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 14.sp, color = TextPrimary, maxLines = 1)
+        Spacer(Modifier.weight(1f))
+        trailing()
+    }
+}
+
+/** 设置只读行：标签 + 右侧数值（版本号、服务器地址这类），值过长自动换行并右对齐 */
+@Composable
+fun SettingValueRow(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = TextSecondary,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 14.sp, color = TextPrimary, maxLines = 1)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = valueColor,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/**
+ * 设置入口行：标题 +（可选）副标题 +（可选）右侧状态文字与圆点 + ›；点整行触发 [onClick]。
+ * [busy] 时右侧显示一个小进度圈，同时不可点。
+ */
+@Composable
+fun SettingActionRow(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    meta: String? = null,
+    metaColor: Color = TextSecondary,
+    metaDot: Color? = null,
+    busy: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
+    val clickable = onClick != null && !busy
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .then(if (clickable) Modifier.clickable(onClick = onClick!!) else Modifier)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 14.sp, color = TextPrimary)
+            if (subtitle != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, fontSize = 11.5.sp, lineHeight = 15.sp, color = TextSecondary)
+            }
+        }
+        if (meta != null) {
+            if (metaDot != null) {
+                Box(
+                    Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(metaDot),
+                )
+                Spacer(Modifier.width(5.dp))
+            }
+            Text(meta, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = metaColor, maxLines = 1)
+            Spacer(Modifier.width(6.dp))
+        }
+        if (busy) {
+            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = TextTertiary)
+        } else if (onClick != null) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = TextTertiary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/** 卡片内的紧凑指标行：12sp 标签 + 12sp 右对齐数值（备份概况这类，替代 4 条 14sp InfoRow） */
+@Composable
+fun SettingStatRow(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = TextPrimary,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 12.sp, color = TextSecondary, maxLines = 1)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = value,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            fontWeight = FontWeight.Medium,
+            color = valueColor,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** 卡片底部说明：11sp tertiary，每张卡最多一句 */
+@Composable
+fun SettingFootnote(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        fontSize = 11.sp,
+        lineHeight = 16.sp,
+        color = TextTertiary,
+    )
+}
+
+/** 卡片内行间分隔线（0.5dp） */
+@Composable
+fun SettingDivider(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(0.5.dp)
+            .background(DividerColor),
+    )
+}
+
+/**
+ * 全局统一的提示条宿主（替代裸 [SnackbarHost]）。
+ *
+ * Material3 默认 Snackbar 用 inverseSurface 上色，深色模式会变成一整块浅白底，
+ * 在深色页面上很刺眼、叠上底部悬浮导航栏后还看不清字。这里改用应用自己的 token：
+ * 卡片底色 + 正文色 + 14dp 圆角 + 细描边，并按 [bottomInset] 抬到悬浮 Dock 之上。
+ */
+@Composable
+fun AppSnackbarHost(
+    hostState: SnackbarHostState,
+    modifier: Modifier = Modifier,
+    bottomInset: Dp = 20.dp,
+) {
+    val colors = LocalAppColors.current
+    SnackbarHost(
+        hostState = hostState,
+        modifier = modifier.padding(start = 16.dp, end = 16.dp, bottom = bottomInset),
+    ) { data ->
+        Snackbar(
+            snackbarData = data,
+            containerColor = if (colors.isDark) colors.chipLightBg else colors.surface,
+            contentColor = colors.textPrimary,
+            actionColor = colors.textPrimary,
+            dismissActionContentColor = colors.textSecondary,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    width = 1.dp,
+                    color = if (colors.isDark) colors.cardBorder else colors.dividerColor,
+                    shape = RoundedCornerShape(14.dp),
+                ),
+        )
+    }
+}
+
+/**
+ * 紧凑分段控件：给设置行右侧用，高 30dp、12sp，宽度随内容；
+ * 选中片走主题 chipSelected 色（深色模式不会出现白底白字）。
+ */
+@Composable
+fun CompactSegmented(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalAppColors.current
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(colors.chipLightBg)
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        options.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .then(
+                        if (selected) {
+                            Modifier.shadow(
+                                elevation = 1.dp,
+                                shape = RoundedCornerShape(50),
+                                clip = false,
+                                ambientColor = Color(0x0817233A),
+                                spotColor = Color(0x1417233A),
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .background(if (selected) colors.chipSelectedBg else Color.Transparent)
+                    .then(
+                        if (selected) {
+                            Modifier.border(0.5.dp, colors.chipSelectedBorder, RoundedCornerShape(50))
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .clickable { onSelect(index) }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    color = if (selected) colors.textPrimary else colors.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}

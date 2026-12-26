@@ -36,6 +36,10 @@ data class AppColors(
     /** 放在 [chipDark] / 品牌渐变按钮上的文字与图标颜色 */
     val onChipDark: Color,
     val chipLightBg: Color,
+    /** 选中态实心片底色（分段控件 / 小胶囊 / 方案卡）：浅色纯白，深色比卡片再亮一档 */
+    val chipSelectedBg: Color,
+    /** 选中态实心片描边 */
+    val chipSelectedBorder: Color,
     val badgeUsBg: Color,
     val badgeUsText: Color,
     val badgeCnBg: Color,
@@ -100,47 +104,57 @@ data class AppColors(
     val liveDot: Color,
     /** 底部 Dock 未选中项颜色 */
     val navInactive: Color,
+    /** Dock 选中项圆角底座（酷安式整块底） */
+    val navTabBlock: Color,
+    /** Dock 按下瞬间的按压块（比选中底座更淡） */
+    val navTabPress: Color,
 )
 
-/** 纯白 + 边缘玻璃（Coolapk 风格）浅色配色 */
+/**
+ * 轻盈玻璃 v2（Air-Glass）浅色配色：
+ * 底色 #F4F6FA + 极淡光斑（蓝 / 杏 / 淡紫），卡片 white 42%、描边只留白色边缘光，
+ * 分隔线 / 浅色胶囊统一用 7% 墨色；涨跌色降饱和（涨 #1FA971 / 跌 #E4503F）。
+ */
 val LightAppColors = AppColors(
     isDark = false,
-    pageBg = Color(0xFFFFFFFF),
+    pageBg = Color(0xFFF4F6FA),
     surface = Color(0xFFFFFFFF),
     heroStart = Color(0xFFFFFFFF),
-    heroEnd = Color(0xFFFCFDFF),
-    textPrimary = Color(0xFF111827),
+    heroEnd = Color(0xFFF7FAFF),
+    textPrimary = Color(0xFF12151A),
     textSecondary = Color(0xFF6B7280),
-    textTertiary = Color(0xFF9CA3AF),
+    textTertiary = Color(0xFFA6ADB8),
     textOnDarkMuted = Color(0xFF6B7280),
-    textDecimal = Color(0xFF111827),
-    upRed = Color(0xFFE21E47),
-    downGreen = Color(0xFF0E9F6E),
-    accentGreen = Color(0xFF111827),
+    textDecimal = Color(0xFF12151A),
+    upRed = Color(0xFFE4503F),
+    downGreen = Color(0xFF1FA971),
+    accentGreen = Color(0xFF12151A),
     chipDark = Color(0xFF111827),
     onChipDark = Color(0xFFFFFFFF),
-    chipLightBg = Color(0xFFF3F4F6),
-    badgeUsBg = Color(0xFFF3F4F6),
+    chipLightBg = Color(0x1212151A),
+    chipSelectedBg = Color(0xFFFFFFFF),
+    chipSelectedBorder = Color(0x2E12151A),
+    badgeUsBg = Color(0x1412151A),
     badgeUsText = Color(0xFF4B5563),
-    badgeCnBg = Color(0xFFF3F4F6),
+    badgeCnBg = Color(0x1412151A),
     badgeCnText = Color(0xFF4B5563),
-    badgeEtfBg = Color(0xFFF3F4F6),
+    badgeEtfBg = Color(0x1412151A),
     badgeEtfText = Color(0xFF4B5563),
-    warningYellow = Color(0xFFF59E0B),
-    bannerCacheBg = Color(0xFFFFF7E6),
+    warningYellow = Color(0xFFEFAE5A),
+    bannerCacheBg = Color(0x1AF59E0B),
     bannerCacheText = Color(0xFFB45309),
     errorRed = Color(0xFFDC2626),
-    errorBg = Color(0xFFFDECEC),
-    dividerColor = Color(0xFFF0F2F5),
+    errorBg = Color(0x14F43F5E),
+    dividerColor = Color(0x1212151A),
     primaryBlue = Color(0xFF111827),
-    dividendBg = Color(0xFFF3F4F6),
+    dividendBg = Color(0x1212151A),
     dividendText = Color(0xFF4B5563),
-    iconSoftBg = Color(0xFFF3F4F6),
-    cardBorder = Color(0xFFE8EAEE),
-    cardBorderTop = Color(0xFFDDE1E7),
-    cardBorderMid = Color(0xFFE6E9EE),
+    iconSoftBg = Color(0x1212151A),
+    cardBorder = Color(0xE6FFFFFF),
+    cardBorderTop = Color(0xFFFFFFFF),
+    cardBorderMid = Color(0xF2FFFFFF),
     glowBlue = Color(0xFF111827),
-    glowAmber = Color(0xFFF59E0B),
+    glowAmber = Color(0xFFEFAE5A),
     chartColors = listOf(
         Color(0xFF2563EB),
         Color(0xFF60A5FA),
@@ -151,27 +165,30 @@ val LightAppColors = AppColors(
         Color(0xFF475569),
         Color(0xFFCBD5E1),
     ),
-    brandSky = Color(0xFF111827),
+    brandSky = Color(0xFF12151A),
     brandDeep = Color(0xFF374151),
-    glassHeroTop = Color(0xFFFFFFFF),
-    glassHeroBottom = Color(0xFFFCFDFF),
-    glassCard = Color(0xFFFFFFFF),
+    glassHeroTop = Color(0x7AFFFFFF),
+    glassHeroBottom = Color(0x5CFFFFFF),
+    glassCard = Color(0x6BFFFFFF),
     glassElevated = Color(0x0A0F172A),
-    glassDock = Color(0xFFFFFFFF),
-    navPillStart = Color(0xE6E8EAEE),
-    navPillEnd = Color(0xE0DBDFE5),
-    navPillHighlight = Color(0x99FFFFFF),
-    auroraBlue = Color(0x00FFFFFF),
-    auroraCyan = Color(0x00FFFFFF),
-    auroraIndigo = Color(0x00FFFFFF),
-    rimHighlight = Color(0xCCFFFFFF),
-    rimCyan = Color(0xFF60A5FA),
-    rimSubtle = Color(0x140F172A),
+    // 浅色悬浮底栏：纯净亮白半透明玻璃胶囊 + 浅灰选中胶囊（对齐附件录屏）
+    glassDock = Color(0xF0FFFFFF),
+    navPillStart = Color(0x140F172A),
+    navPillEnd = Color(0x100F172A),
+    navPillHighlight = Color(0x18FFFFFF),
+    auroraBlue = Color(0x59C2D7FF),
+    auroraCyan = Color(0x4DFFD2B8),
+    auroraIndigo = Color(0x40E0D8FF),
+    rimHighlight = Color(0xF2FFFFFF),
+    rimCyan = Color(0xFFA8C4F0),
+    rimSubtle = Color(0x0D12151A),
     riskBannerBg = Color(0x14F43F5E),
     riskBannerBorder = Color(0x33F43F5E),
     riskAccentBar = Color(0xFFF43F5E),
-    liveDot = Color(0xFF111827),
-    navInactive = Color(0xFF4B5563),
+    liveDot = Color(0xFF1FA971),
+    navInactive = Color(0xFF6B7280),
+    navTabBlock = Color(0x120F172A),
+    navTabPress = Color(0x0A0F172A),
 )
 
 /** 深色模式：深灰蓝底 + 深色卡片 + 浅色文字，沿用同一套玻璃边缘与墨黑→白的强调语言 */
@@ -189,9 +206,13 @@ val DarkAppColors = AppColors(
     upRed = Color(0xFFFF4D6A),
     downGreen = Color(0xFF22C58B),
     accentGreen = Color(0xFFF3F4F6),
-    chipDark = Color(0xFFF3F4F6),
-    onChipDark = Color(0xFF111827),
+    // 深色模式主按钮：深蓝灰实底 + 浅色文字（原来是 #F3F4F6 近白底，整屏最亮、太刺眼）
+    chipDark = Color(0xFF333D4F),
+    onChipDark = Color(0xFFF5F7FA),
     chipLightBg = Color(0xFF1F2530),
+    // 深色模式的选中片：不能再用纯白（会白底白字），用比卡片亮一档的深蓝灰 + 半透明白描边
+    chipSelectedBg = Color(0xFF2F3A49),
+    chipSelectedBorder = Color(0x33FFFFFF),
     badgeUsBg = Color(0xFF1F2530),
     badgeUsText = Color(0xFFC3C9D4),
     badgeCnBg = Color(0xFF1F2530),
@@ -229,10 +250,10 @@ val DarkAppColors = AppColors(
     glassHeroBottom = Color(0xFF10141B),
     glassCard = Color(0xFF14181F),
     glassElevated = Color(0x14FFFFFF),
-    glassDock = Color(0xFF14181F),
-    navPillStart = Color(0xFF2A313D),
-    navPillEnd = Color(0xFF202631),
-    navPillHighlight = Color(0x33FFFFFF),
+    glassDock = Color(0xC8181B20),
+    navPillStart = Color(0x32FFFFFF),
+    navPillEnd = Color(0x20FFFFFF),
+    navPillHighlight = Color(0x40FFFFFF),
     auroraBlue = Color(0x00FFFFFF),
     auroraCyan = Color(0x00FFFFFF),
     auroraIndigo = Color(0x00FFFFFF),
@@ -242,8 +263,11 @@ val DarkAppColors = AppColors(
     riskBannerBg = Color(0x24F43F5E),
     riskBannerBorder = Color(0x55F43F5E),
     riskAccentBar = Color(0xFFFB7185),
-    liveDot = Color(0xFFF3F4F6),
-    navInactive = Color(0xFF9CA3AF),
+    liveDot = Color(0xFF22C58B),
+    navInactive = Color(0x99FFFFFF),
+    // 选中底座：用于兼容或静态态，主选中指示器走 navPillStart/End 滑动胶囊
+    navTabBlock = Color(0x26FFFFFF),
+    navTabPress = Color(0x16FFFFFF),
 )
 
 val LocalAppColors = staticCompositionLocalOf { LightAppColors }
@@ -265,6 +289,8 @@ val AccentGreen: Color @Composable @ReadOnlyComposable get() = LocalAppColors.cu
 val ChipDark: Color @Composable @ReadOnlyComposable get() = LocalAppColors.current.chipDark
 val OnChipDark: Color @Composable @ReadOnlyComposable get() = LocalAppColors.current.onChipDark
 val ChipLightBg: Color @Composable @ReadOnlyComposable get() = LocalAppColors.current.chipLightBg
+val ChipSelectedBg: Color @Composable @ReadOnlyComposable get() = LocalAppColors.current.chipSelectedBg
+val ChipSelectedBorder: Color @Composable @ReadOnlyComposable get() = LocalAppColors.current.chipSelectedBorder
 val BadgeUsBg: Color @Composable @ReadOnlyComposable get() = LocalAppColors.current.badgeUsBg
 val BadgeUsText: Color @Composable @ReadOnlyComposable get() = LocalAppColors.current.badgeUsText
 val BadgeCnBg: Color @Composable @ReadOnlyComposable get() = LocalAppColors.current.badgeCnBg

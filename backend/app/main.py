@@ -17,7 +17,17 @@ from .config import Settings
 from .container import Services
 from .db import build_engine, build_session_factory
 from .models import Base, User
-from .routers import ai_diagnosis, assets, family_assets, holdings, market, portfolios, translate
+from .routers import (
+    ai_diagnosis,
+    assets,
+    backup,
+    content,
+    family_assets,
+    holdings,
+    market,
+    portfolios,
+    translate,
+)
 from .scheduler import SchedulerManager
 from .services.ai_service import AiDiagnosisService
 from .services.market_service import MarketService
@@ -60,6 +70,39 @@ def _ensure_schema_upgrades(sync_conn) -> None:
             text("ALTER TABLE portfolios ADD COLUMN realized_pnl NUMERIC(18, 6) NOT NULL DEFAULT 0")
         )
 
+    if "family_asset_items" in inspector.get_table_names():
+        fam_cols = {c["name"] for c in inspector.get_columns("family_asset_items")}
+        for name, ddl in (
+            ("sub_type", "VARCHAR(16)"),
+            ("annual_rate", "NUMERIC(8, 4)"),
+            ("start_date", "DATE"),
+            ("maturity_date", "DATE"),
+            ("metal_kind", "VARCHAR(8)"),
+            ("metal_form", "VARCHAR(16)"),
+            ("grams", "NUMERIC(18, 3)"),
+            ("unit_price", "NUMERIC(18, 6)"),
+        ):
+            if name not in fam_cols:
+                sync_conn.execute(text(f"ALTER TABLE family_asset_items ADD COLUMN {name} {ddl}"))
+
+
+def _personal_tables():
+    """阶段 6：个人数据相关的表名。ENABLE_PERSONAL_API=0 时不建、不恢复这些表。"""
+    return {
+        "portfolios",
+        "holdings",
+        "daily_snapshots",
+        "family_asset_items",
+        "family_asset_snapshots",
+        "family_net_worth_daily",
+        "ai_reports",
+    }
+
+
+# 阶段 6：这些路由虽然挂在「网关 router」里，但实现依赖已删除的个人表。
+# 它们不在这里摘除（FastAPI 的 included router 是嵌套结构），而是各自挂
+# `Depends(require_personal_api)`，关闭开关时统一回 404。
+
 
 def create_app(
     settings: Settings | None = None,
@@ -81,7 +124,13 @@ def create_app(
         session_factory = build_session_factory(engine)
 
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            if settings.enable_personal_api:
+                await conn.run_sync(Base.metadata.create_all)
+            else:
+                # 阶段 6：个人表不再创建（已归档删除的不会被 create_all 又建回来）
+                skip = _personal_tables()
+                tables = [t for name, t in Base.metadata.tables.items() if name not in skip]
+                await conn.run_sync(lambda sync_conn: Base.metadata.create_all(sync_conn, tables=tables))
             await conn.run_sync(_ensure_schema_upgrades)
 
         # 单用户自用模式：启动时确保默认用户存在
@@ -186,13 +235,19 @@ def create_app(
     async def healthz() -> dict:
         return {"status": "ok"}
 
-    app.include_router(portfolios.router)
-    app.include_router(holdings.router)
+    # 无状态网关（任何模式都提供）：行情、资讯、翻译、AI 脱敏分析
     app.include_router(assets.router)
-    app.include_router(family_assets.router)
     app.include_router(ai_diagnosis.router)
     app.include_router(market.router)
     app.include_router(translate.router)
+    app.include_router(content.router)
+
+    # 兼容旧客户端的有状态个人数据接口：Local-First 之后只在 ENABLE_PERSONAL_API=1 时挂载
+    if settings.enable_personal_api:
+        app.include_router(portfolios.router)
+        app.include_router(holdings.router)
+        app.include_router(family_assets.router)
+        app.include_router(backup.router)
     return app
 
 

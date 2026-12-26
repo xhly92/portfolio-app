@@ -7,10 +7,12 @@ import com.pfapp.portfolio.core.network.AppError
 import com.pfapp.portfolio.core.network.userMessage
 import com.pfapp.portfolio.core.settings.SettingsRepository
 import com.pfapp.portfolio.domain.model.AppSettings
-import com.pfapp.portfolio.domain.model.FamilyAssetCategory
+import com.pfapp.portfolio.domain.model.FamilyAssetDraft
 import com.pfapp.portfolio.domain.model.FamilyAssetSummary
 import com.pfapp.portfolio.domain.model.FamilyAssetSnapshot
+import com.pfapp.portfolio.domain.model.Fx
 import com.pfapp.portfolio.domain.repository.FamilyAssetRepository
+import com.pfapp.portfolio.domain.repository.PortfolioRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -21,7 +23,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.math.BigDecimal
 import javax.inject.Inject
 
 data class FamilyAssetUiState(
@@ -35,6 +36,8 @@ data class FamilyAssetUiState(
     val cacheSavedAt: Long = 0L,
     val errorMessage: String? = null,
     val snapshots: List<FamilyAssetSnapshot> = emptyList(),
+    /** 汇率（读本地缓存，不额外打接口）：展示在净资产卡里的一行说明文字 */
+    val fx: Fx? = null,
 ) {
     val hasContent: Boolean get() = summary != null
 }
@@ -44,6 +47,7 @@ class FamilyAssetViewModel @Inject constructor(
     private val repository: FamilyAssetRepository,
     private val settingsRepository: SettingsRepository,
     private val dataChangeBus: DataChangeBus,
+    private val portfolioRepository: PortfolioRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(FamilyAssetUiState())
@@ -89,10 +93,11 @@ class FamilyAssetViewModel @Inject constructor(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             if (showLoading) _uiState.update { it.copy(loading = true, errorMessage = null) }
+            val fx = runCatching { portfolioRepository.cachedFx(lastSettings.currency) }.getOrNull()
             // 先读本地缓存秒显（只在还没有内容时）
             if (_uiState.value.summary == null) {
                 repoCache()?.let { cached ->
-                    _uiState.update { it.copy(summary = cached, initialized = true) }
+                    _uiState.update { it.copy(summary = cached, initialized = true, fx = fx ?: it.fx) }
                 }
             }
             try {
@@ -108,6 +113,7 @@ class FamilyAssetViewModel @Inject constructor(
                         snapshots = snaps,
                         fromCache = res.fromCache,
                         cacheSavedAt = res.savedAt,
+                        fx = fx ?: it.fx,
                     )
                 }
             } catch (e: AppError) {
@@ -141,6 +147,7 @@ class FamilyAssetViewModel @Inject constructor(
             _uiState.update { it.copy(refreshing = true) }
             try {
                 val res = repository.summary()
+                val fx = runCatching { portfolioRepository.cachedFx(lastSettings.currency) }.getOrNull()
                 _uiState.update {
                     it.copy(
                         summary = res.data,
@@ -148,6 +155,7 @@ class FamilyAssetViewModel @Inject constructor(
                         cacheSavedAt = res.savedAt,
                         errorMessage = null,
                         initialized = true,
+                        fx = fx ?: it.fx,
                     )
                 }
             } catch (e: AppError) {
@@ -159,22 +167,15 @@ class FamilyAssetViewModel @Inject constructor(
     }
 
     /** 新增（editingId == null）或整条替换一个条目；成功后静默重拉汇总 */
-    fun saveItem(
-        editingId: String?,
-        category: FamilyAssetCategory,
-        name: String,
-        amount: BigDecimal,
-        currency: String,
-        note: String?,
-    ) {
+    fun saveItem(editingId: String?, draft: FamilyAssetDraft) {
         if (_uiState.value.saving) return
         viewModelScope.launch {
             _uiState.update { it.copy(saving = true) }
             try {
                 if (editingId == null) {
-                    repository.createItem(category, name, amount, currency, note)
+                    repository.createItem(draft)
                 } else {
-                    repository.updateItem(editingId, category, name, amount, currency, note)
+                    repository.updateItem(editingId, draft)
                 }
                 _messages.trySend(if (editingId == null) "已添加" else "已保存")
                 load(showLoading = false, silent = true)

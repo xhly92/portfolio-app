@@ -507,72 +507,7 @@ class ContentService:
 
             async def _content(h: dict) -> list[dict]:
                 async with sem:
-                    sk, market, symbol = h["symbol_key"], h["market"], h["symbol"]
-                    out: list[dict] = []
-                    news, community, rating, dividends = await asyncio.gather(
-                        self.news_block(sk, market, symbol),
-                        self.community_block(sk, market, symbol),
-                        self.rating_block(sk, market, symbol),
-                        self.dividend_block(sk, market, symbol, None),
-                    )
-                    if news.get("available"):
-                        for it in news.get("items") or []:
-                            out.append(
-                                {
-                                    # 同一篇新闻可能同时关联多只持仓，feed 内 id 必须带 symbol_key 才唯一（否则客户端列表 key 冲突）
-                                    "id": f"news:{sk}:{it.get('id') or it.get('title')}",
-                                    "kind": "news",
-                                    "title": it.get("title") or "",
-                                    "summary": it.get("summary"),
-                                    "source": it.get("source"),
-                                    "url": it.get("url"),
-                                    "published_at": it.get("published_at"),
-                                    "symbol_key": sk,
-                                    "sentiment": it.get("sentiment"),
-                                }
-                            )
-                    if community_per_symbol > 0 and community.get("available"):
-                        for it in (community.get("items") or [])[:community_per_symbol]:
-                            out.append(
-                                {
-                                    "id": f"community:{sk}:{it.get('id') or it.get('title')}",
-                                    "kind": "community",
-                                    "title": it.get("title") or "",
-                                    "summary": it.get("summary"),
-                                    "source": it.get("source"),
-                                    "url": it.get("url"),
-                                    "published_at": it.get("published_at"),
-                                    "symbol_key": sk,
-                                }
-                            )
-                    if rating.get("available"):
-                        actions = (rating.get("actions") or [])[:5]
-                        for act in actions:
-                            out.append(self._rating_action_feed_item(sk, symbol, act))
-                        if not actions and rating.get("periods"):
-                            out.append(self._rating_trend_feed_item(sk, symbol, rating["periods"][0]))
-                    # 分红：最近两期除息记录（美股来自 Yahoo 兜底源，A 股来自东方财富）
-                    if dividends.get("available"):
-                        ccy = dividends.get("currency") or ("CNY" if market == "CN" else "USD")
-                        src = dividends.get("source") or "分红"
-                        for div in (dividends.get("items") or [])[:2]:
-                            ex_date = div.get("ex_date")
-                            if not ex_date:
-                                continue
-                            amount = div.get("amount") or "0"
-                            out.append(
-                                {
-                                    "id": f"dividend:{sk}:{ex_date}",
-                                    "kind": "dividend",
-                                    "title": f"{symbol} 除息 {ex_date} · 每股派息 {ccy} {amount}",
-                                    "summary": f"最近一期除息日 {ex_date}，每股派息 {amount} {ccy}；分红数据来自第三方，仅供参考。",
-                                    "source": src,
-                                    "url": None,
-                                    "published_at": f"{ex_date}T00:00:00+00:00",
-                                    "symbol_key": sk,
-                                }
-                            )
-                    return out
+                    return await self._symbol_content_items(h, community_per_symbol=community_per_symbol)
 
             chunks = await asyncio.gather(*[_content(h) for h in top])
             community_pool: list[dict] = []
@@ -605,6 +540,120 @@ class ContentService:
             "as_of": datetime.now(timezone.utc),
             "items": page,
             "has_more": len(merged) > offset + limit,
+        }
+
+    # ------------------------------------------------------------ 无状态动态流（本地化后按 symbol_key 聚合）
+    async def _symbol_content_items(self, h: dict, *, community_per_symbol: int) -> list[dict]:
+        """单个标的的 新闻 + 社区 + 评级 + 分红 流条目（不依赖任何个人持仓数据）。"""
+        sk, market, symbol = h["symbol_key"], h["market"], h["symbol"]
+        out: list[dict] = []
+        news, community, rating, dividends = await asyncio.gather(
+            self.news_block(sk, market, symbol),
+            self.community_block(sk, market, symbol),
+            self.rating_block(sk, market, symbol),
+            self.dividend_block(sk, market, symbol, None),
+        )
+        if news.get("available"):
+            for it in news.get("items") or []:
+                out.append(
+                    {
+                        # 同一篇新闻可能同时关联多只持仓，feed 内 id 必须带 symbol_key 才唯一（否则客户端列表 key 冲突）
+                        "id": f"news:{sk}:{it.get('id') or it.get('title')}",
+                        "kind": "news",
+                        "title": it.get("title") or "",
+                        "summary": it.get("summary"),
+                        "source": it.get("source"),
+                        "url": it.get("url"),
+                        "published_at": it.get("published_at"),
+                        "symbol_key": sk,
+                        "sentiment": it.get("sentiment"),
+                    }
+                )
+        if community_per_symbol > 0 and community.get("available"):
+            for it in (community.get("items") or [])[:community_per_symbol]:
+                out.append(
+                    {
+                        "id": f"community:{sk}:{it.get('id') or it.get('title')}",
+                        "kind": "community",
+                        "title": it.get("title") or "",
+                        "summary": it.get("summary"),
+                        "source": it.get("source"),
+                        "url": it.get("url"),
+                        "published_at": it.get("published_at"),
+                        "symbol_key": sk,
+                    }
+                )
+        if rating.get("available"):
+            actions = (rating.get("actions") or [])[:5]
+            for act in actions:
+                out.append(self._rating_action_feed_item(sk, symbol, act))
+            if not actions and rating.get("periods"):
+                out.append(self._rating_trend_feed_item(sk, symbol, rating["periods"][0]))
+        # 分红：最近两期除息记录（美股来自 Yahoo 兜底源，A 股来自东方财富）
+        if dividends.get("available"):
+            ccy = dividends.get("currency") or ("CNY" if market == "CN" else "USD")
+            src = dividends.get("source") or "分红"
+            for div in (dividends.get("items") or [])[:2]:
+                ex_date = div.get("ex_date")
+                if not ex_date:
+                    continue
+                amount = div.get("amount") or "0"
+                out.append(
+                    {
+                        "id": f"dividend:{sk}:{ex_date}",
+                        "kind": "dividend",
+                        "title": f"{symbol} 除息 {ex_date} · 每股派息 {ccy} {amount}",
+                        "summary": f"最近一期除息日 {ex_date}，每股派息 {amount} {ccy}；分红数据来自第三方，仅供参考。",
+                        "source": src,
+                        "url": None,
+                        "published_at": f"{ex_date}T00:00:00+00:00",
+                        "symbol_key": sk,
+                    }
+                )
+        return out
+
+    async def build_symbol_feed(
+        self,
+        symbols: list[dict],
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict:
+        """按 client 传来的 symbol_key 列表聚合动态流（服务端零个人数据）。
+
+        - 不做 health / alerts 条目（这两类由手机本地引擎生成）；
+        - 社区帖仍受 `content_max_community_feed_items` 总上限约束；
+        - 其余条目按 published_at 倒序。
+        """
+        items: list[dict] = []
+        if self.settings.content_enabled and symbols:
+            community_cap = max(0, int(self.settings.content_max_community_feed_items or 0))
+            per_symbol = max(1, min(60, community_cap // max(1, len(symbols)))) if community_cap else 0
+            sem = asyncio.Semaphore(4)
+
+            async def _one(h: dict) -> list[dict]:
+                async with sem:
+                    return await self._symbol_content_items(h, community_per_symbol=per_symbol)
+
+            chunks = await asyncio.gather(*[_one(h) for h in symbols])
+            community_pool: list[dict] = []
+            for chunk in chunks:
+                for it in chunk:
+                    if it["kind"] == "community":
+                        community_pool.append(it)
+                    else:
+                        items.append(it)
+            if community_cap > 0 and community_pool:
+                community_pool.sort(key=_time_key, reverse=True)
+                items.extend(community_pool[:community_cap])
+
+        items.sort(key=_time_key, reverse=True)
+        page = items[offset : offset + limit]
+        return {
+            "scope": "symbols",
+            "as_of": datetime.now(timezone.utc),
+            "items": page,
+            "has_more": len(items) > offset + limit,
         }
 
     def _rating_trend_feed_item(self, symbol_key: str, symbol: str, period: dict) -> dict:

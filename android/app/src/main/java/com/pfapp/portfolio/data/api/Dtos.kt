@@ -2,6 +2,7 @@ package com.pfapp.portfolio.data.api
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 // 与 docs/openapi.json 的 schema 同名；字段给默认值以容忍后端新增/省略字段。
 // 所有数值字段在 JSON 里都是字符串，这里保持 String，由 DtoMappers 统一转 BigDecimal。
@@ -435,7 +436,30 @@ data class FamilyAssetItemOutDto(
     val currency: String = "CNY",
     @SerialName("amount_cny") val amountCny: String = "0",
     val note: String? = null,
+    @SerialName("sub_type") val subType: String? = null,
+    @SerialName("annual_rate") val annualRate: String? = null,
+    @SerialName("annual_interest") val annualInterest: String? = null,
+    @SerialName("maturity_date") val maturityDate: String? = null,
+    @SerialName("days_to_maturity") val daysToMaturity: Int? = null,
+    @SerialName("start_date") val startDate: String? = null,
+    @SerialName("term_days") val termDays: Int? = null,
+    @SerialName("mature_interest") val matureInterest: String? = null,
+    @SerialName("metal_kind") val metalKind: String? = null,
+    @SerialName("metal_form") val metalForm: String? = null,
+    val grams: String? = null,
+    @SerialName("unit_price") val unitPrice: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
+)
+
+@Serializable
+data class FamilyAssetFixedStatsOutDto(
+    @SerialName("weighted_rate") val weightedRate: String? = null,
+    @SerialName("annual_interest") val annualInterest: String = "0",
+    @SerialName("due_in_90d") val dueIn90d: String = "0",
+    @SerialName("next_maturity") val nextMaturity: String? = null,
+    @SerialName("rated_amount") val ratedAmount: String = "0",
+    @SerialName("total_interest") val totalInterest: String = "0",
+    @SerialName("interest_count") val interestCount: Int = 0,
 )
 
 @Serializable
@@ -475,6 +499,7 @@ data class FamilyAssetSummaryOutDto(
     val categories: List<FamilyAssetCategoryOutDto> = emptyList(),
     val items: List<FamilyAssetItemOutDto> = emptyList(),
     val hints: FamilyAssetHintsOutDto = FamilyAssetHintsOutDto(),
+    @SerialName("fixed_stats") val fixedStats: FamilyAssetFixedStatsOutDto = FamilyAssetFixedStatsOutDto(),
 )
 
 @Serializable
@@ -484,6 +509,14 @@ data class FamilyAssetItemDto(
     val amount: String,
     val currency: String = "CNY",
     val note: String? = null,
+    @SerialName("sub_type") val subType: String? = null,
+    @SerialName("annual_rate") val annualRate: String? = null,
+    @SerialName("maturity_date") val maturityDate: String? = null,
+    @SerialName("start_date") val startDate: String? = null,
+    @SerialName("metal_kind") val metalKind: String? = null,
+    @SerialName("metal_form") val metalForm: String? = null,
+    val grams: String? = null,
+    @SerialName("unit_price") val unitPrice: String? = null,
 )
 
 @Serializable
@@ -610,4 +643,105 @@ data class AiDiagnosisStateOutDto(
 data class AiDiagnosisGenerateInDto(
     @SerialName("portfolio_id") val portfolioId: String? = null,
     val force: Boolean = false,
+)
+// 注：v1.36.0 起不再调用旧的有状态生成接口，本 DTO 仅保留给备份/兼容代码引用。
+
+// ---------- 家庭净资产时间轴（日快照 / 区间序列 / 月度变化 / 补录） ----------
+
+@Serializable
+data class NetWorthPointOutDto(
+    val date: String = "",
+    val month: String = "",
+    @SerialName("total_assets") val totalAssets: String = "0",
+    @SerialName("total_liabilities") val totalLiabilities: String = "0",
+    @SerialName("net_worth") val netWorth: String = "0",
+    val delta: String? = null,
+    @SerialName("delta_pct") val deltaPct: String? = null,
+    val source: String = "actual",
+)
+
+@Serializable
+data class NetWorthSummaryOutDto(
+    @SerialName("first_date") val firstDate: String? = null,
+    @SerialName("last_date") val lastDate: String? = null,
+    val first: String? = null,
+    val last: String? = null,
+    val change: String? = null,
+    @SerialName("change_pct") val changePct: String? = null,
+    val max: String? = null,
+    val min: String? = null,
+    @SerialName("max_drawdown") val maxDrawdown: String? = null,
+    @SerialName("avg_monthly_change") val avgMonthlyChange: String? = null,
+    val months: Int = 0,
+)
+
+@Serializable
+data class NetWorthSeriesOutDto(
+    val currency: String = "CNY",
+    val range: String = "6M",
+    val granularity: String = "month",
+    val points: List<NetWorthPointOutDto> = emptyList(),
+    val summary: NetWorthSummaryOutDto = NetWorthSummaryOutDto(),
+)
+
+@Serializable
+data class MonthlyChangeOutDto(
+    val month: String = "",
+    val date: String = "",
+    @SerialName("net_worth") val netWorth: String = "0",
+    @SerialName("total_assets") val totalAssets: String = "0",
+    @SerialName("total_liabilities") val totalLiabilities: String = "0",
+    val delta: String? = null,
+    @SerialName("delta_pct") val deltaPct: String? = null,
+    @SerialName("change_by") val changeBy: Map<String, String?>? = null,
+    val source: String = "actual",
+)
+
+@Serializable
+data class MonthlyChangesOutDto(
+    val currency: String = "CNY",
+    val items: List<MonthlyChangeOutDto> = emptyList(),
+)
+
+@Serializable
+data class NetWorthBackfillRequestDto(
+    val month: String,
+    @SerialName("net_worth") val netWorth: String? = null,
+    @SerialName("total_assets") val totalAssets: String? = null,
+    @SerialName("total_liabilities") val totalLiabilities: String? = null,
+)
+
+@Serializable
+data class NetWorthBackfillOutDto(
+    val month: String = "",
+    val date: String = "",
+    @SerialName("net_worth") val netWorth: String = "0",
+    @SerialName("total_assets") val totalAssets: String = "0",
+    @SerialName("total_liabilities") val totalLiabilities: String = "0",
+    val source: String = "manual",
+)
+
+// ---------- 无状态接口（本地化后：动态流 / AI 诊断只传 symbol_key 与脱敏比例） ----------
+
+@Serializable
+data class ContentFeedInDto(
+    @SerialName("symbol_keys") val symbolKeys: List<String> = emptyList(),
+    val limit: Int = 20,
+    val offset: Int = 0,
+)
+
+@Serializable
+data class AiAnalyzeInDto(
+    val payload: JsonObject = JsonObject(emptyMap()),
+    val scope: String = "overview",
+)
+
+@Serializable
+data class AiAnalyzeOutDto(
+    val report: AiReportOutDto = AiReportOutDto(),
+    @SerialName("generated_at") val generatedAt: String? = null,
+    val model: String = "",
+    @SerialName("prompt_version") val promptVersion: String = "",
+    @SerialName("tokens_in") val tokensIn: Int = 0,
+    @SerialName("tokens_out") val tokensOut: Int = 0,
 )

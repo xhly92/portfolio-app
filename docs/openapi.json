@@ -2085,6 +2085,368 @@
         }
       }
     },
+    "/api/v1/family-assets/networth-snapshot": {
+      "post": {
+        "tags": [
+          "family-assets"
+        ],
+        "summary": "补写「今天」的净资产点位（App 打开时间轴时调用，幂等）",
+        "operationId": "family_networth_today_snapshot_api_v1_family_assets_networth_snapshot_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetWorthBackfillOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/family-assets/networth-series": {
+      "get": {
+        "tags": [
+          "family-assets"
+        ],
+        "summary": "家庭净资产时间轴（日/月末折线 + 区间摘要）",
+        "operationId": "family_networth_series_api_v1_family_assets_networth_series_get",
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "1M / 3M / 6M / 1Y / ALL",
+              "default": "6M",
+              "title": "Range"
+            },
+            "description": "1M / 3M / 6M / 1Y / ALL"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetWorthSeriesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/family-assets/monthly-changes": {
+      "get": {
+        "tags": [
+          "family-assets"
+        ],
+        "summary": "每月净资产变化（含分类贡献）",
+        "operationId": "family_monthly_changes_api_v1_family_assets_monthly_changes_get",
+        "parameters": [
+          {
+            "name": "months",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 60,
+              "minimum": 1,
+              "default": 12,
+              "title": "Months"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonthlyChangesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/family-assets/networth-backfill": {
+      "post": {
+        "tags": [
+          "family-assets"
+        ],
+        "summary": "补录历史月份的净资产（source=manual，写到该月最后一天，幂等）",
+        "operationId": "family_networth_backfill_api_v1_family_assets_networth_backfill_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetWorthBackfillIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetWorthBackfillOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/family-assets/networth-series/{trade_date}": {
+      "delete": {
+        "tags": [
+          "family-assets"
+        ],
+        "summary": "删除一条补录点（系统实测点不可删）",
+        "operationId": "family_networth_delete_point_api_v1_family_assets_networth_series__trade_date__delete",
+        "parameters": [
+          {
+            "name": "trade_date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Trade Date"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ai-diagnosis": {
       "get": {
         "tags": [
@@ -2225,6 +2587,81 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AiDiagnosisStateOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai-diagnosis/analyze": {
+      "post": {
+        "tags": [
+          "ai-diagnosis"
+        ],
+        "summary": "无状态 AI 诊断：只接收脱敏比例结构，不读写个人表、不落库",
+        "operationId": "analyze_ai_diagnosis_api_v1_ai_diagnosis_analyze_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiAnalyzeIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiAnalyzeOut"
                 }
               }
             }
@@ -2389,6 +2826,156 @@
         }
       }
     },
+    "/api/v1/market/quotes": {
+      "post": {
+        "tags": [
+          "market"
+        ],
+        "summary": "批量取最新报价（客户端只传 symbol_key，不读写任何个人表）",
+        "operationId": "batch_quotes_api_v1_market_quotes_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SymbolKeysIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/market/history": {
+      "post": {
+        "tags": [
+          "market"
+        ],
+        "summary": "批量取区间日 K 与历史汇率（客户端本地算收益曲线）",
+        "operationId": "batch_history_api_v1_market_history_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HistoryIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/translate": {
       "post": {
         "tags": [
@@ -2463,10 +3050,206 @@
           }
         }
       }
+    },
+    "/api/v1/backup/export": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "导出全部个人数据为备份 JSON（Schema v1，含 sha256 校验）",
+        "operationId": "export_backup_api_v1_backup_export_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/content/feed": {
+      "post": {
+        "tags": [
+          "content"
+        ],
+        "summary": "按 symbol_key 列表聚合动态流（零个人数据）",
+        "operationId": "content_feed_api_v1_content_feed_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContentFeedIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentFeedOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AiAnalyzeIn": {
+        "properties": {
+          "payload": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Payload"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope",
+            "default": "overview"
+          }
+        },
+        "type": "object",
+        "required": [
+          "payload"
+        ],
+        "title": "AiAnalyzeIn",
+        "description": "手机端在本地完成脱敏后上传：只有比例、收益率与体检结论，没有金额/股数/成本。"
+      },
+      "AiAnalyzeOut": {
+        "properties": {
+          "report": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Report"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "prompt_version": {
+            "type": "string",
+            "title": "Prompt Version"
+          },
+          "tokens_in": {
+            "type": "integer",
+            "title": "Tokens In",
+            "default": 0
+          },
+          "tokens_out": {
+            "type": "integer",
+            "title": "Tokens Out",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "report",
+          "generated_at",
+          "model",
+          "prompt_version"
+        ],
+        "title": "AiAnalyzeOut"
+      },
       "AiDiagnosisGenerateIn": {
         "properties": {
           "portfolio_id": {
@@ -3236,6 +4019,65 @@
         ],
         "title": "AssetSectorUpdate"
       },
+      "ContentFeedIn": {
+        "properties": {
+          "symbol_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 300,
+            "title": "Symbol Keys"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "default": 20
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Offset",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "ContentFeedIn"
+      },
+      "ContentFeedOut": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FeedItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope",
+          "as_of",
+          "items"
+        ],
+        "title": "ContentFeedOut"
+      },
       "DividendBlockOut": {
         "properties": {
           "available": {
@@ -3403,6 +4245,60 @@
         ],
         "title": "FamilyAssetCategoryOut"
       },
+      "FamilyAssetFixedStatsOut": {
+        "properties": {
+          "weighted_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weighted Rate"
+          },
+          "annual_interest": {
+            "type": "string",
+            "title": "Annual Interest",
+            "default": "0"
+          },
+          "due_in_90d": {
+            "type": "string",
+            "title": "Due In 90D",
+            "default": "0"
+          },
+          "next_maturity": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Maturity"
+          },
+          "rated_amount": {
+            "type": "string",
+            "title": "Rated Amount",
+            "default": "0"
+          },
+          "total_interest": {
+            "type": "string",
+            "title": "Total Interest",
+            "default": "0"
+          },
+          "interest_count": {
+            "type": "integer",
+            "title": "Interest Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "FamilyAssetFixedStatsOut"
+      },
       "FamilyAssetHintsOut": {
         "properties": {
           "big_asset_without_liability": {
@@ -3438,8 +4334,8 @@
             "type": "string",
             "enum": [
               "cash",
-              "big_asset",
-              "other",
+              "fixed",
+              "metal",
               "liability"
             ],
             "title": "Category"
@@ -3481,6 +4377,121 @@
               }
             ],
             "title": "Note"
+          },
+          "sub_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "deposit",
+                  "cd",
+                  "bond",
+                  "wealth"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sub Type"
+          },
+          "annual_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annual Rate"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "maturity_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maturity Date"
+          },
+          "metal_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "gold",
+                  "silver"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metal Kind"
+          },
+          "metal_form": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "bar",
+                  "accumulate",
+                  "etf",
+                  "other"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metal Form"
+          },
+          "grams": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grams"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price"
           }
         },
         "type": "object",
@@ -3529,6 +4540,140 @@
               }
             ],
             "title": "Note"
+          },
+          "sub_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sub Type"
+          },
+          "annual_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annual Rate"
+          },
+          "annual_interest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annual Interest"
+          },
+          "maturity_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maturity Date"
+          },
+          "days_to_maturity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days To Maturity"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "term_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term Days"
+          },
+          "mature_interest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mature Interest"
+          },
+          "metal_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metal Kind"
+          },
+          "metal_form": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metal Form"
+          },
+          "grams": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grams"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price"
           },
           "updated_at": {
             "type": "string",
@@ -3694,6 +4839,16 @@
           },
           "hints": {
             "$ref": "#/components/schemas/FamilyAssetHintsOut"
+          },
+          "fixed_stats": {
+            "$ref": "#/components/schemas/FamilyAssetFixedStatsOut",
+            "default": {
+              "annual_interest": "0",
+              "due_in_90d": "0",
+              "rated_amount": "0",
+              "total_interest": "0",
+              "interest_count": 0
+            }
           }
         },
         "type": "object",
@@ -3790,6 +4945,16 @@
               }
             ],
             "title": "Level"
+          },
+          "sentiment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SentimentOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -3831,6 +4996,25 @@
           "items"
         ],
         "title": "FeedOut"
+      },
+      "FxHistoryPointOut": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "usd_cny": {
+            "type": "string",
+            "title": "Usd Cny"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "usd_cny"
+        ],
+        "title": "FxHistoryPointOut"
       },
       "FxOut": {
         "properties": {
@@ -3920,6 +5104,93 @@
           "warnings"
         ],
         "title": "HealthOut"
+      },
+      "HistoryBarOut": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "close": {
+            "type": "string",
+            "title": "Close"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "close"
+        ],
+        "title": "HistoryBarOut"
+      },
+      "HistoryIn": {
+        "properties": {
+          "symbol_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 300,
+            "title": "Symbol Keys"
+          },
+          "range": {
+            "type": "string",
+            "enum": [
+              "1M",
+              "3M",
+              "6M",
+              "1Y",
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "title": "Range",
+            "default": "6M"
+          }
+        },
+        "type": "object",
+        "title": "HistoryIn"
+      },
+      "HistoryOut": {
+        "properties": {
+          "range": {
+            "type": "string",
+            "title": "Range"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "latest_fx": {
+            "type": "string",
+            "title": "Latest Fx"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/SymbolHistoryOut"
+            },
+            "type": "array",
+            "title": "Series"
+          },
+          "fx_history": {
+            "items": {
+              "$ref": "#/components/schemas/FxHistoryPointOut"
+            },
+            "type": "array",
+            "title": "Fx History"
+          }
+        },
+        "type": "object",
+        "required": [
+          "range",
+          "as_of",
+          "latest_fx",
+          "series"
+        ],
+        "title": "HistoryOut"
       },
       "HoldingBasicOut": {
         "properties": {
@@ -4368,6 +5639,425 @@
           "server_time"
         ],
         "title": "MarketStatusOut"
+      },
+      "MonthlyChangeOut": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "net_worth": {
+            "type": "string",
+            "title": "Net Worth"
+          },
+          "total_assets": {
+            "type": "string",
+            "title": "Total Assets"
+          },
+          "total_liabilities": {
+            "type": "string",
+            "title": "Total Liabilities"
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta"
+          },
+          "delta_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Pct"
+          },
+          "change_by": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change By"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "actual"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "date",
+          "net_worth",
+          "total_assets",
+          "total_liabilities"
+        ],
+        "title": "MonthlyChangeOut"
+      },
+      "MonthlyChangesOut": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "CNY"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MonthlyChangeOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "MonthlyChangesOut"
+      },
+      "NetWorthBackfillIn": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}$",
+            "title": "Month",
+            "description": "要补录的月份 YYYY-MM（不能是当月/未来）"
+          },
+          "net_worth": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Worth",
+            "description": "只填净值时，总资产按净值记、负债记 0"
+          },
+          "total_assets": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Assets"
+          },
+          "total_liabilities": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Liabilities"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month"
+        ],
+        "title": "NetWorthBackfillIn"
+      },
+      "NetWorthBackfillOut": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "net_worth": {
+            "type": "string",
+            "title": "Net Worth"
+          },
+          "total_assets": {
+            "type": "string",
+            "title": "Total Assets"
+          },
+          "total_liabilities": {
+            "type": "string",
+            "title": "Total Liabilities"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "date",
+          "net_worth",
+          "total_assets",
+          "total_liabilities",
+          "source"
+        ],
+        "title": "NetWorthBackfillOut"
+      },
+      "NetWorthPointOut": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "total_assets": {
+            "type": "string",
+            "title": "Total Assets"
+          },
+          "total_liabilities": {
+            "type": "string",
+            "title": "Total Liabilities"
+          },
+          "net_worth": {
+            "type": "string",
+            "title": "Net Worth"
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta"
+          },
+          "delta_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Pct"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "actual"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "month",
+          "total_assets",
+          "total_liabilities",
+          "net_worth"
+        ],
+        "title": "NetWorthPointOut"
+      },
+      "NetWorthSeriesOut": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "CNY"
+          },
+          "range": {
+            "type": "string",
+            "title": "Range"
+          },
+          "granularity": {
+            "type": "string",
+            "title": "Granularity"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/NetWorthPointOut"
+            },
+            "type": "array",
+            "title": "Points"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/NetWorthSummaryOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "range",
+          "granularity",
+          "points",
+          "summary"
+        ],
+        "title": "NetWorthSeriesOut"
+      },
+      "NetWorthSummaryOut": {
+        "properties": {
+          "first_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Date"
+          },
+          "last_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Date"
+          },
+          "first": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min"
+          },
+          "max_drawdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown"
+          },
+          "avg_monthly_change": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Monthly Change"
+          },
+          "months": {
+            "type": "integer",
+            "title": "Months",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "NetWorthSummaryOut"
       },
       "NewsBlockOut": {
         "properties": {
@@ -5005,6 +6695,112 @@
         "type": "object",
         "title": "PortfolioUpdate"
       },
+      "QuoteSnapshotOut": {
+        "properties": {
+          "symbol_key": {
+            "type": "string",
+            "title": "Symbol Key"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price"
+          },
+          "prev_close": {
+            "type": "string",
+            "title": "Prev Close"
+          },
+          "change": {
+            "type": "string",
+            "title": "Change"
+          },
+          "change_pct": {
+            "type": "string",
+            "title": "Change Pct"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "quote_ts": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Ts"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol_key",
+          "price",
+          "prev_close",
+          "change",
+          "change_pct",
+          "currency"
+        ],
+        "title": "QuoteSnapshotOut"
+      },
+      "QuotesOut": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "quotes": {
+            "items": {
+              "$ref": "#/components/schemas/QuoteSnapshotOut"
+            },
+            "type": "array",
+            "title": "Quotes"
+          },
+          "failed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "quotes"
+        ],
+        "title": "QuotesOut"
+      },
       "RatingActionOut": {
         "properties": {
           "date": {
@@ -5174,6 +6970,24 @@
         ],
         "title": "RatingPeriodOut"
       },
+      "SentimentOut": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "score"
+        ],
+        "title": "SentimentOut"
+      },
       "SnapshotListOut": {
         "properties": {
           "portfolio_id": {
@@ -5234,6 +7048,46 @@
           "pnl_pct"
         ],
         "title": "SnapshotPointOut"
+      },
+      "SymbolHistoryOut": {
+        "properties": {
+          "symbol_key": {
+            "type": "string",
+            "title": "Symbol Key"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "bars": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryBarOut"
+            },
+            "type": "array",
+            "title": "Bars"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol_key",
+          "currency"
+        ],
+        "title": "SymbolHistoryOut"
+      },
+      "SymbolKeysIn": {
+        "properties": {
+          "symbol_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 300,
+            "title": "Symbol Keys"
+          }
+        },
+        "type": "object",
+        "title": "SymbolKeysIn",
+        "description": "客户端只传标的代码列表，不传任何金额 / 股数 / 成本。"
       },
       "TodayPnlOut": {
         "properties": {

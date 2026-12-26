@@ -20,8 +20,9 @@ async def test_family_assets_empty_summary(client):
     assert body["debt_ratio"] == "0.00"
     assert body["investment"] == {"value": "0.00", "portfolios_count": 0}
     assert body["items"] == []
-    assert [c["key"] for c in body["categories"]] == ["cash", "investment", "big_asset", "other", "liability"]
-    assert body["hints"]["big_asset_without_liability"] is False
+    assert [c["key"] for c in body["categories"]] == ["cash", "fixed", "metal", "investment", "liability"]
+    assert body["fixed_stats"]["weighted_rate"] is None
+    assert body["fixed_stats"]["annual_interest"] == "0.00"
 
 
 async def test_family_assets_crud_and_summary(client):
@@ -56,24 +57,36 @@ async def test_family_assets_crud_and_summary(client):
     assert r.status_code == 201, r.text
     assert r.json()["amount_cny"] == "28155.96"  # 4200 × 6.7038
 
-    # 记一套自住房但还没有任何负债 → 触发「有房无贷」提示
+    # 记一笔实物黄金：贵金属分类计入总资产，克重 × 单价 = 金额
     r = await client.post(
         "/api/v1/family-assets/items",
-        json={"category": "big_asset", "name": "自住房", "amount": "1650000", "currency": "CNY", "note": "深圳"},
+        json={
+            "category": "metal",
+            "name": "金条 100g",
+            "amount": "65000",
+            "currency": "CNY",
+            "metal_kind": "gold",
+            "metal_form": "bar",
+            "grams": "100",
+            "unit_price": "650",
+        },
         headers=AUTH,
     )
     assert r.status_code == 201, r.text
-    big_id = r.json()["id"]
+    metal_id = r.json()["id"]
+    assert r.json()["metal_kind"] == "gold"
+    assert r.json()["grams"] == "100.000"
 
     r = await client.get("/api/v1/family-assets/summary", headers=AUTH)
     body = r.json()
-    total_assets = inv_expected + Decimal("128500") + Decimal("28155.96") + Decimal("1650000")
+    total_assets = inv_expected + Decimal("128500") + Decimal("28155.96") + Decimal("65000")
     assert Decimal(body["total_assets"]) == total_assets
     assert Decimal(body["net_worth"]) == total_assets
     assert Decimal(body["investment"]["value"]) == inv_expected
     assert body["investment"]["portfolios_count"] == 1
-    assert body["hints"]["big_asset_without_liability"] is True
     cats = {c["key"]: c for c in body["categories"]}
+    assert Decimal(cats["metal"]["value"]) == Decimal("65000")
+    assert cats["metal"]["count"] == 1
     assert Decimal(cats["cash"]["value"]) == Decimal("156655.96")
     assert cats["cash"]["count"] == 2
     assert cats["investment"]["is_auto"] is True
@@ -81,7 +94,7 @@ async def test_family_assets_crud_and_summary(client):
     assert Decimal(cats["investment"]["value"]) == inv_expected
     assert len(body["items"]) == 3
 
-    # 记一笔房贷 → 提示消失，净资产 = 总资产 - 负债
+    # 记一笔房贷 → 净资产 = 总资产 - 负债
     r = await client.post(
         "/api/v1/family-assets/items",
         json={"category": "liability", "name": "房贷（剩余本金）", "amount": "1050000", "currency": "CNY"},
@@ -92,7 +105,6 @@ async def test_family_assets_crud_and_summary(client):
 
     r = await client.get("/api/v1/family-assets/summary", headers=AUTH)
     body = r.json()
-    assert body["hints"]["big_asset_without_liability"] is False
     assert Decimal(body["total_liabilities"]) == Decimal("1050000")
     assert Decimal(body["net_worth"]) == total_assets - Decimal("1050000")
     debt_ratio = (Decimal("1050000") * 100 / total_assets).quantize(Decimal("0.01"))
@@ -121,7 +133,7 @@ async def test_family_assets_crud_and_summary(client):
     assert pts[0]["delta"] is None
 
     # 删除
-    r = await client.delete(f"/api/v1/family-assets/items/{big_id}", headers=AUTH)
+    r = await client.delete(f"/api/v1/family-assets/items/{metal_id}", headers=AUTH)
     assert r.status_code == 204
     r = await client.delete(f"/api/v1/family-assets/items/{loan_id}", headers=AUTH)
     assert r.status_code == 204

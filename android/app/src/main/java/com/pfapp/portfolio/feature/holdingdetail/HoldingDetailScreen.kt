@@ -1,5 +1,6 @@
 package com.pfapp.portfolio.feature.holdingdetail
 
+import com.pfapp.portfolio.core.ui.components.AppSnackbarHost
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,7 +48,6 @@ import com.pfapp.portfolio.core.ui.components.AppCard
 import com.pfapp.portfolio.core.ui.components.ConfirmDialog
 import com.pfapp.portfolio.core.ui.components.InfoRow
 import com.pfapp.portfolio.core.ui.components.InsightsSections
-import com.pfapp.portfolio.core.ui.components.MarketBadge
 import com.pfapp.portfolio.core.ui.components.PageHeader
 import com.pfapp.portfolio.core.ui.components.PnLText
 import com.pfapp.portfolio.core.ui.components.SectionTitle
@@ -80,7 +80,7 @@ fun HoldingDetailScreen(
         vm.messages.collect { snackbarHostState.showSnackbar(it) }
     }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, containerColor = Color.Transparent) { padding ->
+    Scaffold(snackbarHost = { AppSnackbarHost(snackbarHostState) }, containerColor = Color.Transparent) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -261,8 +261,6 @@ private fun HoldingHeroCard(holding: HoldingBasic, displayCurrency: String) {
     AppCard(corner = 24.dp) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                MarketBadge(assetType = holding.assetType, market = holding.market)
-                Spacer(Modifier.width(8.dp))
                 Text(holding.symbol, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1)
                 Spacer(Modifier.weight(1f))
                 if (holding.stale) StaleTag()

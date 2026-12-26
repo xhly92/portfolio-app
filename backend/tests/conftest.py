@@ -150,6 +150,14 @@ def fake_history() -> FakeHistoryProvider:
 
 
 @pytest.fixture
+def fake_fx() -> FakeFxProvider:
+    return FakeFxProvider()
+
+
+
+
+
+@pytest.fixture
 async def client(settings, fake_provider, fake_history):
     app = create_app(
         settings,

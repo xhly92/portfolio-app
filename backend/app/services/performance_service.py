@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import bisect
 import uuid
 from datetime import date, datetime, timedelta
@@ -25,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..cache import Cache
 from ..models import Portfolio
-from ..timeutil import TZ_SH, now_sh
+from ..timeutil import TZ_SH, now_sh, today_sh_date
 from .portfolio_service import (
     ZERO,
     HoldingView,
@@ -453,3 +454,56 @@ async def build_performance_curve(
         today=today,
         realized_pnl=realized_display,
     )
+
+
+# --------------------------------------------------------------------------- 无状态历史序列（本地化后由手机算曲线）
+
+# 客户端区间 → 自然日窗口（与 App 收益页的 1M/3M/6M/1Y 对应）
+HISTORY_RANGE_DAYS: dict[str, int] = {
+    "1M": 30,
+    "3M": 90,
+    "6M": 180,
+    "1Y": 365,
+    "day": 7,
+    "week": 7,
+    "month": 30,
+    "year": 365,
+}
+
+
+async def build_symbol_history(
+    history_provider,
+    cache: Cache,
+    market_service,
+    symbol_keys: list[str],
+    range_key: str,
+    *,
+    today: date | None = None,
+) -> dict:
+    """按标的返回区间收盘价序列 + 历史汇率序列（客户端自己算组合收益曲线）。
+
+    只接收 symbol_key 列表，既不查个人表也不落库；K 线与汇率都走缓存。
+    """
+    days = HISTORY_RANGE_DAYS.get(range_key, 180)
+    today = today or today_sh_date()
+    start = today - timedelta(days=days)
+    keys = list(dict.fromkeys(symbol_keys))
+
+    async def _one(key: str) -> dict:
+        bars = await _load_bars(history_provider, cache, key)
+        window = [b for b in bars if start <= b.date <= today]
+        return {
+            "symbol_key": key,
+            "currency": "CNY" if key.startswith("CN:") else "USD",
+            "bars": [{"date": b.date, "close": b.close} for b in window],
+        }
+
+    series = await asyncio.gather(*[_one(k) for k in keys]) if keys else []
+    fx_history = await _load_fx_history(market_service, cache, start, today)
+    return {
+        "range": range_key,
+        "start": start,
+        "end": today,
+        "series": list(series),
+        "fx_history": [{"date": d, "usd_cny": r} for d, r in sorted(fx_history.items())],
+    }

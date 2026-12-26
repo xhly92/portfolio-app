@@ -1,5 +1,6 @@
 package com.pfapp.portfolio.core.network
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -23,21 +24,26 @@ sealed class AppError(message: String? = null) : Exception(message) {
 }
 
 fun AppError.userMessage(): String = when (this) {
-    AppError.Unauthorized -> "登录已失效，请到设置页重新填写 Token"
+    AppError.Unauthorized -> "鉴权失败：内置访问凭证与服务器不一致，需要重新打包安装"
     is AppError.NotFound -> message
     is AppError.Validation -> message
     is AppError.Server -> message
-    AppError.Network -> "网络不可用，请检查服务器地址或网络连接"
+    AppError.Network -> "网络不可用，请检查网络连接"
     is AppError.Unknown -> message ?: "发生未知错误"
 }
 
 object ErrorMapper {
 
-    fun from(t: Throwable, json: Json): AppError = when (t) {
-        is AppError -> t
-        is HttpException -> fromHttp(t, json)
-        is IOException -> AppError.Network
-        else -> AppError.Unknown(t.message)
+    fun from(t: Throwable, json: Json): AppError {
+        // 页面退出 / 切 Tab 时协程被取消，OkHttp 会抛 IOException("Canceled") 之类的取消异常，
+        // 这不是网络故障：原样往上抛，别翻译成「网络不可用，请检查网络连接」。
+        if (t is CancellationException) throw t
+        return when (t) {
+            is AppError -> t
+            is HttpException -> fromHttp(t, json)
+            is IOException -> AppError.Network
+            else -> AppError.Unknown(t.message)
+        }
     }
 
     private fun fromHttp(e: HttpException, json: Json): AppError {

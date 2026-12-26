@@ -2,6 +2,7 @@ package com.pfapp.portfolio.domain.model
 
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.LocalDate
 
 data class Fx(
     val usdCny: BigDecimal,
@@ -208,6 +209,8 @@ data class AppSettings(
     /** 外观：system 跟随系统 / light 浅色 / dark 深色 */
     val themeMode: String = "system",
     val selectedPortfolioId: String? = null,
+    /** 上次成功导出备份的时间（毫秒）；null = 从未备份 */
+    val lastBackupAt: Long? = null,
 ) {
     val configured: Boolean get() = baseUrl.isNotBlank() && hasToken
 }
@@ -221,19 +224,54 @@ data class Cached<T>(
 
 // ---------- 家庭资产 ----------
 
-/** 5 个固定分类：前 4 个是资产（投资为自动同步），LIABILITY 是负债。顺序即展示顺序。 */
+/** 5 个固定分类：除投资自动同步、负债之外，其余都手动录入。顺序即展示顺序。 */
 enum class FamilyAssetCategory(val key: String, val label: String, val isLiability: Boolean) {
     CASH("cash", "现金", false),
+    FIXED("fixed", "固收", false),
+    METAL("metal", "贵金属", false),
     INVESTMENT("investment", "投资", false),
-    BIG_ASSET("big_asset", "大件资产", false),
-    OTHER("other", "其他资产", false),
     LIABILITY("liability", "负债", true);
 
     companion object {
-        fun fromKey(key: String): FamilyAssetCategory = entries.firstOrNull { it.key == key } ?: OTHER
+        fun fromKey(key: String): FamilyAssetCategory = entries.firstOrNull { it.key == key } ?: CASH
 
         /** 可手动录入 / 编辑的 4 类（投资只读自动同步，不落库） */
-        val manualCategories: List<FamilyAssetCategory> = listOf(CASH, BIG_ASSET, OTHER, LIABILITY)
+        val manualCategories: List<FamilyAssetCategory> =
+            listOf(CASH, FIXED, METAL, LIABILITY)
+    }
+}
+
+/** 固收品种：定存 / 大额存单 / 债券 / 银行理财 */
+enum class FixedKind(val key: String, val label: String) {
+    DEPOSIT("deposit", "定存"),
+    CD("cd", "大额存单"),
+    BOND("bond", "债券"),
+    WEALTH("wealth", "银行理财");
+
+    companion object {
+        fun fromKey(key: String?): FixedKind = entries.firstOrNull { it.key == key } ?: DEPOSIT
+    }
+}
+
+/** 贵金属品种 */
+enum class MetalKind(val key: String, val label: String) {
+    GOLD("gold", "黄金"),
+    SILVER("silver", "白银");
+
+    companion object {
+        fun fromKey(key: String?): MetalKind = entries.firstOrNull { it.key == key } ?: GOLD
+    }
+}
+
+/** 贵金属持有形态 */
+enum class MetalForm(val key: String, val label: String) {
+    BAR("bar", "实物金条"),
+    ACCUMULATE("accumulate", "积存金"),
+    ETF("etf", "黄金ETF"),
+    OTHER("other", "其他");
+
+    companion object {
+        fun fromKey(key: String?): MetalForm = entries.firstOrNull { it.key == key } ?: BAR
     }
 }
 
@@ -246,6 +284,51 @@ data class FamilyAssetItem(
     val amountCny: BigDecimal,
     val note: String?,
     val updatedAt: Instant?,
+    // 固收
+    val fixedKind: FixedKind? = null,
+    val annualRate: BigDecimal? = null,
+    val annualInterest: BigDecimal? = null,
+    val startDate: LocalDate? = null,
+    val maturityDate: LocalDate? = null,
+    val daysToMaturity: Int? = null,
+    val termDays: Int? = null,
+    val matureInterest: BigDecimal? = null,
+    // 贵金属
+    val metalKind: MetalKind? = null,
+    val metalForm: MetalForm? = null,
+    val grams: BigDecimal? = null,
+    val unitPrice: BigDecimal? = null,
+) {
+    /** 固收条目的到期描述：「2027-12-24 · 还剩 1 年」 */
+    val maturityLabel: String?
+        get() {
+            val d = maturityDate ?: return null
+            val rest = when {
+                daysToMaturity == null -> ""
+                daysToMaturity < 0 -> " · 已到期"
+                daysToMaturity < 31 -> " · 还剩 $daysToMaturity 天"
+                daysToMaturity < 365 -> " · 还剩 ${daysToMaturity / 30} 个月"
+                else -> " · 还剩 ${"%.1f".format(daysToMaturity / 365.0)} 年"
+            }
+            return "${d.year}年${d.monthValue}月${d.dayOfMonth}日$rest"
+        }
+}
+
+/** 新增 / 编辑条目的提交载荷（固收与贵金属的专属字段都可空） */
+data class FamilyAssetDraft(
+    val category: FamilyAssetCategory,
+    val name: String,
+    val amount: BigDecimal,
+    val currency: String,
+    val note: String?,
+    val fixedKind: FixedKind? = null,
+    val annualRate: BigDecimal? = null,
+    val startDate: LocalDate? = null,
+    val maturityDate: LocalDate? = null,
+    val metalKind: MetalKind? = null,
+    val metalForm: MetalForm? = null,
+    val grams: BigDecimal? = null,
+    val unitPrice: BigDecimal? = null,
 )
 
 data class FamilyAssetCategorySummary(
@@ -267,6 +350,52 @@ data class FamilyAssetSnapshot(
     val createdAt: Instant?,
 )
 
+/** 净资产时间轴上的一个点（日采样；长区间时是月末点） */
+data class NetWorthPoint(
+    val date: String,      // YYYY-MM-DD
+    val month: String,     // YYYY-MM
+    val totalAssets: BigDecimal,
+    val totalLiabilities: BigDecimal,
+    val netWorth: BigDecimal,
+    val delta: BigDecimal?,
+    val deltaPct: BigDecimal?,
+    val source: String,    // actual / manual / estimated
+)
+
+data class NetWorthSummary(
+    val firstDate: String?,
+    val lastDate: String?,
+    val first: BigDecimal?,
+    val last: BigDecimal?,
+    val change: BigDecimal?,
+    val changePct: BigDecimal?,
+    val max: BigDecimal?,
+    val min: BigDecimal?,
+    val maxDrawdown: BigDecimal?,
+    val avgMonthlyChange: BigDecimal?,
+    val months: Int,
+)
+
+data class NetWorthSeries(
+    val range: String,
+    val granularity: String, // day / month
+    val points: List<NetWorthPoint>,
+    val summary: NetWorthSummary,
+)
+
+/** 每月一行：月末净值 + 较上月变化 + 分类贡献 */
+data class MonthlyChange(
+    val month: String,
+    val date: String,
+    val netWorth: BigDecimal,
+    val totalAssets: BigDecimal,
+    val totalLiabilities: BigDecimal,
+    val delta: BigDecimal?,
+    val deltaPct: BigDecimal?,
+    val changeBy: Map<String, BigDecimal?>?,
+    val source: String,
+)
+
 data class FamilyAssetSummary(
     val currency: String,
     val totalAssets: BigDecimal,
@@ -281,7 +410,16 @@ data class FamilyAssetSummary(
     val investmentPortfoliosCount: Int,
     val categories: List<FamilyAssetCategorySummary>,
     val items: List<FamilyAssetItem>,
-    val hintBigAssetWithoutLiability: Boolean,
+    val hintBigAssetWithoutLiability: Boolean = false,
+    /** 固收汇总：加权年化 / 预计年利息 / 90 天内到期金额 / 最近到期日 */
+    val fixedWeightedRate: BigDecimal? = null,
+    val fixedAnnualInterest: BigDecimal = BigDecimal.ZERO,
+    val fixedDueIn90d: BigDecimal = BigDecimal.ZERO,
+    val fixedNextMaturity: LocalDate? = null,
+    val fixedRatedAmount: BigDecimal = BigDecimal.ZERO,
+    /** 已知起息日、能算出到期总收益的条目合计 */
+    val fixedTotalInterest: BigDecimal = BigDecimal.ZERO,
+    val fixedInterestCount: Int = 0,
 ) {
     val isEmpty: Boolean get() = items.isEmpty() && investmentValue.signum() == 0
 

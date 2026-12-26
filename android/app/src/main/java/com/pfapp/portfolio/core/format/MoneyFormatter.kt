@@ -29,6 +29,13 @@ object MoneyFormatter {
         return if (r.signum() == 0) "0.00" else decimalFormat().format(r)
     }
 
+    /** 千分位 + 取整（利息这类估算值不显示小数） */
+    fun formatAmountInt(v: BigDecimal): String {
+        val r = v.setScale(0, RoundingMode.HALF_UP)
+        if (r.signum() == 0) return "0"
+        return DecimalFormat("#,##0", DecimalFormatSymbols(Locale.US)).format(r)
+    }
+
     /** 带币种符号；signed=true 时正数显示 "+"；负数始终显示 "-" */
     fun formatWithSymbol(v: BigDecimal, currency: String, signed: Boolean = false): String {
         val rounded = v.setScale(2, RoundingMode.HALF_UP)

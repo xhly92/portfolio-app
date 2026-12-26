@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -64,6 +65,11 @@ data class HomeUiState(
     val realizedPnl: BigDecimal get() = realizedPnlOverride ?: overview?.realizedPnl ?: summary?.realizedPnl ?: BigDecimal.ZERO
     val fx: Fx? get() = overview?.fx ?: summary?.fx
     val selectedName: String? get() = summary?.portfolio?.name
+    /**
+     * 首页只管理单个组合（没有「全部资产」聚合视图）：
+     * 设置里没选过（首次安装 / 选中组合被删）时，落到列表里第一个组合。
+     */
+    val effectivePortfolioId: String? get() = selectedPortfolioId ?: portfolios.firstOrNull()?.id
 }
 
 @HiltViewModel
@@ -85,6 +91,8 @@ class HomeViewModel @Inject constructor(
     private var pollFailures = 0
 
     init {
+        // v1.36.13 首页秒开：先用本机缓存把内容铺上（不发任何网络请求），网络回来后再静默替换
+        viewModelScope.launch { primeFromLocalCache() }
         viewModelScope.launch {
             settingsRepository.settings.collect { s -> onSettings(s) }
         }
@@ -99,6 +107,40 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             // 持仓后台同步失败等提示，用首页 snackbar 展示
             dataChangeBus.messages.collect { _messages.trySend(it) }
+        }
+    }
+
+    /**
+     * 首页秒开（v1.36.13）：进页面先只读本机缓存——组合 chips + 选中组合的汇总 + 上次的持仓动态，
+     * 一次性把 UI 铺满并将 [HomeUiState.initialized] 置真，这样进来不会出现整页转圈、也没有「从空到满」的跳动。
+     * 真正的网络请求仍由 [load] 发起，回来后静默覆盖（loading 不会再触发转圈，因为已有内容）。
+     */
+    private suspend fun primeFromLocalCache() {
+        // 等 DataStore 首帧读完，拿到用户上次选中的组合与展示币种
+        val s = runCatching { settingsRepository.settings.first { it.loaded } }.getOrNull() ?: return
+        if (!s.configured) return
+        val cachedChips = runCatching { portfolioRepository.portfolios(s.currency) }.getOrNull()
+        val pid = s.selectedPortfolioId ?: cachedChips?.firstOrNull()?.id ?: return
+        val cachedSummary = runCatching { portfolioRepository.cachedSummary(pid, s.currency) }.getOrNull()
+        val cachedFeed = runCatching { portfolioRepository.cachedFeed(pid, FEED_LIMIT) }.getOrNull()
+        if (cachedSummary == null && cachedFeed == null) return
+        _uiState.update { st ->
+            // 已经有内容（例如走到这里时网络已先回来）就别覆盖
+            if (st.hasContent) st else st.copy(
+                initialized = true,
+                loading = false,
+                displayCurrency = s.currency,
+                selectedPortfolioId = s.selectedPortfolioId,
+                portfolios = cachedChips ?: st.portfolios,
+                summary = cachedSummary,
+                overview = null,
+                // 缓存只是让内容先出来，不当成「离线」：fromCache 仍由网络结果决定，避免一进来就顶一条离线横幅
+                fromCache = false,
+                cacheSavedAt = 0L,
+                marketOpen = cachedSummary?.marketOpen ?: false,
+                feedItems = cachedFeed?.data?.items ?: st.feedItems,
+                feedLoadedAt = cachedFeed?.savedAt ?: st.feedLoadedAt,
+            )
         }
     }
 
@@ -160,31 +202,30 @@ class HomeViewModel @Inject constructor(
         loadJob = viewModelScope.launch {
             if (showLoading) _uiState.update { it.copy(loading = true, errorMessage = null) }
             val currency = s.displayCurrency
-            val selectedId = s.selectedPortfolioId
             try {
-                if (selectedId == null) {
-                    val res = portfolioRepository.overview(currency)
-                    pollFailures = 0
+                // 首页只按「单个组合」取数：先拿组合 chips，再取「选中组合 ?: 第一个组合」的汇总
+                val chips = resolveChips(currency) ?: _uiState.value.portfolios
+                val targetId = s.selectedPortfolioId ?: chips.firstOrNull()?.id
+                if (targetId == null) {
+                    // 一个组合都还没有：交给页面显示「新建组合」引导
                     _uiState.update {
                         it.copy(
                             initialized = true, loading = false, unconfigured = false, errorMessage = null,
-                            syncInterrupted = false,
-                            overview = res.data, summary = null, portfolios = res.data.portfolios,
-                            fromCache = res.fromCache, cacheSavedAt = res.savedAt, marketOpen = res.data.marketOpen,
+                            syncInterrupted = false, marketOpen = false,
+                            overview = null, summary = null, portfolios = emptyList(),
                         )
                     }
-                } else {
-                    val res = portfolioRepository.summary(selectedId, currency)
-                    pollFailures = 0
-                    val chips = resolveChips(currency) ?: _uiState.value.portfolios
-                    _uiState.update {
-                        it.copy(
-                            initialized = true, loading = false, unconfigured = false, errorMessage = null,
-                            syncInterrupted = false,
-                            overview = null, summary = res.data, portfolios = chips,
-                            fromCache = res.fromCache, cacheSavedAt = res.savedAt, marketOpen = res.data.marketOpen,
-                        )
-                    }
+                    return@launch
+                }
+                val res = portfolioRepository.summary(targetId, currency)
+                pollFailures = 0
+                _uiState.update {
+                    it.copy(
+                        initialized = true, loading = false, unconfigured = false, errorMessage = null,
+                        syncInterrupted = false,
+                        overview = null, summary = res.data, portfolios = chips,
+                        fromCache = res.fromCache, cacheSavedAt = res.savedAt, marketOpen = res.data.marketOpen,
+                    )
                 }
                 // 首次拿到主数据（或动态流被标记过期）后补拉一次动态流；轮询不会触发（feedLoadedAt 非 0）
                 if (_uiState.value.feedLoadedAt == 0L) loadFeed(force = false)
@@ -218,7 +259,8 @@ class HomeViewModel @Inject constructor(
     fun loadFeed(force: Boolean) {
         val s = _uiState.value
         if (s.unconfigured || !s.initialized) return
-        if (s.selectedPortfolioId != null && s.summary == null && !force) return
+        val pid = s.effectivePortfolioId ?: return
+        if (s.summary == null && !force) return
         if (force) {
             feedJob?.cancel()
         } else {
@@ -226,10 +268,26 @@ class HomeViewModel @Inject constructor(
             if (s.feedLoadedAt > 0L && System.currentTimeMillis() - s.feedLoadedAt < FEED_TTL_MS) return
         }
         feedJob = viewModelScope.launch {
-            _uiState.update { it.copy(feedLoading = true, feedError = null) }
+            // 1) 本地缓存先顶上：进页面秒出上次的新闻/社区，不用干等网络（离网也能看）
+            if (_uiState.value.feedItems.isEmpty()) {
+                val cached = runCatching { portfolioRepository.cachedFeed(pid, FEED_LIMIT) }.getOrNull()
+                if (cached != null) {
+                    _uiState.update {
+                        if (it.feedItems.isEmpty()) it.copy(feedItems = cached.data.items, feedError = null) else it
+                    }
+                    // 缓存还新鲜（TTL 内）就不用再打网络
+                    if (!force && System.currentTimeMillis() - cached.savedAt < FEED_TTL_MS) {
+                        _uiState.update { it.copy(feedLoadedAt = cached.savedAt, feedLoading = false) }
+                        return@launch
+                    }
+                }
+            }
+            // 2) 后台刷新：只有当前还没有内容时才显示整块 loading，避免有缓存时页面跳动
+            _uiState.update { it.copy(feedLoading = it.feedItems.isEmpty(), feedError = null) }
             try {
-                // 一次拉取 150 条：保证「社区」筛选能直接展示 50+ 条社区帖（后端上限 200）
-                val feed = portfolioRepository.feed(s.selectedPortfolioId, s.displayCurrency, limit = 150)
+                // 一次要 150 条：保证「社区」筛选能直接展示 50+ 条社区帖。
+                // 服务端单页上限 100，仓库层会自动按页拉齐，这里按业务需要写就行
+                val feed = portfolioRepository.feed(pid, s.displayCurrency, limit = FEED_LIMIT)
                 _uiState.update {
                     it.copy(
                         feedItems = feed.items,
@@ -245,7 +303,8 @@ class HomeViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             feedLoading = false,
-                            feedError = e.userMessage(),
+                            // 已经有（缓存）内容时不要拿错误条把它顶掉
+                            feedError = if (it.feedItems.isEmpty()) e.userMessage() else null,
                             feedLoadedAt = System.currentTimeMillis(),
                         )
                     }
@@ -254,7 +313,7 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun selectPortfolio(id: String?) {
+    fun selectPortfolio(id: String) {
         if (id == _uiState.value.selectedPortfolioId) return
         _uiState.update { it.copy(realizedPnlOverride = null) }
         viewModelScope.launch { settingsRepository.setSelectedPortfolioId(id) }
@@ -266,7 +325,7 @@ class HomeViewModel @Inject constructor(
      */
     fun saveRealizedPnl(displayValue: BigDecimal) {
         val s = _uiState.value
-        val pid = s.selectedPortfolioId ?: return
+        val pid = s.effectivePortfolioId ?: return
         val summary = s.summary ?: return
         val display = s.displayCurrency
         val base = summary.portfolio.baseCurrency
@@ -337,36 +396,24 @@ class HomeViewModel @Inject constructor(
     fun refresh() {
         val s = _uiState.value
         if (s.refreshing || s.loading || s.unconfigured) return
+        val pid = s.effectivePortfolioId
+        if (pid == null) {
+            _messages.trySend("还没有组合，先新建一个组合")
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(refreshing = true) }
             try {
-                if (s.selectedPortfolioId == null) {
-                    val (res, refreshResult) = portfolioRepository.refreshOverview(s.displayCurrency)
-                    _uiState.update {
-                        it.copy(
-                            overview = res.data, summary = null, portfolios = res.data.portfolios,
-                            fromCache = false, cacheSavedAt = res.savedAt, marketOpen = res.data.marketOpen,
-                            errorMessage = null, syncInterrupted = false, initialized = true,
-                        )
-                    }
-                    val msg = if (refreshResult.failed.isEmpty()) {
-                        "已刷新 ${refreshResult.updated} 个标的"
-                    } else {
-                        "已刷新 ${refreshResult.updated} 个，失败：${refreshResult.failed.joinToString()}"
-                    }
-                    _messages.trySend(msg)
-                } else {
-                    val sum = portfolioRepository.refreshSummary(s.selectedPortfolioId, s.displayCurrency)
-                    val chips = resolveChips(s.displayCurrency) ?: _uiState.value.portfolios
-                    _uiState.update {
-                        it.copy(
-                            summary = sum, overview = null, portfolios = chips, fromCache = false,
-                            cacheSavedAt = System.currentTimeMillis(), marketOpen = sum.marketOpen,
-                            errorMessage = null, syncInterrupted = false, initialized = true,
-                        )
-                    }
-                    _messages.trySend("已刷新")
+                val sum = portfolioRepository.refreshSummary(pid, s.displayCurrency)
+                val chips = resolveChips(s.displayCurrency) ?: _uiState.value.portfolios
+                _uiState.update {
+                    it.copy(
+                        summary = sum, overview = null, portfolios = chips, fromCache = false,
+                        cacheSavedAt = System.currentTimeMillis(), marketOpen = sum.marketOpen,
+                        errorMessage = null, syncInterrupted = false, initialized = true,
+                    )
                 }
+                _messages.trySend("已刷新")
             } catch (e: AppError) {
                 _messages.trySend(e.userMessage())
             } finally {
@@ -385,7 +432,10 @@ class HomeViewModel @Inject constructor(
     }
 
     companion object {
-        /** 动态流新鲜期：5 分钟 */
-        private const val FEED_TTL_MS = 5 * 60 * 1000L
+        /** 动态流一次要多少条：保证「社区」筛选能直接展示 50+ 条社区帖 */
+        private const val FEED_LIMIT = 150
+
+        /** 动态流新鲜期：10 分钟。命中本地缓存时直接展示、不打网络 */
+        private const val FEED_TTL_MS = 10 * 60 * 1000L
     }
 }

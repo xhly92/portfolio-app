@@ -1,15 +1,13 @@
 package com.pfapp.portfolio.core.ui.components
 
 import android.os.Build
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,7 +29,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,9 +48,15 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -74,6 +82,7 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * v1.18.0 / v1.18.1 Obsidian Glass 共享视觉组件（docs/design/README_AI_HANDOFF.md）：
@@ -102,12 +111,24 @@ fun rememberBackdropBlurEnabled(): Boolean = LocalHazeState.current != null && B
 // 1. 极光背景（缓慢漂移，让玻璃后的模糊内容一直在动）
 // ---------------------------------------------------------------------------
 
-/** 根级纯白背景（v1.19.0 Coolapk 风格：去掉极光与深色底，只保留 #FFFFFF） */
+/**
+ * 根级背景（轻盈玻璃 v2）：#F4F6FA 浅灰底 + 5 处极淡光斑（蓝 / 杏 / 淡紫）。
+ * 光斑压在卡片边缘下方，卡片的 42% 白玻璃才有东西可折射，观感才是"薄、透"而不是灰白塑料板。
+ * 深色模式保持纯深底，不铺光斑。
+ */
 @Composable
 fun AmbientAuroraBackground(modifier: Modifier = Modifier) {
     val colors = LocalAppColors.current
     Canvas(modifier = modifier) {
         drawRect(colors.pageBg)
+        if (colors.isDark) return@Canvas
+        val w = size.width
+        val h = size.height
+        drawAuroraOrb(Offset(w * -0.08f, h * -0.02f), w * 1.10f, colors.auroraBlue)
+        drawAuroraOrb(Offset(w * 1.04f, h * 0.08f), w * 0.92f, colors.auroraCyan)
+        drawAuroraOrb(Offset(w * 1.06f, h * 0.44f), w * 0.86f, colors.auroraIndigo)
+        drawAuroraOrb(Offset(w * -0.08f, h * 0.70f), w * 0.98f, colors.auroraBlue)
+        drawAuroraOrb(Offset(w * 0.62f, h * 1.04f), w * 1.20f, colors.auroraIndigo)
     }
 }
 
@@ -163,6 +184,8 @@ fun Modifier.glassEdge(
 @Composable
 fun GlassHeaderScaffold(
     modifier: Modifier = Modifier,
+    /** 标题栏下方预留的纯视觉渐隐羽化尾翼高度，不计入列表的 topInset */
+    featherOverlap: Dp = 0.dp,
     header: @Composable () -> Unit,
     content: @Composable (topInset: Dp) -> Unit,
 ) {
@@ -177,7 +200,7 @@ fun GlassHeaderScaffold(
         )
         val headerPlaceables = subcompose("glass_header", header).map { it.measure(headerConstraints) }
         val headerHeightPx = headerPlaceables.maxOfOrNull { it.height } ?: 0
-        val topInset = headerHeightPx.toDp()
+        val topInset = (headerHeightPx.toDp() - featherOverlap).coerceAtLeast(0.dp)
         val contentPlaceables = subcompose("glass_content") { content(topInset) }.map { it.measure(constraints) }
         layout(width, height) {
             contentPlaceables.forEach { it.placeRelative(0, 0) }
@@ -187,9 +210,10 @@ fun GlassHeaderScaffold(
 }
 
 /**
- * 吸顶玻璃标题栏（iOS 26 滚动边缘玻璃效果）：
- * 页面内容在 [LocalContentHazeState] 源里，滚动时卡片 / 文字从标题栏下方穿过，被实时模糊成流动的光影；
- * 列表在顶部（[scrolled] = false）时完全透明、与极光背景无缝衔接，一开始滚动才淡入磨砂底与底边高光。
+ * 吸顶渐隐标题栏（对齐 ColorOS / iOS 顶部渐隐雾面效果）：
+ * - 列表在顶部时完全透明，与页面背景无缝衔接；
+ * - 向上滚动时顶部浮现柔和的竖向渐隐雾面 + 轻度柔焦，内容滚入顶部下方自然淡出，无生硬边界。
+ * - 支持传 [collapseProgress]（0f..1f 实时跟手）或 [scrolled] 布尔值。
  */
 @Composable
 fun GlassScrollHeader(
@@ -197,55 +221,225 @@ fun GlassScrollHeader(
     modifier: Modifier = Modifier,
     shape: Shape = androidx.compose.ui.graphics.RectangleShape,
     blurRadius: Dp = 10.dp,
+    /** 边缘最深处保留的模糊混合比例 */
+    maxBlur: Float = 0.45f,
+    /** 底部向下延伸的渐隐羽化高度，用于柔化刚滚入顶部的列表内容 */
+    featherHeight: Dp = 18.dp,
+    /** 可选的实时滚动折叠进度（0f..1f），提供时优先于 [scrolled] 动画 */
+    collapseProgress: Float? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalAppColors.current
     val contentHaze = LocalContentHazeState.current
-    val progress = animateFloatAsState(
-        targetValue = if (scrolled) 1f else 0f,
-        animationSpec = tween(durationMillis = 240),
-        label = "scrollHeaderGlass",
+    val animProgress = rememberFrameAnim(
+        target = if (scrolled) 1f else 0f,
+        durationMillis = 200,
     )
-    // 保留玻璃效果（v1.20.1）：标题栏重新接入 Haze 实时模糊，但只在真正滚起来时才挂 hazeChild，
-    // 列表在顶部时既没有内容从下方穿过，也省掉一整块 RenderEffect 的绘制成本。
+    val activeProgress = collapseProgress ?: animProgress.value
+    val isActive = if (collapseProgress != null) collapseProgress > 0.01f else scrolled
+    val hazeStyle = remember(blurRadius) {
+        HazeStyle(
+            blurRadius = blurRadius,
+            backgroundColor = Color.Transparent,
+            tints = emptyList(),
+            noiseFactor = 0f,
+        )
+    }
     val blurModifier = if (
         contentHaze != null &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        scrolled
+        isActive
     ) {
         Modifier.hazeChild(
             state = contentHaze,
-            style = HazeStyle(
-                blurRadius = blurRadius,
-                backgroundColor = colors.pageBg,
-                tints = emptyList(),
-                noiseFactor = 0f,
-            ),
-        )
+            style = hazeStyle,
+        ) {
+            alpha = activeProgress.coerceIn(0f, 1f)
+            mask = Brush.verticalGradient(
+                0.0f to Color.Black.copy(alpha = maxBlur),
+                0.65f to Color.Black.copy(alpha = maxBlur * 0.72f),
+                1.0f to Color.Transparent,
+            )
+        }
     } else {
         Modifier
     }
     Column(
         modifier = modifier
-            .then(blurModifier)
             .clip(shape)
+            .then(blurModifier)
             .drawBehind {
-                val p = progress.value
+                val p = (collapseProgress ?: animProgress.value).coerceIn(0f, 1f)
                 if (p > 0.001f) {
-                    // 磨砂底：滚动后淡入；底部一条极细分隔线
-                    drawRect(colors.pageBg.copy(alpha = 0.88f * p))
-                    val lineH = 0.8.dp.toPx()
+                    // 顶部接近页面底色保证居中标题清晰，向下柔和羽化到完全透明，让滚上去的文字自然淡出
                     drawRect(
-                        color = colors.cardBorder.copy(alpha = p),
-                        topLeft = Offset(0f, size.height - lineH),
-                        size = Size(size.width, lineH),
+                        brush = Brush.verticalGradient(
+                            0.0f to colors.pageBg.copy(alpha = 0.98f * p),
+                            0.55f to colors.pageBg.copy(alpha = 0.90f * p),
+                            0.80f to colors.pageBg.copy(alpha = 0.52f * p),
+                            1.0f to colors.pageBg.copy(alpha = 0f),
+                        ),
                     )
                 }
             },
     ) {
-        // 标题栏内容自己避开状态栏（页面整屏延伸到状态栏下面，滚动时内容从状态栏后方穿过被模糊）
         Column(modifier = Modifier.statusBarsPadding(), content = content)
+        if (featherHeight > 0.dp) {
+            androidx.compose.foundation.layout.Spacer(Modifier.height(featherHeight))
+        }
     }
+}
+
+/**
+ * 顶部紧凑操作栏（只放右侧操作按钮；标题由 [MorphingScrollTitle] 叠加在外部负责平滑位移与缩放）。
+ */
+@Composable
+fun CollapsingHeaderBar(
+    title: String = "",
+    collapseProgress: () -> Float = { 0f },
+    modifier: Modifier = Modifier,
+    trailing: @Composable () -> Unit = {},
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .height(48.dp),
+    ) {
+        Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+            trailing()
+        }
+    }
+}
+
+/**
+ * 丝滑缩放位移标题（iOS / ColorOS 风格）：
+ * 单个 Text 节点从左下方大标题（28sp Bold）沿 smoothstep 曲线平滑滑向顶部栏正中央（视觉 17sp），
+ * 全程只在 graphicsLayer 绘制阶段更新 transform，零裁剪、零双标题跳变、零重组开销。
+ *
+ * 注意：请放在 [GlassScrollHeader] 的 `.clip()` **外侧**作为兄弟节点叠加，避免展开态在下方被裁剪。
+ */
+@Composable
+fun MorphingScrollTitle(
+    title: String,
+    collapseProgress: () -> Float,
+    modifier: Modifier = Modifier,
+    expandedOffsetY: Dp = 44.dp,
+) {
+    val colors = LocalAppColors.current
+    var containerWidthPx by remember { mutableFloatStateOf(0f) }
+    var textWidthPx by remember { mutableFloatStateOf(0f) }
+    val targetScale = 17f / 28f
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp)
+            .height(48.dp)
+            .onSizeChanged { containerWidthPx = it.width.toFloat() },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(
+            text = title,
+            color = colors.textPrimary,
+            fontSize = 28.sp,
+            lineHeight = 36.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.4).sp,
+            maxLines = 1,
+            modifier = Modifier
+                .onSizeChanged { textWidthPx = it.width.toFloat() }
+                .graphicsLayer {
+                    val raw = collapseProgress().coerceIn(0f, 1f)
+                    // Smoothstep S 型曲线：起步柔和、收尾轻盈落位到正中
+                    val p = raw * raw * (3f - 2f * raw)
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                    val scale = 1f + (targetScale - 1f) * p
+                    scaleX = scale
+                    scaleY = scale
+                    val targetX = if (containerWidthPx > 0f && textWidthPx > 0f) {
+                        ((containerWidthPx - textWidthPx * targetScale) / 2f).coerceAtLeast(0f)
+                    } else {
+                        0f
+                    }
+                    translationX = targetX * p
+                    translationY = expandedOffsetY.toPx() * (1f - p)
+                },
+        )
+    }
+}
+
+/**
+ * 列表顶部大标题占位：与 [MorphingScrollTitle] 的展开态高度对齐，
+ * 让首张卡片在展开态舒适地排在大标题下方，滚动时自然上推。
+ */
+@Composable
+fun LargeScrollTitle(
+    title: String,
+    collapseProgress: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.foundation.layout.Spacer(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(42.dp),
+    )
+}
+
+/**
+ * 底部渐隐羽化遮罩（对齐附件录屏）：
+ * 列表滚到底部悬浮胶囊下方时，通过柔和的竖向页面底色渐隐 + 轻度柔焦自然淡出，
+ * 既能看到内容平滑滑过底部边缘，又保持悬浮导航栏干净通透。
+ */
+@Composable
+fun GlassBottomScrim(
+    modifier: Modifier = Modifier,
+    contentHaze: HazeState? = LocalContentHazeState.current,
+    height: Dp = 116.dp,
+    blurRadius: Dp = 10.dp,
+    maxBlur: Float = 0.45f,
+) {
+    val colors = LocalAppColors.current
+    val hazeStyle = remember(blurRadius) {
+        HazeStyle(
+            blurRadius = blurRadius,
+            backgroundColor = Color.Transparent,
+            tints = emptyList(),
+            noiseFactor = 0f,
+        )
+    }
+    val blurModifier = if (contentHaze != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier.hazeChild(
+            state = contentHaze,
+            style = hazeStyle,
+        ) {
+            mask = Brush.verticalGradient(
+                0.0f to Color.Transparent,
+                0.35f to Color.Black.copy(alpha = maxBlur * 0.35f),
+                0.70f to Color.Black.copy(alpha = maxBlur * 0.78f),
+                1.0f to Color.Black.copy(alpha = maxBlur),
+            )
+        }
+    } else {
+        Modifier
+    }
+    Box(
+        modifier = modifier
+            .height(height)
+            .then(blurModifier)
+            .drawBehind {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to colors.pageBg.copy(alpha = 0f),
+                        0.28f to colors.pageBg.copy(alpha = 0.24f),
+                        0.60f to colors.pageBg.copy(alpha = 0.70f),
+                        0.84f to colors.pageBg.copy(alpha = 0.93f),
+                        1.0f to colors.pageBg.copy(alpha = 0.98f),
+                    ),
+                )
+            },
+    )
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAuroraOrb(center: Offset, radius: Float, color: Color) {
@@ -281,6 +475,7 @@ fun LiquidGlassCard(
     hero: Boolean = false,
     contentPadding: Dp = 12.dp,
     contentPaddingHorizontal: Dp? = null,
+    /** 竖直内边距默认只给 [contentPadding] 的一半：卡片左右留白够、上下更紧凑，整体不会显高 */
     contentPaddingVertical: Dp? = null,
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
@@ -304,18 +499,18 @@ fun LiquidGlassCard(
         listOf(colors.cardBorderTop, colors.cardBorderMid, colors.cardBorder),
     )
     val hPad = contentPaddingHorizontal ?: contentPadding
-    val vPad = contentPaddingVertical ?: contentPadding
+    val vPad = contentPaddingVertical ?: (contentPadding / 2)
 
     Column(
         modifier = modifier
             // 保留玻璃观感（v1.20.1）：静态边缘玻璃 + 按压反馈 + 节流后的滑动迎光；
             // 不再给每张卡片挂 graphicsLayer，也移除了读取传感器 / 逐帧刷新速度的旧实现。
             .shadow(
-                elevation = if (hero) 3.dp else 1.5.dp,
+                elevation = if (hero) 6.dp else 3.dp,
                 shape = shape,
                 clip = false,
-                ambientColor = Color(0x120F172A),
-                spotColor = Color(0x1A0F172A),
+                ambientColor = Color(0x0A17233A),
+                spotColor = Color(0x0D17233A),
             )
             .clip(shape)
             .background(fill, shape)
@@ -330,7 +525,7 @@ fun LiquidGlassCard(
                     strength = if (hero) 0.95f else 0.80f,
                 )
             }
-            .border(0.7.dp, borderBrush, shape)
+            .border(0.5.dp, borderBrush, shape)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
@@ -362,12 +557,11 @@ data class GlassNavItem(
     val icon: ImageVector,
 )
 
-/** 悬浮胶囊玻璃 Dock：高 64dp、左右 20dp、距底 16dp、圆角 32dp、glassDock + 32dp 模糊、1dp 镜面描边 */
 /**
- * 悬浮白底 Dock（v1.19.0 Coolapk 风格）：
- * 与普通卡片同款——纯白胶囊 + 极淡边框 + 轻投影；玻璃感只保留在边缘高光 / 冷色折射，
- * 以及滑动与切换时的动态：激活胶囊是一颗白色玻璃小胶囊，弹簧滑向选中项（带轻微拉伸过冲），
- * 列表滚动时 Dock 边缘迎光、被内容轻轻顶起。
+ * 悬浮全圆角磨砂玻璃胶囊 Dock：
+ * - 外层全圆角胶囊（[CircleShape]，高 62dp）：实时背景模糊（Haze 22dp）+ 半透明磨砂底 + 镜面高光细边；
+ * - 内层同心圆角滑动胶囊：由按帧积分的二阶物理弹簧（[rememberFrameSpring]）驱动平滑位移，高速切换时带液态拉伸与弹性回弹；
+ * - 交互：支持点击切换（按下缩放 + 选中图标轻弹 + 轻震动），也支持按住底栏左右拖动实时滑动切 Tab。
  */
 @Composable
 fun FloatingGlassBottomNav(
@@ -375,163 +569,293 @@ fun FloatingGlassBottomNav(
     currentRoute: String?,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    contentHaze: HazeState? = LocalContentHazeState.current,
 ) {
+    if (items.isEmpty()) return
     val colors = LocalAppColors.current
-    val contentHaze = LocalContentHazeState.current
     val scrollState = LocalGlassScrollState.current
-    // 保留玻璃效果（v1.20.1）：Dock 重新接入 Haze 实时背景模糊（半透明胶囊 + 12dp 模糊），
-    // 但整个 App 只有 Dock 与吸顶标题栏两处 blur child；卡片仍用轻量边缘玻璃，不挂离屏图层。
-    val shape = RoundedCornerShape(32.dp)
-    val pillShape = RoundedCornerShape(26.dp)
-    val liquid = rememberLiquidGlassDynamics(trackTouch = false)
-    val selectedIndex = items.indexOfFirst { it.route == currentRoute }
-    val safeIndex = selectedIndex.coerceAtLeast(0)
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
+    val selectedIndex = items.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+    var isDragging by remember { mutableStateOf(false) }
+    var dragHighlightIndex by remember { mutableIntStateOf(selectedIndex) }
+
+    val pillSpring = rememberFrameSpring(
+        target = selectedIndex.toFloat(),
+        stiffness = AppMotion.NAV_PILL_STIFFNESS,
+        dampingRatio = AppMotion.NAV_PILL_DAMPING,
+        active = !isDragging,
+    )
+    // 拖拽底栏时胶囊轻微浮起放大（点击按压反馈放在各 Tab 内部，避免触发整个 Dock 重组）
+    val pillLift = rememberFrameAnim(
+        target = if (isDragging) 1f else 0f,
+        durationMillis = if (isDragging) 100 else 160,
+    )
+
+    val pillShape = CircleShape
+    // 12dp 模糊在 62dp 高的胶囊上足够柔和通透，同时 GPU 采样成本比 22dp 降低约 3 倍
+    val hazeStyle = remember {
+        HazeStyle(
+            blurRadius = 12.dp,
+            backgroundColor = Color.Transparent,
+            tints = emptyList(),
+            noiseFactor = 0f,
+        )
+    }
     val blurModifier = if (contentHaze != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         Modifier.hazeChild(
             state = contentHaze,
-            style = HazeStyle(
-                blurRadius = 10.dp,
-                backgroundColor = colors.glassDock,
-                tints = emptyList(),
-                noiseFactor = 0f,
-            ),
+            style = hazeStyle,
         )
     } else {
         Modifier
     }
 
+    val dockBorderBrush = remember(colors.isDark) {
+        if (colors.isDark) {
+            Brush.verticalGradient(
+                listOf(
+                    Color(0x3DFFFFFF),
+                    Color(0x18FFFFFF),
+                    Color(0x0DFFFFFF),
+                ),
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(
+                    Color(0xFFFFFFFF),
+                    Color(0xD8F1F5F9),
+                    Color(0xA6E2E8F0),
+                ),
+            )
+        }
+    }
+
+    val pillFillBrush = remember(colors.navPillStart, colors.navPillEnd) {
+        Brush.verticalGradient(listOf(colors.navPillStart, colors.navPillEnd))
+    }
+
+    val pillBorderBrush = remember(colors.isDark, colors.navPillHighlight) {
+        if (colors.isDark) {
+            Brush.verticalGradient(
+                listOf(
+                    colors.navPillHighlight,
+                    Color(0x14FFFFFF),
+                    Color(0x08FFFFFF),
+                ),
+            )
+        } else {
+            // 浅色模式下选中态是干净的浅灰胶囊，用极淡描边即可
+            Brush.verticalGradient(
+                listOf(
+                    Color(0x080F172A),
+                    Color(0x040F172A),
+                ),
+            )
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
-            .height(64.dp)
-            .then(blurModifier)
+            .height(62.dp)
+            // 顺序关键：clip 必须在 hazeChild 之前，避免圆角外漏出模糊虚影
             .shadow(
-                elevation = 4.dp,
-                shape = shape,
+                elevation = if (colors.isDark) 8.dp else 10.dp,
+                shape = pillShape,
                 clip = false,
-                ambientColor = Color(0x160F172A),
-                spotColor = Color(0x240F172A),
+                ambientColor = if (colors.isDark) Color(0x44000000) else Color(0x160F172A),
+                spotColor = if (colors.isDark) Color(0x55000000) else Color(0x1E0F172A),
             )
-            .clip(shape)
-            .background(
-                if (contentHaze != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    colors.glassDock.copy(alpha = 0.88f)
-                } else {
-                    colors.glassDock
-                },
-                shape,
-            )
+            .clip(pillShape)
+            .then(blurModifier)
+            .background(colors.glassDock, pillShape)
             .drawBehind {
                 drawLiquidGlassOverlay(
                     colors = colors,
-                    cornerRadiusPx = 32.dp.toPx(),
+                    cornerRadiusPx = size.height / 2f,
                     press = 0f,
                     touch = null,
                     tilt = Offset.Zero,
                     scrollVelocity = scrollState.velocity,
-                    strength = 1.45f,
+                    strength = if (colors.isDark) 0.50f else 0.45f,
                 )
             }
-            .border(
-                width = 0.7.dp,
-                brush = Brush.verticalGradient(
-                    listOf(colors.cardBorderTop, colors.cardBorderMid, colors.cardBorder),
-                ),
-                shape = shape,
-            )
-            .padding(6.dp),
-        contentAlignment = Alignment.TopStart,
+            .border(width = 0.75.dp, brush = dockBorderBrush, shape = pillShape)
+            .padding(4.dp),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        val gap = 4.dp
-        val tabWidth = if (items.isEmpty()) 0.dp else (maxWidth - gap * (items.size - 1)) / items.size
-        // 激活胶囊：弹簧滑到选中 Tab（欠阻尼 → 到位时轻微过冲，像玻璃小水滴滑过去）
-        val indicatorOffset by animateDpAsState(
-            targetValue = (tabWidth + gap) * safeIndex,
-            animationSpec = spring(dampingRatio = 0.62f, stiffness = 260f),
-            label = "glassDockIndicator",
-        )
-        if (items.isNotEmpty()) {
+        val count = items.size
+        val tabWidth = maxWidth / count
+        val tabWidthPx = with(density) { tabWidth.toPx() }.coerceAtLeast(1f)
+        val lastIdx = (count - 1).toFloat()
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(count, tabWidthPx) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            val raw = (offset.x / tabWidthPx - 0.5f).coerceIn(0f, lastIdx)
+                            pillSpring.snapTo(raw)
+                            dragHighlightIndex = raw.roundToInt().coerceIn(0, count - 1)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            val raw = change.position.x / tabWidthPx - 0.5f
+                            // 两端橡胶微阻尼
+                            val clamped = when {
+                                raw < 0f -> raw * 0.22f
+                                raw > lastIdx -> lastIdx + (raw - lastIdx) * 0.22f
+                                else -> raw
+                            }
+                            pillSpring.snapTo(clamped)
+                            val nearest = clamped.roundToInt().coerceIn(0, count - 1)
+                            if (nearest != dragHighlightIndex) {
+                                dragHighlightIndex = nearest
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onDragEnd = {
+                            val targetIdx = pillSpring.value.roundToInt().coerceIn(0, count - 1)
+                            isDragging = false
+                            val targetRoute = items[targetIdx].route
+                            if (targetRoute != currentRoute) {
+                                onSelect(targetRoute)
+                            }
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                        },
+                    )
+                },
+        ) {
+            // 1. 底层滑动选中胶囊：不挂动态 shadow（避免每帧平移+缩放时重算硬件阴影导致掉帧）
             Box(
                 modifier = Modifier
                     .width(tabWidth)
                     .fillMaxHeight()
-                    // 用图形层平移代替 offset 布局：切页时胶囊滑动只更新图层，不触发重新布局
-                    .graphicsLayer { translationX = indicatorOffset.toPx() }
-                    .shadow(
-                        elevation = 0.8.dp,
-                        shape = pillShape,
-                        clip = false,
-                        ambientColor = Color(0x120F172A),
-                        spotColor = Color(0x180F172A),
-                    )
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(colors.navPillStart, colors.navPillEnd),
-                        ),
-                        pillShape,
-                    )
-                    .border(
-                        width = 0.5.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(colors.navPillHighlight, Color.Transparent),
-                        ),
-                        shape = pillShape,
-                    ),
+                    .graphicsLayer {
+                        val pos = pillSpring.value
+                        val speed = abs(pillSpring.velocity)
+                        val stretch = (speed * 0.010f).coerceIn(0f, 0.12f)
+                        val lift = pillLift.value
+                        translationX = pos * tabWidthPx
+                        scaleX = 1f + stretch + lift * 0.04f
+                        scaleY = 1f - stretch * 0.25f + lift * 0.04f
+                    }
+                    .clip(pillShape)
+                    .background(brush = pillFillBrush, shape = pillShape)
+                    .border(width = 0.6.dp, brush = pillBorderBrush, shape = pillShape),
             )
-        }
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(gap),
-        ) {
-            items.forEachIndexed { index, item ->
-                val selected = item.route == currentRoute
-                val active by animateFloatAsState(
-                    targetValue = if (selected) 1f else 0f,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
-                    label = "glassNavActive",
-                )
-                val tint = androidx.compose.ui.graphics.lerp(colors.navInactive, colors.brandSky, active)
-                val itemInteraction = remember(item.route) { MutableInteractionSource() }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(pillShape)
-                        .clickable(
-                            interactionSource = itemInteraction,
-                            indication = null,
-                            role = Role.Tab,
-                            onClickLabel = item.label,
-                        ) {
-                            if (!selected) onSelect(item.route)
-                        }
-                        .semantics { contentDescription = item.label },
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = null,
-                        tint = tint,
+
+            // 2. 前景 Tab 图标与文字
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items.forEachIndexed { index, item ->
+                    val isHighlighted = if (isDragging) index == dragHighlightIndex else index == selectedIndex
+                    Box(
                         modifier = Modifier
-                            .size(21.dp)
-                            .graphicsLayer {
-                                // 选中时图标轻微放大回弹
-                                val s = 1f + 0.08f * active
-                                scaleX = s
-                                scaleY = s
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    ) {
+                        GlassNavTab(
+                            item = item,
+                            selected = isHighlighted,
+                            onSelect = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(item.route)
                             },
-                    )
-                    Text(
-                        text = item.label,
-                        color = tint,
-                        fontSize = 11.sp,
-                        lineHeight = 13.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                    )
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+/** 单个 Tab：按下时图标与文字柔和收缩 + 极淡按压光晕；选中落位时图标轻快弹性回弹。 */
+@Composable
+private fun GlassNavTab(
+    item: GlassNavItem,
+    selected: Boolean,
+    onSelect: () -> Unit,
+) {
+    val colors = LocalAppColors.current
+    val pillShape = CircleShape
+    val interaction = remember(item.route) { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    // 选中回弹：带一点 easeOutBack 过冲，驱动图标落位轻弹
+    val selectBounce = rememberFrameAnim(
+        target = if (selected) 1f else 0f,
+        durationMillis = if (selected) AppMotion.TAB_SELECT_MS else AppMotion.TAB_DESELECT_MS,
+        easing = if (selected) ::easeOutBack else ::easeOutCubic,
+    )
+    // 按压缩放与光晕
+    val pressProgress = rememberFrameAnim(
+        target = if (pressed) 1f else 0f,
+        durationMillis = if (pressed) AppMotion.TAB_PRESS_MS else AppMotion.TAB_RELEASE_MS,
+    )
+    val tint = if (selected) colors.brandSky else colors.navInactive
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(pillShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Tab,
+                onClickLabel = item.label,
+            ) {
+                if (!selected) onSelect()
+            }
+            .semantics { contentDescription = item.label },
+        contentAlignment = Alignment.Center,
+    ) {
+        // 非选中态按下时的柔和光晕反馈（常驻节点，靠 graphicsLayer alpha 控制，切换不增删节点）
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer {
+                    alpha = if (selected) 0f else pressProgress.value.coerceIn(0f, 1f)
+                }
+                .background(colors.navTabPress, pillShape),
+        )
+        Column(
+            modifier = Modifier.graphicsLayer {
+                val pressScale = 1f - 0.09f * pressProgress.value
+                scaleX = pressScale
+                scaleY = pressScale
+            },
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                imageVector = item.icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier
+                    .size(21.dp)
+                    .graphicsLayer {
+                        val over = (selectBounce.value - 1f).coerceIn(0f, 0.5f)
+                        val s = 1f + 0.55f * over
+                        scaleX = s
+                        scaleY = s
+                        translationY = -1.5.dp.toPx() * over
+                    },
+            )
+            Text(
+                text = item.label,
+                color = tint,
+                fontSize = 10.5.sp,
+                lineHeight = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -688,15 +1012,33 @@ object GlassIcons {
             }
         }
     }
+
+    /** 下拉展开箭头（Hero 卡里的组合切换） */
+    val ChevronDown: ImageVector by lazy {
+        strokeIcon("GlassChevronDown") {
+            pencilPath {
+                moveTo(6f, 9.5f); lineTo(12f, 15.5f); lineTo(18f, 9.5f)
+            }
+        }
+    }
+
+    /** 勾选（组合下拉里标记当前选中项） */
+    val Check: ImageVector by lazy {
+        strokeIcon("GlassCheck") {
+            pencilPath {
+                moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f)
+            }
+        }
+    }
 }
 
-/** 通用小胶囊（汇率 / 隐私开关等）：浅灰底 + 极淡描边；按压有轻微回弹 + 触点淡光斑 */
+/** 通用小胶囊（汇率 / 隐私开关等）：白色 55% 玻璃底 + 0.5dp 白色边缘光；按压有轻微回弹 + 触点淡光斑 */
 @Composable
 fun GlassCapsule(
     modifier: Modifier = Modifier,
     contentColor: Color = LocalAppColors.current.textSecondary,
-    background: Color = LocalAppColors.current.chipLightBg,
-    borderColor: Color = LocalAppColors.current.cardBorder,
+    background: Color = LocalAppColors.current.surface.copy(alpha = 0.55f),
+    borderColor: Color = Color.White.copy(alpha = 0.9f),
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     content: @Composable () -> Unit,
@@ -708,6 +1050,13 @@ fun GlassCapsule(
     val liquid = rememberLiquidGlassDynamics(trackTouch = interactive)
     Box(
         modifier = modifier
+            .shadow(
+                elevation = 2.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = Color(0x0817233A),
+                spotColor = Color(0x0A17233A),
+            )
             .clip(shape)
             .background(background, shape)
             .drawBehind {
@@ -721,7 +1070,7 @@ fun GlassCapsule(
                     strength = 0.55f,
                 )
             }
-            .border(1.dp, borderColor, shape)
+            .border(0.5.dp, borderColor, shape)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
@@ -745,11 +1094,20 @@ fun GlassCapsule(
     }
 }
 
-/** 主按钮渐变（浅色模式墨黑 #111827 → 深灰 #374151；深色模式浅白 → 浅灰，配深色文字） */
+/**
+ * 主按钮渐变：
+ * - 浅色模式：墨黑 #12151A → 深灰 #374151，白字（原口径）；
+ * - 深色模式：深蓝灰 #3A4557 → #262E3B，浅字。原来深色模式是 #F3F4F6 → #CBD5E1 近白，
+ *   在 #0B0E13 的底上整屏最亮、很刺眼，改成深玻璃胶囊（文字用 OnChipDark，深色模式下已是浅色）。
+ */
 @Composable
 fun brandGradientBrush(): Brush {
     val colors = LocalAppColors.current
-    return Brush.linearGradient(listOf(colors.brandSky, colors.brandDeep))
+    return if (colors.isDark) {
+        Brush.linearGradient(listOf(Color(0xFF3A4557), Color(0xFF262E3B)))
+    } else {
+        Brush.linearGradient(listOf(colors.brandSky, colors.brandDeep))
+    }
 }
 
 /** 资产分类扇区渐变（由浅到本色） */
@@ -810,14 +1168,14 @@ fun PnLPill(
     }
 }
 
-/** 小圆形图标按钮（顶部「＋」添加：38dp、sky 15% 底、sky 32% 描边；按压液态回弹 + 光晕） */
+/** 小圆形图标按钮（顶部「＋」添加：34dp、白色 62% 玻璃底 + 0.5dp 白色边缘光；按压液态回弹 + 光晕） */
 @Composable
 fun GlassCircleIconButton(
     onClick: () -> Unit,
     icon: ImageVector,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    size: Dp = 38.dp,
+    size: Dp = 34.dp,
 ) {
     val colors = LocalAppColors.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -826,7 +1184,7 @@ fun GlassCircleIconButton(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(colors.brandSky.copy(alpha = 0.15f), CircleShape)
+            .background(colors.surface.copy(alpha = 0.62f), CircleShape)
             .drawBehind {
                 drawLiquidGlassOverlay(
                     colors = colors,
@@ -838,7 +1196,7 @@ fun GlassCircleIconButton(
                     strength = 0.85f,
                 )
             }
-            .border(1.dp, colors.brandSky.copy(alpha = 0.32f), CircleShape)
+            .border(0.5.dp, Color.White.copy(alpha = 0.92f), CircleShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

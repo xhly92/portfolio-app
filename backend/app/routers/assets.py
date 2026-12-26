@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..container import Services
-from ..deps import get_services, get_session, require_user
+from ..deps import get_services, get_session, require_personal_api, require_user
 from ..models import Asset
 from ..schemas import (
     AssetDetailOut,
@@ -140,6 +140,7 @@ _LEVEL_ORDER = {"red": 0, "yellow": 1, "info": 2}
 @router.get(
     "/{symbol_key}/insights",
     response_model=InsightsOut,
+    dependencies=[Depends(require_personal_api)],
     summary="个股资讯 / 评级趋势 / 分红 / 风险提醒（每块独立 available，失败只隐藏不报错）",
 )
 async def get_asset_insights(

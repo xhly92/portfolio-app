@@ -77,6 +77,20 @@ object NetworkModule {
         return builder.build()
     }
 
+    /**
+     * 手机直连外部行情源用的干净客户端：不走自己的 baseUrl / Token 拦截器，
+     * 超时也给得短一些（行情取不到就快速失败，界面继续用最后已知价）。
+     */
+    @Provides
+    @Singleton
+    @Named("external")
+    fun provideExternalOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
     @Provides
     @Singleton
     fun provideRetrofit(client: OkHttpClient, json: Json): Retrofit = Retrofit.Builder()
@@ -88,6 +102,7 @@ object NetworkModule {
     @Provides
     @Singleton
     fun providePortfolioApi(retrofit: Retrofit): PortfolioApi = retrofit.create(PortfolioApi::class.java)
+
 
     /** AI 诊断专用：七维详细报告生成较慢（20~60s），单独放宽读超时到 120s */
     @Provides
@@ -124,6 +139,21 @@ object DatabaseModule {
 
     @Provides
     fun provideCacheDao(db: CacheDatabase): CacheDao = db.cacheDao()
+
+    /**
+     * 个人业务库：与缓存库物理分库（portfolio_user.db）。
+     * 清缓存、升级缓存结构永远不会碰到用户自己的组合 / 持仓 / 家庭资产 / 备份数据。
+     */
+    @Provides
+    @Singleton
+    fun providePortfolioDatabase(
+        @dagger.hilt.android.qualifiers.ApplicationContext context: android.content.Context,
+    ): com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase =
+        androidx.room.Room.databaseBuilder(
+            context,
+            com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase::class.java,
+            "portfolio_user.db",
+        ).build()
 }
 
 @Module
@@ -144,4 +174,5 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindFamilyAssetRepository(impl: FamilyAssetRepositoryImpl): FamilyAssetRepository
+
 }

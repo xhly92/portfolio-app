@@ -5,7 +5,7 @@
 
 ## 1. 客户端定位与范围
 
-- 形态：**单用户自用客户端**，对接用户自己部署的后端（手机与服务器在同一局域网，或服务器有公网地址）。无登录/注册页，只有「服务器地址 + API Token」两个配置项。
+- 形态：**单用户自用客户端**，对接用户自己部署的后端（手机与服务器在同一局域网，或服务器有公网地址）。无登录/注册页；v1.28.0 起服务器地址与访问凭证随安装包内置（构建时写入 `BuildConfig`），设置页不再要求用户填写，只保留「测试连接」自检。
 - 设计蓝本：用户提供的首页设计稿（我的组合 / 底部导航：组合・体检・AI 诊断・设置）。
 - 用户已拍板、**客户端必须遵守**的三条：
   1. **今日盈亏按市场分行展示，永不相加**（A 股行显示 CNY 金额，美股行显示 USD 金额）；
@@ -19,7 +19,7 @@
 | 组合（首页 Tab） | 组合筛选条、深色总资产卡、持仓列表、添加持仓入口、下拉刷新 | overview / summary / refresh / market/refresh |
 | 体检（Tab） | 健康分环、预警列表、四组分布（自绘环形图）、单组合历史净值曲线（自绘折线） | overview / summary / snapshots |
 | AI 诊断（Tab） | 占位页（V1.1 再做） | 无 |
-| 设置（Tab） | 服务器地址、Token、测试连接、展示币种、涨跌配色、刷新全部行情、清除缓存、关于 | healthz / market/status / market/refresh |
+| 设置（Tab） | 服务连接（内置地址/凭证只读）、测试连接、展示币种、涨跌配色、刷新全部行情、清除缓存、关于 | healthz / market/status / market/refresh |
 | 添加持仓（底部弹层） | 选组合 → 搜索标的 → 填数量/成本 → 提交 | assets/search / POST holdings |
 | 持仓详情 | 看标的与盈亏、改数量/成本、删持仓、改行业分类 | assets/{key} / PUT・DELETE holdings / PATCH assets |
 | 组合管理 | 新建、改名/改基准币种、删除 | portfolios POST/PATCH/DELETE |
@@ -284,8 +284,8 @@ android/
 
 | 区块 | 内容 | 行为 |
 | :--- | :--- | :--- |
-| 服务器 | `服务器地址` 输入框（默认值空，placeholder `http://192.168.1.10:8000`；模拟器提示 `http://10.0.2.2:8000`） | 实时校验 `HttpUrl` 可解析，保存去尾斜杠；保存后清空全部缓存（缓存数据属于旧服务器） |
-| | `API Token` 密码框（可切明文） | 存 `TokenStore` |
+| 服务器 | 只读展示内置地址（`BuildConfig.API_BASE_URL`，默认 `http://34.92.172.102:8000/`） | v1.28.0 起用户不可编辑；要换地址改 `android/local.properties` 的 `pf.apiBaseUrl` 后重新打包 |
+| 访问凭证 | 只读展示「已内置 / 未内置」（`BuildConfig.API_TOKEN`） | Token 由构建机 `local.properties` 的 `pf.apiToken` 注入，不入库；轮换 Token 后需重新打包 |
 | | 「测试连接」按钮 | ① `GET /healthz` 免鉴权：通=服务器在线；② `GET /api/v1/market/status` 带 Token：200=正常，401=Token 错误，其它=异常。三步结果分别提示 |
 | 展示 | 展示币种 CNY / USD | 写 `SettingsStore.currency`；所有请求的 `currency` 参数跟随 |
 | | 涨跌配色 红涨绿跌 / 绿涨红跌 | 写 `SettingsStore.redUpGreenDown`，默认红涨绿跌 |
@@ -669,7 +669,7 @@ class AuthInterceptor(private val tokenProvider: () -> String?) : Interceptor {
 1. 用 Android Studio（Ladybug 2024.2+，自带 JDK 17+）直接 `Open` 仓库里的 `android/` 目录，等 Sync 完成后 Run；或
 2. 命令行：装 JDK 17+、Android SDK（`platforms;android-35` + `build-tools;35.0.0`），在 `android/` 下建一个 `local.properties` 写 `sdk.dir=<你的 SDK 路径>`，然后 `./gradlew :app:assembleDebug`（Linux/macOS）或 `gradlew.bat :app:assembleDebug`（Windows）。
 3. 真机安装：`adb install -r dist/app-debug.apk`（或把 APK 传到手机直接安装，需允许「安装未知来源应用」）。
-4. 首次打开 → 底部「设置」→ 填服务器地址（模拟器用 `http://10.0.2.2:8000`；真机填电脑局域网 IP 如 `http://192.168.1.10:8000`，手机与电脑同一 Wi-Fi）+ API Token → 「测试连接」显示成功 → 回首页。
+4. 装好直接打开即可（地址与凭证已内置）→ 底部「设置」→「测试连接」显示「连接正常」→ 回首页。要连本机后端就在 `android/local.properties` 写 `pf.apiBaseUrl=http://10.0.2.2:8000`（模拟器）或局域网 IP 后重新打包。
 
 **实现时踩到的编译问题（后来者注意）**：
 - `Text(...)`  composable **没有** `fontFeatureSettings` 参数（那是 `TextStyle` 的属性），传了会报 "None of the following candidates is applicable"；已全部移除，等宽数字样式如需恢复请用 `style = TextStyle(fontFeatureSettings = "tnum")`。
@@ -690,7 +690,7 @@ App 的「服务器地址」就是一个普通 URL（`normalizeBaseUrl` 支持 `
 
 操作步骤（以方式 A 为例）：
 1. 服务端确认：`curl https://<公网地址>/healthz` 返回 `{"status":"ok"}`；`curl -H "Authorization: Bearer <token>" https://<公网地址>/api/v1/market/status` 返回汇率与市场状态。
-2. 手机安装 `dist/app-debug.apk` → 首次启动在首页引导里点「去设置」（或底部「设置」）→ 服务器地址填 `https://<公网地址>`，API Token 填后端 `API_TOKEN` → 点「测试连接」→ 显示「连接成功」→ 回首页。若提示「服务器可达，但 Token 无效或未填写」说明地址通、Token 不对。
+2. 手机安装 `dist/app-debug.apk`（v1.28.0 起地址与凭证内置，装好即用）。要用隧道地址调试：在 `android/local.properties` 写 `pf.apiBaseUrl=https://<公网地址>/` 重新打包 → 底部「设置」点「测试连接」→ 显示「连接正常」即可；若提示「内置凭证与服务器不一致」说明 Token 与该后端不匹配。
 3. 空库首次打开是空态：先到「组合」点「＋」新建组合（基准币种 CNY 或 USD 都行），再在首页点「+ 添加持仓」搜索标的录入（A 股：代码/中文名/拼音首字母，如 `600519`、`茅台`、`gzmt`；美股：`NVDA`、`QQQ`）。
 
 ## 13. 里程碑与工作量
@@ -948,3 +948,28 @@ App 的「服务器地址」就是一个普通 URL（`normalizeBaseUrl` 支持 `
 - 原因：v1.20.1 在 GlassScrollHeader 底部叠加的「滑动迎光带」直接用未归一化的 scrollState.velocity（px/帧，最大可达 20+）乘 alpha，且浅色主题下 primaryBlue 是墨黑 #111827，导致 alpha 被放大到接近 1 画出整条黑色横线。
 - 修复：移除标题栏这条额外的速度渐变带（标题栏玻璃感仍由 Haze 实时模糊 + 磨砂底 + 0.8dp 细边框提供），卡片 / Dock 的迎光带仍使用归一化到 ±1 的 scrollVelocity / 26，不受影响。
 - 构建成功，38 单测全绿；versionCode 41 / versionName 1.20.2；产物 dist/app-debug.apk。
+## 19. ~~v1.29.0 账号体系落地记录（as-built，2026-12-24）~~ **已回滚，v1.30.0 恢复单用户**
+> ⛔ **本记录已失效**：用户 2026-12-24 决定不做注册登录，v1.30.0 已删除 `core/auth/SessionStore.kt`、`core/network/AuthApi.kt`、`data/api/AuthDtos.kt`、`AuthRepository(+Impl)`、`feature/auth/*`、`navigation/AuthGate.kt`、`GlassPrimaryButton`，`AuthInterceptor` 回归「只加内置 Token」，`MainActivity` 回归 `PortfolioAppRoot()`，设置页移除「账号」卡。
+> 当前生效的鉴权与启动链路见本文件 §16、§17（内置 `BuildConfig.API_BASE_URL` / `API_TOKEN`）。以下内容仅作历史存档。
+
+
+**结构**（与 §18 的玻璃体系保持一致，没有引入新视觉语言）：
+
+| 层 | 文件 | 说明 |
+| :--- | :--- | :--- |
+| 存储 | `core/auth/SessionStore.kt` | DataStore（`session`）存 `token/email/user_id/expires_at`；对外只暴露 `AuthState = Loading / SignedOut / SignedIn`。同文件里的 `SessionTokenHolder` 是给 OkHttp 用的内存副本（拦截器在后台线程，不能 `runBlocking` 读 DataStore） |
+| 网络 | `core/network/AuthApi.kt`、`data/api/AuthDtos.kt` | 7 个接口 + DTO；baseUrl 仍是占位 `http://localhost/`，由 `DynamicBaseUrlInterceptor` 改写 |
+| 鉴权头 | `core/network/RuntimeConfig.kt` | `AuthInterceptor`：**有会话发会话 Token，没有才回落 `BuildConfig.API_TOKEN`**（迁移期旧包兼容） |
+| 仓库 | `domain/repository/AuthRepository.kt`、`data/repository/AuthRepositoryImpl.kt` | `capability/sendCode/verify/me/logout/clearLocal`；错误统一走 `ErrorMapper` |
+| 闸门 | `navigation/AuthGate.kt` | `Loading` → 玻璃底占位；`SignedOut && capability.loginReady` → 登录页；其余 → `PortfolioAppRoot()`。同时订阅 `AuthEventBus`，任意 401 清本地会话（等价于回到登录页） |
+| 页面 | `feature/auth/LoginScreen.kt`、`AuthViewModel.kt` | 一页两态：邮箱 → 6 格验证码；60s 重发倒计时；错误是输入框下方 11.5sp 红字 |
+| 组件 | `core/ui/components/Glass.kt` 新增 `GlassPrimaryButton` | 48dp / 999dp 胶囊 / 白 97%→80% 竖向渐变 / 1dp 内描边（顶白 → 底 rimCyan）/ 禁用态白 66%；**不用纯黑**（§18 口径） |
+| 设置 | `feature/settings/*` | 「账号」卡插为第一张（邮箱 + 状态 + 注册时间 + 最近登录 + 红字「退出登录」），其余四张卡不动 |
+
+**行为决策**
+
+1. **没配 SMTP 也不锁死 App**：启动先打 `/auth/status`，`login_ready=false` 就按旧内置凭证进主界面，设置页第一张卡显示「未登录 + 原因」。这样后端没升级、或换了服务器忘配 SMTP 时，App 仍然可打开。
+2. **401 不再引导用户去设置页填 Token**（那条链路已经删掉），改为提示「登录已失效，请重新登录」并自动回登录页。
+3. 会话 30 天，服务端在剩余不足 15 天时滑动续期；单账号最多 5 个会话，超出踢最旧。
+
+**验证**：`gradlew.bat :app:testDebugUnitTest :app:assembleDebug` → BUILD SUCCESSFUL，versionCode 63 / versionName 1.29.0，产物 `dist/app-debug.apk`（13.8 MB）。真机交互链路（发码 → 收码 → 登录 → 重启仍登录 → 退出 → 再登录）尚未在设备上跑过，本机 `adb devices` 无设备。

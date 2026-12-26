@@ -45,9 +45,9 @@ private val LightColors = lightColorScheme(
 /** 深色 Material 配色（对话框、BottomSheet、输入框、Snackbar 等 Material 组件跟随） */
 private val DarkColors = darkColorScheme(
     primary = DarkAppColors.brandSky,
-    onPrimary = DarkAppColors.onChipDark,
+    onPrimary = Color(0xFF111827),   // primary 在深色模式是浅底 #F3F4F6，文字必须深色（不能用 onChipDark，它已改为浅色）
     secondary = DarkAppColors.textPrimary,
-    onSecondary = DarkAppColors.onChipDark,
+    onSecondary = Color(0xFF111827),
     background = DarkAppColors.pageBg,
     onBackground = DarkAppColors.textPrimary,
     surface = DarkAppColors.surface,

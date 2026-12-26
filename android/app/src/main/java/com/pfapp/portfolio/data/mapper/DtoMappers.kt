@@ -25,6 +25,11 @@ import com.pfapp.portfolio.data.api.FamilyAssetItemOutDto
 import com.pfapp.portfolio.data.api.FamilyAssetSnapshotListOutDto
 import com.pfapp.portfolio.data.api.FamilyAssetSnapshotOutDto
 import com.pfapp.portfolio.data.api.FamilyAssetSummaryOutDto
+import com.pfapp.portfolio.data.api.MonthlyChangeOutDto
+import com.pfapp.portfolio.data.api.MonthlyChangesOutDto
+import com.pfapp.portfolio.data.api.NetWorthPointOutDto
+import com.pfapp.portfolio.data.api.NetWorthSeriesOutDto
+import com.pfapp.portfolio.data.api.NetWorthSummaryOutDto
 import com.pfapp.portfolio.data.api.MarketRefreshOutDto
 import com.pfapp.portfolio.data.api.MarketStatusItemOutDto
 import com.pfapp.portfolio.data.api.MarketStatusOutDto
@@ -39,6 +44,7 @@ import com.pfapp.portfolio.data.api.PortfolioSummaryOutDto
 import com.pfapp.portfolio.data.api.RatingActionOutDto
 import com.pfapp.portfolio.data.api.RatingBlockOutDto
 import com.pfapp.portfolio.data.api.RatingPeriodOutDto
+import com.pfapp.portfolio.data.api.SentimentOutDto
 import com.pfapp.portfolio.data.api.SnapshotPointOutDto
 import com.pfapp.portfolio.data.api.TodayPnlOutDto
 import com.pfapp.portfolio.data.api.WarningOutDto
@@ -62,7 +68,14 @@ import com.pfapp.portfolio.domain.model.FamilyAssetCategory
 import com.pfapp.portfolio.domain.model.FamilyAssetCategorySummary
 import com.pfapp.portfolio.domain.model.FamilyAssetItem
 import com.pfapp.portfolio.domain.model.FamilyAssetSnapshot
+import com.pfapp.portfolio.domain.model.MonthlyChange
+import com.pfapp.portfolio.domain.model.NetWorthPoint
+import com.pfapp.portfolio.domain.model.NetWorthSeries
+import com.pfapp.portfolio.domain.model.NetWorthSummary
 import com.pfapp.portfolio.domain.model.FamilyAssetSummary
+import com.pfapp.portfolio.domain.model.FixedKind
+import com.pfapp.portfolio.domain.model.MetalForm
+import com.pfapp.portfolio.domain.model.MetalKind
 import com.pfapp.portfolio.domain.model.Fx
 import com.pfapp.portfolio.domain.model.Health
 import com.pfapp.portfolio.domain.model.HoldingBasic
@@ -85,17 +98,33 @@ import com.pfapp.portfolio.domain.model.SnapshotPoint
 import com.pfapp.portfolio.domain.model.TodayPnl
 import com.pfapp.portfolio.domain.model.Warning
 import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 
 private fun String?.dec(): BigDecimal = this?.toBigDecimalOrNull() ?: BigDecimal.ZERO
 
 private fun String?.decOrNull(): BigDecimal? = this?.toBigDecimalOrNull()
 
+/** 「2027-12-24」→ LocalDate */
+private fun String?.localDateOrNull(): LocalDate? {
+    if (this.isNullOrBlank()) return null
+    return runCatching { LocalDate.parse(this.take(10)) }.getOrNull()
+}
+
 private fun String?.instantOrNull(): Instant? {
     if (this.isNullOrBlank()) return null
-    return runCatching { OffsetDateTime.parse(this).toInstant() }
-        .recoverCatching { Instant.parse(this) }
+    val raw = this.trim()
+    return runCatching { OffsetDateTime.parse(raw).toInstant() }
+        .recoverCatching { Instant.parse(raw) }
+        // 后端会返回不带时区的 UTC 时间（如 2026-12-24T11:03:21.410321），按 UTC 解释，
+        // 否则解析失败会一路变成 null，界面上的时间就显示成「—」
+        .recoverCatching { LocalDateTime.parse(raw).toInstant(ZoneOffset.UTC) }
+        .recoverCatching {
+            LocalDateTime.parse(raw.replace(' ', 'T')).toInstant(ZoneOffset.UTC)
+        }
         .getOrNull()
 }
 
@@ -392,6 +421,27 @@ fun FeedOutDto.toDomain(): Feed = Feed(
     hasMore = hasMore,
 )
 
+/** 本地缓存用：把领域对象写回后端同构 DTO，读回时继续复用 toDomain */
+fun Feed.toDto(): FeedOutDto = FeedOutDto(
+    scope = scope,
+    asOf = asOf?.toString(),
+    items = items.map { it.toDto() },
+    hasMore = hasMore,
+)
+
+fun FeedItem.toDto(): FeedItemOutDto = FeedItemOutDto(
+    id = id,
+    kind = kind,
+    title = title,
+    summary = summary,
+    source = source,
+    url = url,
+    publishedAt = publishedAt?.toString(),
+    symbolKey = symbolKey,
+    level = level,
+    sentiment = sentiment?.let { SentimentOutDto(label = it, score = null) },
+)
+
 // ---------- 家庭资产 ----------
 
 fun FamilyAssetItemOutDto.toDomain(): FamilyAssetItem = FamilyAssetItem(
@@ -403,6 +453,18 @@ fun FamilyAssetItemOutDto.toDomain(): FamilyAssetItem = FamilyAssetItem(
     amountCny = amountCny.dec(),
     note = note,
     updatedAt = updatedAt.instantOrNull(),
+    fixedKind = if (category == "fixed") FixedKind.fromKey(subType) else null,
+    annualRate = annualRate.decOrNull(),
+    annualInterest = annualInterest.decOrNull(),
+    maturityDate = maturityDate.localDateOrNull(),
+    daysToMaturity = daysToMaturity,
+    startDate = startDate.localDateOrNull(),
+    termDays = termDays,
+    matureInterest = matureInterest.decOrNull(),
+    metalKind = if (category == "metal") MetalKind.fromKey(metalKind) else null,
+    metalForm = if (category == "metal") MetalForm.fromKey(metalForm) else null,
+    grams = grams.decOrNull(),
+    unitPrice = unitPrice.decOrNull(),
 )
 
 fun FamilyAssetCategoryOutDto.toDomain(): FamilyAssetCategorySummary = FamilyAssetCategorySummary(
@@ -430,6 +492,13 @@ fun FamilyAssetSummaryOutDto.toDomain(): FamilyAssetSummary = FamilyAssetSummary
     categories = categories.map { it.toDomain() },
     items = items.map { it.toDomain() },
     hintBigAssetWithoutLiability = hints.bigAssetWithoutLiability,
+    fixedWeightedRate = fixedStats.weightedRate.decOrNull(),
+    fixedAnnualInterest = fixedStats.annualInterest.dec(),
+    fixedDueIn90d = fixedStats.dueIn90d.dec(),
+    fixedNextMaturity = fixedStats.nextMaturity.localDateOrNull(),
+    fixedRatedAmount = fixedStats.ratedAmount.dec(),
+    fixedTotalInterest = fixedStats.totalInterest.dec(),
+    fixedInterestCount = fixedStats.interestCount,
 )
 
 fun FamilyAssetSnapshotOutDto.toDomain(): FamilyAssetSnapshot = FamilyAssetSnapshot(
@@ -442,6 +511,52 @@ fun FamilyAssetSnapshotOutDto.toDomain(): FamilyAssetSnapshot = FamilyAssetSnaps
 )
 
 fun FamilyAssetSnapshotListOutDto.toDomain(): List<FamilyAssetSnapshot> = points.map { it.toDomain() }
+
+fun NetWorthPointOutDto.toDomain(): NetWorthPoint = NetWorthPoint(
+    date = date,
+    month = month,
+    totalAssets = totalAssets.dec(),
+    totalLiabilities = totalLiabilities.dec(),
+    netWorth = netWorth.dec(),
+    delta = delta.decOrNull(),
+    deltaPct = deltaPct.decOrNull(),
+    source = source,
+)
+
+fun NetWorthSummaryOutDto.toDomain(): NetWorthSummary = NetWorthSummary(
+    firstDate = firstDate,
+    lastDate = lastDate,
+    first = first.decOrNull(),
+    last = last.decOrNull(),
+    change = change.decOrNull(),
+    changePct = changePct.decOrNull(),
+    max = max.decOrNull(),
+    min = min.decOrNull(),
+    maxDrawdown = maxDrawdown.decOrNull(),
+    avgMonthlyChange = avgMonthlyChange.decOrNull(),
+    months = months,
+)
+
+fun NetWorthSeriesOutDto.toDomain(): NetWorthSeries = NetWorthSeries(
+    range = range,
+    granularity = granularity,
+    points = points.map { it.toDomain() },
+    summary = summary.toDomain(),
+)
+
+fun MonthlyChangeOutDto.toDomain(): MonthlyChange = MonthlyChange(
+    month = month,
+    date = date,
+    netWorth = netWorth.dec(),
+    totalAssets = totalAssets.dec(),
+    totalLiabilities = totalLiabilities.dec(),
+    delta = delta.decOrNull(),
+    deltaPct = deltaPct.decOrNull(),
+    changeBy = changeBy?.mapValues { it.value?.decOrNull() },
+    source = source,
+)
+
+fun MonthlyChangesOutDto.toDomain(): List<MonthlyChange> = items.map { it.toDomain() }
 
 // ---------- 收益走势（日 / 周 / 月 / 年） ----------
 

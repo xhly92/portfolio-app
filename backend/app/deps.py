@@ -25,6 +25,17 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
         yield session
 
 
+async def require_personal_api(request: Request) -> None:
+    """阶段 6：个人数据只存手机本地。ENABLE_PERSONAL_API=0 时，这些「有状态」接口统一回 404，
+    而不是去查已经删掉的个人表（那样只会 500，客户端也看不懂）。"""
+    settings: Settings = request.app.state.settings
+    if not settings.enable_personal_api:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="个人数据已改为只存手机本地，服务端不再提供该接口（请升级 App）",
+        )
+
+
 async def require_user(
     request: Request,
     authorization: str | None = Header(default=None),

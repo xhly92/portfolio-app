@@ -5,9 +5,13 @@ import com.pfapp.portfolio.domain.model.AiDiagnosisState
 import com.pfapp.portfolio.domain.model.AssetOption
 import com.pfapp.portfolio.domain.model.Cached
 import com.pfapp.portfolio.domain.model.FamilyAssetCategory
+import com.pfapp.portfolio.domain.model.FamilyAssetDraft
 import com.pfapp.portfolio.domain.model.FamilyAssetSnapshot
+import com.pfapp.portfolio.domain.model.MonthlyChange
+import com.pfapp.portfolio.domain.model.NetWorthSeries
 import com.pfapp.portfolio.domain.model.FamilyAssetSummary
 import com.pfapp.portfolio.domain.model.Feed
+import com.pfapp.portfolio.domain.model.Fx
 import com.pfapp.portfolio.domain.model.Insights
 import com.pfapp.portfolio.domain.model.MarketRefreshResult
 import com.pfapp.portfolio.domain.model.MarketStatusSnapshot
@@ -73,11 +77,23 @@ interface PortfolioRepository {
     /** 最近一次缓存的组合简要列表（筛选条 chips） */
     suspend fun portfolios(currency: String): List<PortfolioBrief>?
 
+    /**
+     * 同步读本地缓存里的汇率（来自最近一次 overview，不发起网络）。
+     * 资产页只在卡片里显示一行「USD/CNY x.xxxx」，没必要为此多打一次接口。
+     */
+    suspend fun cachedFx(currency: String): Fx?
+
     /** 清空全部缓存（切换服务器 / 设置页清除缓存） */
     suspend fun invalidateAll()
 
     /** 动态流：portfolioId=null 表示「全部资产」聚合视图；kind 由后端合并并按 warning 置顶排序 */
     suspend fun feed(portfolioId: String?, currency: String, limit: Int = 20, offset: Int = 0): Feed
+
+    /**
+     * 动态流本地缓存（上次成功拉取的整份列表，落 Room）。
+     * 首页进页面先拿它秒出内容，再按需静默刷新；没有缓存返回 null。
+     */
+    suspend fun cachedFeed(portfolioId: String?, limit: Int = 20): Cached<Feed>?
 
     /** AI 诊断状态与当前报告（GET，不消耗次数）；portfolioId=null 表示全部资产 */
     suspend fun aiDiagnosis(portfolioId: String?): AiDiagnosisState
@@ -114,25 +130,32 @@ interface FamilyAssetRepository {
     /** 同步读本地缓存（不发起网络），用于切回页面秒显 */
     suspend fun cachedSummary(): FamilyAssetSummary?
 
-    suspend fun createItem(
-        category: FamilyAssetCategory,
-        name: String,
-        amount: BigDecimal,
-        currency: String,
-        note: String?,
-    )
+    suspend fun createItem(draft: FamilyAssetDraft)
 
-    suspend fun updateItem(
-        id: String,
-        category: FamilyAssetCategory,
-        name: String,
-        amount: BigDecimal,
-        currency: String,
-        note: String?,
-    )
+    suspend fun updateItem(id: String, draft: FamilyAssetDraft)
 
     suspend fun deleteItem(id: String)
 
     /** 月度快照（升序，含较上一期变动） */
     suspend fun snapshots(limit: Int = 24): List<FamilyAssetSnapshot>
+
+    /** 补写「今天」的点位（幂等）；失败不影响页面，调用方应 try/catch */
+    suspend fun ensureTodayNetWorthPoint()
+
+    /** 净资产时间轴：range = 1M / 3M / 6M / 1Y / ALL（≤3 个月给日粒度，更长按月） */
+    suspend fun netWorthSeries(range: String = "6M"): NetWorthSeries
+
+    /** 近 N 个月的月末净值与环比（升序） */
+    suspend fun monthlyChanges(months: Int = 12): List<MonthlyChange>
+
+    /** 补录某个历史月份（写月末点，source=manual，幂等） */
+    suspend fun backfillNetWorth(
+        month: String,
+        netWorth: BigDecimal?,
+        totalAssets: BigDecimal?,
+        totalLiabilities: BigDecimal?,
+    )
+
+    /** 删除某个人工补录点（只能删 manual） */
+    suspend fun deleteNetWorthPoint(date: String)
 }

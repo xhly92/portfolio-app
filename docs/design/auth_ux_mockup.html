@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>邮箱验证码登录 UX 稿 v4 · 我的组合</title>
+<style>
+  :root{
+    --page-bg:#F4F6FA;
+    --text-primary:#12151A;
+    --text-secondary:#6B7280;
+    --text-tertiary:#A6ADB8;
+    --chip-light:rgba(18,21,26,0.07);
+    --divider:rgba(18,21,26,0.07);
+    --glass-card:rgba(255,255,255,0.56);
+    --rim-cyan:#A8C4F0;
+    --up-red:#E4503F;
+    --ok-green:#1FA971;
+  }
+  *{box-sizing:border-box;-webkit-font-smoothing:antialiased;}
+  html,body{margin:0;padding:0;}
+  body{
+    width:1760px;padding:56px 64px 44px;
+    background:
+      radial-gradient(1200px 700px at 6% -12%, #EAF1FF 0%, rgba(234,241,255,0) 62%),
+      radial-gradient(900px 620px at 96% 8%, #F3EEFF 0%, rgba(243,238,255,0) 58%),
+      #EDEFF4;
+    font-family:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+    color:var(--text-primary);
+  }
+  .head{margin:0 0 30px 4px;}
+  .head h1{font-size:25px;line-height:1.25;margin:0 0 8px;letter-spacing:-0.3px;font-weight:650;}
+  .head h1 span{color:var(--text-tertiary);font-weight:500;font-size:17px;}
+  .head p{margin:0;font-size:13.5px;color:var(--text-secondary);}
+  .row{display:flex;gap:34px;align-items:flex-start;}
+  .col{width:390px;flex:0 0 auto;}
+  .cap{margin:14px 2px 0;font-size:12.5px;color:var(--text-secondary);line-height:1.65;}
+  .cap b{color:var(--text-primary);font-weight:600;}
+  .tag{display:inline-block;font-size:10.5px;line-height:1;padding:4px 7px;border-radius:6px;background:rgba(18,21,26,0.06);color:var(--text-secondary);margin-right:6px;vertical-align:1px;}
+  .tag.rec{background:rgba(31,169,113,0.10);color:#1B8A5D;}
+
+  .phone{position:relative;width:390px;height:844px;border-radius:44px;overflow:hidden;background:var(--page-bg);
+    box-shadow:0 26px 54px -22px rgba(20,28,44,0.34), 0 2px 6px rgba(20,28,44,0.07), inset 0 0 0 1px rgba(255,255,255,0.9);}
+  .orb{position:absolute;border-radius:50%;filter:blur(46px);pointer-events:none;}
+  .orb.a{width:420px;height:420px;left:-150px;top:-130px;background:radial-gradient(circle,rgba(168,196,240,0.26),rgba(168,196,240,0) 68%);}
+  .orb.b{width:460px;height:460px;right:-190px;top:60px;background:radial-gradient(circle,rgba(196,184,244,0.20),rgba(196,184,244,0) 68%);}
+  .orb.c{width:520px;height:520px;left:-140px;bottom:-230px;background:radial-gradient(circle,rgba(168,196,240,0.18),rgba(168,196,240,0) 70%);}
+
+  .status{position:relative;z-index:3;height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 26px;font-size:13px;font-weight:600;}
+  .status .icons{display:flex;gap:5px;align-items:center;opacity:.85;}
+  .bar{width:3px;background:var(--text-primary);border-radius:2px;}
+  .bar.b1{height:4px}.bar.b2{height:6px}.bar.b3{height:8px}.bar.b4{height:10px}
+  .batt{width:22px;height:11px;border:1.4px solid var(--text-primary);border-radius:3.5px;position:relative;opacity:.85;}
+  .batt:after{content:"";position:absolute;left:1.6px;top:1.6px;bottom:1.6px;width:13px;background:var(--text-primary);border-radius:2px;}
+  .batt:before{content:"";position:absolute;right:-4px;top:3.4px;width:2px;height:4px;background:var(--text-primary);border-radius:0 2px 2px 0;}
+
+  .screen{position:relative;z-index:2;padding:0 22px;height:calc(844px - 52px);display:flex;flex-direction:column;}
+
+  .brand{display:flex;align-items:center;gap:10px;margin-top:6px;}
+  .logo{width:38px;height:38px;border-radius:13px;display:flex;align-items:center;justify-content:center;
+    background:linear-gradient(150deg,rgba(255,255,255,0.96),rgba(255,255,255,0.62));
+    box-shadow:0 1px 0 rgba(255,255,255,0.9), 0 6px 14px -8px rgba(24,32,48,0.35), inset 0 0 0 1px rgba(255,255,255,0.85);
+    font-size:17px;font-weight:700;letter-spacing:-0.5px;}
+  .brand .nm{font-size:15px;font-weight:650;}
+  .brand .sub{font-size:11px;color:var(--text-tertiary);margin-top:2px;}
+
+  .hero{margin-top:44px;}
+  .hero h2{margin:0;font-size:31px;line-height:1.24;letter-spacing:-0.8px;font-weight:680;}
+  .hero p{margin:10px 0 0;font-size:13.5px;line-height:1.7;color:var(--text-secondary);}
+
+  .glass{position:relative;border-radius:18px;padding:1.2px;
+    background:linear-gradient(150deg, #FFFFFF 0%, rgba(255,255,255,0.92) 18%, rgba(255,255,255,0.62) 38%, rgba(168,196,240,0.85) 62%, rgba(168,196,240,0.45) 82%, rgba(18,21,26,0.10) 100%);
+    box-shadow:0 12px 26px -18px rgba(22,32,50,0.32), 0 2px 5px rgba(22,32,50,0.05);}
+  .glass > .in{position:relative;border-radius:17px;background:var(--glass-card);
+    backdrop-filter:blur(16px) saturate(150%);-webkit-backdrop-filter:blur(16px) saturate(150%);overflow:hidden;}
+  .glass > .in:before{content:"";position:absolute;left:14%;right:14%;top:0;height:1px;
+    background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,0.95),rgba(255,255,255,0));}
+  .pad{padding:16px;}
+
+  .hint{display:flex;gap:9px;align-items:flex-start;}
+  .hint .dot{width:22px;height:22px;border-radius:8px;flex:0 0 auto;margin-top:1px;background:rgba(18,21,26,0.06);
+    display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--text-secondary);font-weight:600;}
+  .hint p{margin:0;font-size:12.5px;line-height:1.62;color:var(--text-secondary);}
+  .hint p b{color:var(--text-primary);font-weight:600;}
+
+  /* 按钮：48dp 胶囊，白玻璃（方案 A，非黑色） */
+  .btn{width:100%;height:48px;border-radius:999px;border:0;display:flex;align-items:center;justify-content:center;gap:8px;
+    font-family:inherit;font-size:15px;font-weight:600;letter-spacing:0.3px;}
+  .btn-glass{position:relative;color:var(--text-primary);
+    background:linear-gradient(180deg, rgba(255,255,255,0.97), rgba(255,255,255,0.80));
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,0.95), 0 0 0 1px rgba(18,21,26,0.055),
+      0 10px 20px -14px rgba(22,32,50,0.42), inset 0 1px 0 rgba(255,255,255,1);}
+  .btn-glass:after{content:"";position:absolute;left:16%;right:16%;top:0;height:1px;
+    background:linear-gradient(90deg,rgba(255,255,255,0),#fff,rgba(255,255,255,0));}
+  .btn-dim{color:var(--text-tertiary);background:rgba(255,255,255,0.66);box-shadow:inset 0 0 0 1px rgba(18,21,26,0.05);}
+
+  .agree{display:flex;gap:8px;align-items:flex-start;margin-top:14px;}
+  .cb{width:15px;height:15px;border-radius:5px;flex:0 0 auto;margin-top:2px;background:#fff;box-shadow:inset 0 0 0 1.3px rgba(18,21,26,0.22);}
+  .cb.on{background:var(--ok-green);box-shadow:none;display:flex;align-items:center;justify-content:center;}
+  .agree p{margin:0;font-size:11.5px;line-height:1.6;color:var(--text-secondary);}
+  .agree a{color:var(--text-primary);text-decoration:none;border-bottom:0.5px solid rgba(18,21,26,0.28);padding-bottom:0.5px;}
+
+  .spacer{flex:1;}
+  .foot{font-size:11px;line-height:1.7;color:var(--text-tertiary);text-align:center;}
+  .foot .sep{margin:0 6px;opacity:.6;}
+
+  /* SheetField：浅灰底 12dp 圆角 44dp 高 无描边 */
+  .field{height:44px;border-radius:12px;background:var(--chip-light);display:flex;align-items:center;padding:0 14px;
+    font-size:15px;color:var(--text-primary);}
+  .field .ph{color:var(--text-tertiary);}
+  .field .caret{width:1.5px;height:18px;background:var(--text-primary);margin-left:1px;opacity:.7;}
+  .field-label{font-size:11.5px;color:var(--text-tertiary);margin:0 2px 8px;}
+
+  /* 6 位验证码分格 */
+  .codes{display:flex;gap:8px;justify-content:space-between;}
+  .cell{flex:1;height:54px;border-radius:14px;background:var(--chip-light);display:flex;align-items:center;justify-content:center;
+    font-size:22px;font-weight:600;font-family:"SF Mono",Consolas,monospace;color:var(--text-primary);}
+  .cell.focus{background:#fff;box-shadow:0 0 0 1px rgba(18,21,26,0.10), 0 6px 14px -10px rgba(22,32,50,0.4);}
+  .cell.empty{color:var(--text-tertiary);}
+
+  .resend{display:flex;align-items:center;justify-content:space-between;margin-top:14px;font-size:12.5px;color:var(--text-secondary);}
+  .resend .cnt{color:var(--text-tertiary);}
+  .resend b{color:var(--text-primary);font-weight:600;}
+  .err{font-size:11.5px;color:var(--up-red);margin-top:10px;display:flex;gap:6px;align-items:flex-start;line-height:1.5;}
+  .err .ic{width:14px;height:14px;border-radius:50%;background:rgba(228,80,63,0.12);color:var(--up-red);
+    display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex:0 0 auto;margin-top:1px;}
+
+  .mail{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-primary);font-weight:600;}
+
+  /* 账号卡 */
+  .acct{display:flex;align-items:center;gap:12px;}
+  .avatar{width:48px;height:48px;border-radius:16px;flex:0 0 auto;background:linear-gradient(150deg,#E7ECF5,#D8DFEC);
+    display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:650;color:#5A6577;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,0.9);}
+  .acct .who{flex:1;min-width:0;}
+  .acct .nm{font-size:15px;font-weight:650;}
+  .acct .meta{font-size:11.5px;color:var(--text-tertiary);margin-top:4px;}
+  .pill{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:10.5px;font-weight:600;
+    color:#1B8A5D;background:rgba(31,169,113,0.10);}
+  .rowline{display:flex;align-items:center;justify-content:space-between;padding:13px 2px;font-size:13.5px;}
+  .rowline + .rowline{border-top:1px solid var(--divider);}
+  .rowline .r{color:var(--text-tertiary);font-size:12.5px;display:flex;align-items:center;gap:6px;}
+  .chev{width:6px;height:6px;border-right:1.4px solid var(--text-tertiary);border-top:1.4px solid var(--text-tertiary);transform:rotate(45deg);}
+  .danger{color:var(--up-red);}
+  .sec-title{font-size:11.5px;font-weight:600;color:var(--text-tertiary);letter-spacing:0.6px;margin:22px 4px 9px;}
+  /* 设置页复用样式 */
+  .sect{font-size:13.5px;font-weight:650;margin-bottom:8px;}
+  .info{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--text-secondary);padding:6px 0;}
+  .info b{color:var(--text-primary);font-weight:500;font-size:13px;}
+  .divider{height:1px;background:var(--divider);margin:10px 0 4px;}
+  .textbtn{text-align:center;font-size:14px;font-weight:600;padding:10px 0 2px;}
+  .obtn{height:46px;border-radius:999px;background:rgba(255,255,255,0.72);
+    box-shadow:inset 0 0 0 1px rgba(18,21,26,0.10);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;}
+  .lbl{font-size:13px;color:var(--text-secondary);margin-bottom:6px;}
+  .seg{display:flex;background:var(--chip-light);border-radius:999px;padding:3px;}
+  .seg span{flex:1;text-align:center;font-size:12.5px;padding:7px 0;border-radius:999px;color:var(--text-secondary);}
+  .seg span.on{background:#fff;color:var(--text-primary);font-weight:600;box-shadow:0 2px 6px -3px rgba(20,28,44,0.35);}
+</style>
+</head>
+<body>
+
+<div class="head">
+  <h1>邮箱验证码登录 UX 稿 v4 <span>· 我的组合 · 按钮方案 A</span></h1>
+  <p>输邮箱 → 收 6 位码 → 验证即登录；首次验证自动建号，不设密码。卡片走 glassEdge 边缘，主按钮是白玻璃胶囊（非黑色），输入沿用「添加条目」的 SheetField。</p>
+</div>
+
+<div class="row">
+
+  <!-- ① 输入邮箱 -->
+  <div class="col">
+    <div class="phone">
+      <div class="orb a"></div><div class="orb b"></div><div class="orb c"></div>
+      <div class="status"><span>9:41</span>
+        <div class="icons"><span class="bar b1"></span><span class="bar b2"></span><span class="bar b3"></span><span class="bar b4"></span>
+          <span style="margin-left:6px;font-size:10.5px;font-weight:600;">5G</span><span class="batt" style="margin-left:5px;"></span></div>
+      </div>
+      <div class="screen">
+        <div class="brand"><div class="logo">组</div>
+          <div><div class="nm">我的组合</div><div class="sub">持仓 · 资产 · 体检</div></div>
+        </div>
+        <div class="hero">
+          <h2>登录你的组合</h2>
+          <p>输入邮箱，我们发一个 6 位验证码给你。<br>不用记密码，换手机也能登。</p>
+        </div>
+
+        <div class="glass" style="margin-top:32px;">
+          <div class="in pad">
+            <div class="field-label">邮箱</div>
+            <div class="field">xhly92@gmail.com<span class="caret"></span></div>
+            <div class="hint" style="margin-top:14px;">
+              <div class="dot">1</div>
+              <p><b>首次验证会自动创建账号</b>，邮箱就是你的账号。</p>
+            </div>
+            <div class="agree">
+              <div class="cb on"><svg viewBox="0 0 10 10" style="width:9px;height:9px;"><path d="M1 5.2 L3.7 8 L9 1.6" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+              <p>已阅读并同意 <a>《用户协议》</a> 与 <a>《隐私政策》</a></p>
+            </div>
+          </div>
+        </div>
+
+        <button class="btn btn-glass" style="margin-top:18px;">获取验证码</button>
+
+        <div class="spacer"></div>
+        <div class="foot">数据只存在你自己的服务器<span class="sep">·</span>不构成投资建议<br><span style="opacity:.75">v1.28.0</span></div>
+      </div>
+    </div>
+    <div class="cap"><span class="tag rec">屏①</span><b>输入邮箱</b><br>一张卡里放邮箱 + 一句说明 + 协议；主按钮白玻璃胶囊放在卡片外，未勾协议时按钮置灰。</div>
+  </div>
+
+  <!-- ② 输入验证码 -->
+  <div class="col">
+    <div class="phone">
+      <div class="orb a"></div><div class="orb b"></div><div class="orb c"></div>
+      <div class="status"><span>9:41</span>
+        <div class="icons"><span class="bar b1"></span><span class="bar b2"></span><span class="bar b3"></span><span class="bar b4"></span>
+          <span style="margin-left:6px;font-size:10.5px;font-weight:600;">5G</span><span class="batt" style="margin-left:5px;"></span></div>
+      </div>
+      <div class="screen">
+        <div class="brand"><div class="logo">组</div>
+          <div><div class="nm">我的组合</div><div class="sub">持仓 · 资产 · 体检</div></div>
+        </div>
+        <div class="hero" style="margin-top:40px;">
+          <h2>输入验证码</h2>
+          <p>已发送到 <span class="mail">xhly92@gmail.com</span><br>10 分钟内有效。</p>
+        </div>
+
+        <div class="glass" style="margin-top:30px;">
+          <div class="in pad" style="padding:18px 16px;">
+            <div class="codes">
+              <div class="cell">8</div>
+              <div class="cell">2</div>
+              <div class="cell">4</div>
+              <div class="cell focus"></div>
+              <div class="cell empty">·</div>
+              <div class="cell empty">·</div>
+            </div>
+            <div class="resend">
+              <span>没收到？<b>重新发送</b></span>
+              <span class="cnt">59s</span>
+            </div>
+          </div>
+        </div>
+
+        <button class="btn btn-dim" style="margin-top:18px;">验证并登录</button>
+
+        <div style="text-align:center;margin-top:16px;font-size:12.5px;color:var(--text-secondary);">换个邮箱</div>
+
+        <div class="spacer"></div>
+        <div class="foot">验证码 10 分钟有效，输错 5 次作废</div>
+      </div>
+    </div>
+    <div class="cap"><span class="tag rec">屏②</span><b>输入验证码</b><br>6 格分格输入（自动跳到下一格、支持粘贴整串）；6 位填满后主按钮才变实、可点。</div>
+  </div>
+
+  <!-- ③ 错误与限流态 -->
+  <div class="col">
+    <div class="phone">
+      <div class="orb a"></div><div class="orb b"></div><div class="orb c"></div>
+      <div class="status"><span>9:41</span>
+        <div class="icons"><span class="bar b1"></span><span class="bar b2"></span><span class="bar b3"></span><span class="bar b4"></span>
+          <span style="margin-left:6px;font-size:10.5px;font-weight:600;">5G</span><span class="batt" style="margin-left:5px;"></span></div>
+      </div>
+      <div class="screen">
+        <div class="brand"><div class="logo">组</div>
+          <div><div class="nm">我的组合</div><div class="sub">持仓 · 资产 · 体检</div></div>
+        </div>
+        <div class="hero" style="margin-top:40px;">
+          <h2>输入验证码</h2>
+          <p>已发送到 <span class="mail">xhly92@gmail.com</span><br>10 分钟内有效。</p>
+        </div>
+
+        <div class="glass" style="margin-top:30px;">
+          <div class="in pad" style="padding:18px 16px;">
+            <div class="codes">
+              <div class="cell">8</div>
+              <div class="cell">2</div>
+              <div class="cell">4</div>
+              <div class="cell">9</div>
+              <div class="cell">0</div>
+              <div class="cell">1</div>
+            </div>
+            <div class="err"><span class="ic">!</span><span>验证码不正确或已过期，请重新获取</span></div>
+            <div class="resend">
+              <span>没收到？<b>重新发送</b></span>
+              <span class="cnt">43s</span>
+            </div>
+          </div>
+        </div>
+
+        <button class="btn btn-glass" style="margin-top:18px;">验证并登录</button>
+
+        <div style="text-align:center;margin-top:16px;font-size:12.5px;color:var(--text-secondary);">换个邮箱</div>
+
+        <div class="spacer"></div>
+        <div class="foot">同一邮箱 1 小时最多 5 封，超了会提示稍后再试</div>
+      </div>
+    </div>
+    <div class="cap"><span class="tag">屏③</span><b>错误 / 限流态</b><br>错误只写在格子下方一行红字，不弹窗；重发有倒计时，限流文案同样落在这行。</div>
+  </div>
+
+    <!-- ④ 设置页（真实结构）+ 账号卡 -->
+  <div class="col">
+    <div class="phone">
+      <div class="orb a"></div><div class="orb b"></div><div class="orb c"></div>
+      <div class="status"><span>9:41</span>
+        <div class="icons"><span class="bar b1"></span><span class="bar b2"></span><span class="bar b3"></span><span class="bar b4"></span>
+          <span style="margin-left:6px;font-size:10.5px;font-weight:600;">5G</span><span class="batt" style="margin-left:5px;"></span></div>
+      </div>
+      <div class="screen" style="padding:0 16px;">
+        <div style="margin-top:6px;height:34px;display:flex;align-items:center;font-size:22px;font-weight:680;letter-spacing:-0.5px;">设置</div>
+
+        <!-- 新增：账号（页面第一张卡） -->
+        <div class="glass" style="margin-top:10px;"><div class="in pad">
+          <div class="sect">账号</div>
+          <div class="acct">
+            <div class="avatar">x</div>
+            <div class="who"><div class="nm" style="font-size:14.5px;">xhly92@gmail.com</div><div class="meta">2026-12-24 首次登录</div></div>
+            <span class="pill">已验证</span>
+          </div>
+          <div class="info"><span>登录方式</span><b>邮箱验证码</b></div>
+          <div class="info"><span>其他设备</span><b>最多 5 台 ›</b></div>
+          <div class="divider"></div>
+          <div class="textbtn danger">退出登录</div>
+        </div></div>
+
+        <!-- 原有：服务连接 -->
+        <div class="glass" style="margin-top:12px;"><div class="in pad">
+          <div class="sect">服务连接</div>
+          <div class="info"><span>服务器</span><b>34.92.172.102:8000</b></div>
+          <div class="info"><span>访问凭证</span><b>已内置</b></div>
+          <div class="obtn" style="margin-top:8px;">测试连接</div>
+          <div style="font-size:11px;color:var(--text-tertiary);line-height:1.6;margin-top:8px;">服务器地址与访问凭证已随安装包内置，装好即可使用，无需填写。</div>
+        </div></div>
+
+        <!-- 原有：显示 -->
+        <div class="glass" style="margin-top:12px;"><div class="in pad">
+          <div class="sect">显示</div>
+          <div class="lbl">外观</div>
+          <div class="seg"><span class="on">跟随系统</span><span>浅色</span><span>深色</span></div>
+          <div class="lbl" style="margin-top:12px;">展示币种（总资产、市值等统一折算为）</div>
+          <div class="seg"><span class="on">CNY 人民币</span><span>USD 美元</span></div>
+        </div></div>
+
+        <div style="font-size:11px;color:var(--text-tertiary);text-align:center;margin-top:14px;">↓ 数据 / 关于 沿用现有卡片，未改动</div>
+      </div>
+    </div>
+    <div class="cap"><span class="tag rec">屏④</span><b>设置页：账号卡融进现有结构</b><br>新增的「账号」卡放在最上面第一张，其余四张（服务连接 / 显示 / 数据 / 关于）原样保留；退出登录收进账号卡底部，红色文字按钮，不再单独占一张卡。</div>
+  </div>
+
+</div>
+</body>
+</html>

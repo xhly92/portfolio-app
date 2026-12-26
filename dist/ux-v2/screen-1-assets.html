@@ -1,0 +1,121 @@
+<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><style>
+* { box-sizing: border-box; -webkit-font-smoothing: antialiased; }
+html, body { margin:0; padding:0; width:390px; height:844px; }
+body {
+  font-family: -apple-system, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color:#12151A; background: linear-gradient(165deg,#F6F8FC 0%,#FFFFFF 38%,#FFFFFF 62%,#F2F5FA 100%);
+  overflow:hidden;
+}
+.status { display:flex; align-items:center; justify-content:space-between; padding:14px 18px 6px; font-size:12.5px; font-weight:600; color:#12151A; }
+.status .right { display:flex; align-items:center; gap:5px; font-size:11px; color:#12151A; }
+.dots { letter-spacing:1px; }
+.pill { display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:5px 10px; font-size:11.5px; font-weight:600; color:#374151; background:rgba(255,255,255,0.85); border:0.5px solid rgba(18,21,26,0.08); box-shadow:0 2px 8px rgba(23,35,58,0.05); }
+.page { padding: 4px 14px 90px; }
+h1 { font-size:26px; font-weight:800; letter-spacing:-0.4px; margin:8px 0 0; }
+.sub { font-size:12px; color:#8A93A0; margin-top:4px; }
+.card { background:#fff; border-radius:20px; border:0.5px solid rgba(18,21,26,0.06); box-shadow:0 6px 18px rgba(23,35,58,0.055); padding:10px 12px; margin-top:12px; }
+.row { display:flex; align-items:center; }
+.between { justify-content:space-between; }
+.gap6 { gap:6px; } .gap8 { gap:8px; } .gap12 { gap:12px; }
+.sec { font-size:14.5px; font-weight:700; letter-spacing:-0.2px; }
+.cap { font-size:11.5px; color:#9AA3AF; }
+.body13 { font-size:13px; color:#374151; }
+.num { font-variant-numeric: tabular-nums; font-feature-settings:"tnum"; }
+.strong { font-weight:700; }
+.divider { height:0.5px; background:rgba(18,21,26,0.07); margin:8px 0; }
+.chip { border-radius:999px; padding:7px 12px; font-size:12.5px; font-weight:600; background:#F3F5F8; color:#4B5563; border:0.5px solid rgba(18,21,26,0.05); }
+.chip.on { background:#12151A; color:#fff; border-color:#12151A; }
+.tag { border-radius:6px; padding:2px 6px; font-size:10.5px; font-weight:700; }
+.t-blue { color:#3E7BEA; background:rgba(91,141,239,0.12); }
+.t-teal { color:#2F8C83; background:rgba(78,167,158,0.14); }
+.t-gold { color:#9A7A16; background:rgba(201,162,39,0.16); }
+.t-amber { color:#9C6B12; background:rgba(236,174,85,0.18); }
+.t-red { color:#C2413A; background:rgba(220,90,80,0.12); }
+.t-grey { color:#6B7280; background:#F1F3F6; }
+.btn { border-radius:999px; background:linear-gradient(180deg,#1B1F27,#0E1116); color:#fff; font-size:15px; font-weight:700; text-align:center; padding:13px 0; box-shadow:0 8px 18px rgba(15,18,24,0.22); }
+.input { border:1px solid rgba(18,21,26,0.12); border-radius:14px; padding:12px 12px; font-size:14px; color:#12151A; background:#fff; display:flex; align-items:center; justify-content:space-between; }
+.input .ph { color:#B3BAC4; }
+.label { font-size:11.5px; color:#8A93A0; margin:10px 0 6px; }
+.bar { height:6px; border-radius:99px; background:#EDF1F6; overflow:hidden; }
+.bar > i { display:block; height:100%; border-radius:99px; }
+.dock { position:absolute; left:12px; right:12px; bottom:14px; height:64px; border-radius:24px; background:rgba(255,255,255,0.78); backdrop-filter: blur(18px); border:0.5px solid rgba(18,21,26,0.07); box-shadow:0 10px 26px rgba(23,35,58,0.10); display:flex; align-items:center; justify-content:space-around; }
+.dock .it { display:flex; flex-direction:column; align-items:center; gap:3px; font-size:10px; color:#9AA3AF; font-weight:600; }
+.dock .it.on { color:#12151A; }
+.ico { width:20px; height:20px; border-radius:7px; border:1.5px solid currentColor; opacity:.85; }
+.sheet { position:absolute; left:0; right:0; bottom:0; background:#fff; border-radius:26px 26px 0 0; box-shadow:0 -12px 30px rgba(23,35,58,0.14); padding:10px 16px 20px; }
+.handle { width:36px; height:4px; border-radius:99px; background:#C7CDD6; margin:0 auto 12px; }
+.scrim { position:absolute; inset:0; background:rgba(15,18,24,0.35); }
+</style></head><body>
+<div class="status" style="padding:10px 18px 2px"><div>11:55</div><div class="right"><span class="dots">▮▮▮</span><span>5G</span><span>94</span></div></div>
+<div class="page" style="padding:0 14px 80px">
+  <div class="row between" style="align-items:flex-start">
+    <div>
+      <h1 style="font-size:24px">家庭资产</h1>
+      <div class="sub" style="font-size:11.5px">家庭净资产（CNY）</div>
+    </div>
+    <div class="pill" style="margin-top:8px;font-size:11px;padding:4px 9px">◉ 隐藏金额</div>
+  </div>
+  <div class="num strong" style="font-size:29px; letter-spacing:-0.8px; margin-top:5px">¥1,976,479.78</div>
+  <div class="sub" style="margin-top:1px;font-size:11.5px">更新于 2026年12月</div>
+  <div class="divider" style="margin:9px 0 8px"></div>
+  <div class="row between">
+    <div><div class="cap">总资产</div><div class="num strong" style="font-size:13px;margin-top:2px">¥1,976,479.78</div></div>
+    <div><div class="cap">总负债</div><div class="num strong" style="font-size:13px;margin-top:2px">¥0.00</div></div>
+    <div style="text-align:right"><div class="cap">资产负债率</div><div class="num strong" style="font-size:13px;margin-top:2px">0.00%</div></div>
+  </div>
+
+  <div class="card" style="margin-top:10px">
+    <div class="row between">
+      <div class="sec">配置方案对标</div>
+      <div class="pill" style="font-size:10.5px;padding:3px 8px">当前对标：30-45岁 · 稳健平衡 ›</div>
+    </div>
+    <div style="margin-top:5px;font-size:12.5px;color:#6B7280">现金偏高 <span style="color:#B4801C" class="strong">+¥42.7万</span> · 固收缺口 <span style="color:#C2413A" class="strong">-¥16.8万</span></div>
+  </div>
+
+  <div class="card" style="margin-top:10px">
+    <div class="row between"><div class="sec">资产构成</div><div class="cap">共 4 大类</div></div>
+    <div class="row gap12" style="margin-top:6px">
+      <div style="position:relative; width:88px; height:88px; flex:0 0 88px">
+        <div style="width:88px;height:88px;border-radius:50%;
+          background:conic-gradient(#5B8DEF 0 128.5deg, #4EA79E 128.5deg 216deg, #C9A227 216deg 238.4deg, #ECAE55 238.4deg 360deg);
+          -webkit-mask:radial-gradient(circle, transparent 29px, #000 30px);"></div>
+        <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center">
+          <div style="font-size:9px;color:#9AA3AF">总资产</div>
+          <div class="num strong" style="font-size:12px">¥197.6万</div>
+        </div>
+      </div>
+      <div style="flex:1; display:grid; grid-template-columns:1fr 1fr; gap:5px 8px; align-content:center">
+        <div class="row gap6"><span style="width:7px;height:7px;border-radius:2px;background:#5B8DEF"></span><span style="font-size:11px">现金 <b>35.7%</b></span></div>
+        <div class="row gap6"><span style="width:7px;height:7px;border-radius:2px;background:#4EA79E"></span><span style="font-size:11px">固收 <b>24.3%</b></span></div>
+        <div class="row gap6"><span style="width:7px;height:7px;border-radius:2px;background:#C9A227"></span><span style="font-size:11px">贵金属 <b>6.2%</b></span></div>
+        <div class="row gap6"><span style="width:7px;height:7px;border-radius:2px;background:#ECAE55"></span><span style="font-size:11px">投资 <b>33.8%</b></span></div>
+      </div>
+    </div>
+    <div class="divider" style="margin:7px 0 6px"></div>
+    <div class="row between" style="font-size:11px;color:#6B7280"><span>现金 38.0% · 目标 15%</span><span style="color:#B4801C" class="strong">偏高 +¥42.7万</span></div>
+    <div class="bar" style="margin-top:4px"><i style="width:100%;background:linear-gradient(90deg,#8FB4F7,#5B8DEF)"></i></div>
+    <div class="row between" style="font-size:11px;color:#6B7280;margin-top:6px"><span>固收 25.9% · 目标 35%</span><span style="color:#C2413A" class="strong">缺口 -¥16.8万</span></div>
+    <div class="bar" style="margin-top:4px"><i style="width:74%;background:linear-gradient(90deg,#8ED3CB,#4EA79E)"></i></div>
+  </div>
+
+  <div class="card" style="margin-top:10px">
+    <div class="row between"><div class="sec">分类明细</div><div style="font-size:12px;color:#3E7BEA;font-weight:600">查看全部 ›</div></div>
+    <div class="divider" style="margin:6px 0 0"></div>
+    <div class="row between" style="padding:5px 0"><div><div style="font-size:13px;font-weight:700">现金</div><div class="cap">占比 35.7%</div></div><div class="num strong" style="font-size:13.5px">¥705,000.00</div></div>
+    <div class="divider" style="margin:0"></div>
+    <div class="row between" style="padding:5px 0"><div><div style="font-size:13px;font-weight:700">固收 <span class="tag t-teal" style="margin-left:3px">年化 2.89%</span></div><div class="cap">占比 24.3% · 90天内到期 ¥10万</div></div><div class="num strong" style="font-size:13.5px">¥481,000.00</div></div>
+    <div class="divider" style="margin:0"></div>
+    <div class="row between" style="padding:5px 0"><div><div style="font-size:13px;font-weight:700">贵金属 <span class="tag t-gold" style="margin-left:3px">金 200g · 银 3kg</span></div><div class="cap">占比 6.2% · 不计入三档对标</div></div><div class="num strong" style="font-size:13.5px">¥122,400.00</div></div>
+    <div class="divider" style="margin:0"></div>
+    <div class="row between" style="padding:5px 0"><div><div style="font-size:13px;font-weight:700">投资 <span class="tag t-amber" style="margin-left:3px">自动同步</span></div><div class="cap">占比 33.8% · 2 个组合</div></div><div class="num strong" style="font-size:13.5px">¥668,079.78</div></div>
+    <div class="divider" style="margin:0"></div>
+    <div class="row between" style="padding:5px 0"><div><div style="font-size:13px;font-weight:700">负债</div><div class="cap">未添加 · 家庭负债合计</div></div><div class="num strong" style="font-size:13.5px">¥0.00</div></div>
+  </div>
+</div>
+<div class="dock">
+  <div class="it"><div class="ico"></div>组合</div>
+  <div class="it on"><div class="ico"></div>资产</div>
+  <div class="it"><div class="ico" style="border-radius:50%"></div>AI 诊断</div>
+  <div class="it"><div class="ico" style="border-radius:50%"></div>设置</div>
+</div>
+</body></html>

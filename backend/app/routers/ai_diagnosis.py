@@ -8,10 +8,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..container import Services
-from ..deps import get_services, get_session, require_user
+from ..deps import get_services, get_session, require_personal_api, require_user
 from ..models import Portfolio
-from ..schemas import AiDiagnosisGenerateIn, AiDiagnosisStateOut
+from ..schemas import AiAnalyzeIn, AiAnalyzeOut, AiDiagnosisGenerateIn, AiDiagnosisStateOut
 from ..services.ai_service import AiDiagnosisError
+from ..timeutil import now_utc
 from ..services.portfolio_service import build_overview, build_summary
 
 router = APIRouter(prefix="/api/v1/ai-diagnosis", tags=["ai-diagnosis"])
@@ -65,7 +66,7 @@ def _service(services: Services):
     return services.ai_service
 
 
-@router.get("", response_model=AiDiagnosisStateOut, summary="读取 AI 诊断状态与当前报告（不消耗次数）")
+@router.get("", response_model=AiDiagnosisStateOut, dependencies=[Depends(require_personal_api)], summary="读取 AI 诊断状态与当前报告（不消耗次数）")
 async def get_ai_diagnosis(
     portfolio_id: uuid.UUID | None = Query(default=None, description="不传表示全部资产"),
     user_id: uuid.UUID = Depends(require_user),
@@ -85,7 +86,7 @@ async def get_ai_diagnosis(
     return AiDiagnosisStateOut(**state)
 
 
-@router.post("", response_model=AiDiagnosisStateOut, summary="生成 AI 诊断（同结构缓存命中不扣次数）")
+@router.post("", response_model=AiDiagnosisStateOut, dependencies=[Depends(require_personal_api)], summary="生成 AI 诊断（同结构缓存命中不扣次数）")
 async def generate_ai_diagnosis(
     payload: AiDiagnosisGenerateIn,
     user_id: uuid.UUID = Depends(require_user),
@@ -107,3 +108,28 @@ async def generate_ai_diagnosis(
     except AiDiagnosisError as e:
         raise HTTPException(status_code=_ERROR_STATUS.get(e.code, 502), detail=e.detail) from e
     return AiDiagnosisStateOut(**state)
+
+
+@router.post(
+    "/analyze",
+    response_model=AiAnalyzeOut,
+    summary="无状态 AI 诊断：只接收脱敏比例结构，不读写个人表、不落库",
+)
+async def analyze_ai_diagnosis(
+    payload: AiAnalyzeIn,
+    _: uuid.UUID = Depends(require_user),
+    services: Services = Depends(get_services),
+) -> AiAnalyzeOut:
+    ai = _service(services)
+    try:
+        result = await ai.analyze_payload(payload.payload or {})
+    except AiDiagnosisError as e:
+        raise HTTPException(status_code=_ERROR_STATUS.get(e.code, 502), detail=e.detail) from e
+    return AiAnalyzeOut(
+        report=result["report"],
+        generated_at=now_utc(),
+        model=result["model"],
+        prompt_version=result["prompt_version"],
+        tokens_in=result["tokens_in"],
+        tokens_out=result["tokens_out"],
+    )

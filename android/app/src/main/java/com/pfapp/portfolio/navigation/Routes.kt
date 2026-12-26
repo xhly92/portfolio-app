@@ -7,7 +7,7 @@ object Routes {
     const val ASSETS = "assets"
     const val ASSET_DETAIL = "assets/detail"
     const val ASSET_TREND = "assets/trend"
-    const val HEALTH = "health"
+    const val ASSET_ALLOCATION = "assets/allocation"
     const val AI = "ai"
     const val SETTINGS = "settings"
 

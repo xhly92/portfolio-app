@@ -1,5 +1,6 @@
 package com.pfapp.portfolio.feature.aidiagnosis
 
+import com.pfapp.portfolio.core.ui.components.AppSnackbarHost
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -39,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -98,7 +101,7 @@ import kotlin.math.roundToInt
 fun AiDiagnosisScreen(
     onOpenSettings: () -> Unit,
     onOpenHome: () -> Unit,
-    onOpenHealth: () -> Unit,
+
     modifier: Modifier = Modifier,
     vm: AiDiagnosisViewModel = hiltViewModel(),
 ) {
@@ -148,7 +151,7 @@ fun AiDiagnosisScreen(
 
     Scaffold(
         snackbarHost = {
-            SnackbarHost(snackbarHostState, modifier = Modifier.padding(bottom = 84.dp))
+            AppSnackbarHost(snackbarHostState, bottomInset = 88.dp)
         },
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -162,14 +165,15 @@ fun AiDiagnosisScreen(
 
                 state.unconfigured -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     EmptyState(
-                        title = "还没有连接服务器",
-                        subtitle = "请先在「设置」页填写服务器地址和 API Token",
+                        title = "服务未连接",
+                        subtitle = "安装包里没有内置服务配置，请重新安装应用",
                         actionText = "去设置",
                         onAction = onOpenSettings,
                     )
                 }
 
                 else -> GlassHeaderScaffold(
+                    featherOverlap = 18.dp,
                     header = {
                         GlassScrollHeader(
                             scrolled = scrolled && state.state != null,
@@ -226,7 +230,7 @@ fun AiDiagnosisScreen(
                                 modifier = Modifier.fillMaxSize().glassContentHazeSource(),
                                 state = listState,
                                 contentPadding = PaddingValues(
-                                    start = 16.dp, end = 16.dp, top = topInset + 8.dp, bottom = 104.dp,
+                                    start = 16.dp, end = 16.dp, top = topInset + 8.dp, bottom = 108.dp,
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
@@ -287,7 +291,9 @@ fun AiDiagnosisScreen(
                                     st.report == null -> {
                                         if (st.canGenerate) {
                                             if (state.generating) {
-                                                item(key = "generating") { GeneratingCard(regenerating = false) }
+                                                item(key = "generating") {
+                                                    GeneratingCard(regenerating = false, startedAt = state.generatingSince)
+                                                }
                                             } else {
                                                 item(key = "intro") {
                                                     IntroCard(
@@ -313,20 +319,14 @@ fun AiDiagnosisScreen(
                                                     onAction = onRequestRegenerate,
                                                 )
                                             }
-                                        } else if (st.isCached) {
-                                            item(key = "cached_hint") {
-                                                HintLine("组合结构未变化，已复用 ${formatAiTime(report.createdAt)} 生成的报告")
-                                            }
-                                        } else {
-                                            item(key = "expired_hint") {
-                                                HintLine("报告基于 ${formatAiTime(report.createdAt)} 的数据生成")
-                                            }
                                         }
                                         if (state.generating) {
-                                            item(key = "generating") { GeneratingCard(regenerating = true) }
+                                            item(key = "generating") {
+                                                GeneratingCard(regenerating = true, startedAt = state.generatingSince)
+                                            }
                                         }
                                         item(key = "report") {
-                                            ReportCard(report = report, onOpenHealth = onOpenHealth)
+                                            ReportCard(report = report)
                                         }
                                         state.actionError?.let { err ->
                                             item(key = "action_error") { Banner(err, isError = true) }
@@ -443,7 +443,7 @@ private fun IntroCard(remaining: Int, unlimited: Boolean, onGenerate: () -> Unit
 }
 
 @Composable
-private fun GeneratingCard(regenerating: Boolean) {
+private fun GeneratingCard(regenerating: Boolean, startedAt: Long?) {
     val steps = listOf("正在读取组合结构…", "正在解读集中度与配置…", "正在整理调整思路…")
     var step by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
@@ -452,26 +452,47 @@ private fun GeneratingCard(regenerating: Boolean) {
             step = (step + 1) % steps.size
         }
     }
+    // 已等待秒数：切页面回来也能对上真实进度，避免用户以为卡住
+    var elapsed by remember(startedAt) { mutableLongStateOf(0L) }
+    LaunchedEffect(startedAt) {
+        while (true) {
+            elapsed = startedAt?.let { ((System.currentTimeMillis() - it) / 1000L).coerceAtLeast(0L) } ?: 0L
+            delay(1000)
+        }
+    }
     AppCard(corner = 24.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = PrimaryBlue)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    text = if (regenerating) "正在重新生成诊断…" else "正在生成诊断…",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (regenerating) "正在重新生成诊断…" else "正在生成诊断…",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (elapsed > 0) {
+                        Text("${elapsed}s", fontSize = 12.sp, color = TextTertiary)
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(steps[step], fontSize = 13.sp, color = TextSecondary)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "可以切到其他页面或退到后台，生成会继续，回来还能看到结果。",
+                    fontSize = 12.sp,
+                    color = TextTertiary,
+                    lineHeight = 18.sp,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ReportCard(report: AiReport, onOpenHealth: () -> Unit) {
+private fun ReportCard(report: AiReport) {
     val hasV3 = report.dimensions.isNotEmpty()
     AppCard(corner = 24.dp) {
         Column(Modifier.fillMaxWidth()) {
@@ -491,14 +512,13 @@ private fun ReportCard(report: AiReport, onOpenHealth: () -> Unit) {
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "报告生成于 ${formatAiTime(report.createdAt)} · 已脱敏",
+                        text = "报告时间 ${formatAiTime(report.createdAt)} · 已脱敏",
                         fontSize = 12.sp,
-                        color = TextTertiary,
+                        fontWeight = FontWeight.Medium,
+                        color = TextSecondary,
                     )
                 }
-                TextButton(onClick = onOpenHealth) {
-                    Text("查看体检 ›", fontSize = 13.sp, color = PrimaryBlue)
-                }
+
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp), color = DividerColor)
 
@@ -821,12 +841,13 @@ private fun gradeLabel(score: Int): String = when {
     else -> "D 需关注"
 }
 
-private val AI_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.systemDefault())
+private val AI_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
 
 private fun formatAiTime(instant: Instant?): String = instant?.let { AI_TIME_FMT.format(it) } ?: "—"
 
 private fun AiReport.toCopyText(): String = buildString {
     appendLine(headline)
+    appendLine("报告时间：${formatAiTime(createdAt)}")
     if (totalScore != null) appendLine("总分：${fmt1(totalScore)} · ${grade ?: scoreGrade(totalScore)}")
     appendLine()
     if (dimensions.isNotEmpty()) {

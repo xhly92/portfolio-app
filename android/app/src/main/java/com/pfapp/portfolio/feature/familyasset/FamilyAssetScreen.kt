@@ -1,5 +1,6 @@
 package com.pfapp.portfolio.feature.familyasset
 
+import com.pfapp.portfolio.core.ui.components.AppSnackbarHost
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -63,6 +64,7 @@ fun FamilyAssetScreen(
     onOpenDetail: () -> Unit,
     onOpenTrend: () -> Unit,
     onOpenPortfolios: () -> Unit,
+    onOpenAllocation: () -> Unit,
     modifier: Modifier = Modifier,
     vm: FamilyAssetViewModel = hiltViewModel(),
 ) {
@@ -78,7 +80,7 @@ fun FamilyAssetScreen(
         vm.onScreenShown()
     }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState, modifier = Modifier.padding(bottom = 84.dp)) }, containerColor = Color.Transparent, contentWindowInsets = WindowInsets(0, 0, 0, 0), modifier = modifier) { padding ->
+    Scaffold(snackbarHost = { AppSnackbarHost(snackbarHostState, bottomInset = 88.dp) }, containerColor = Color.Transparent, contentWindowInsets = WindowInsets(0, 0, 0, 0), modifier = modifier) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
                 !state.initialized -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -86,8 +88,8 @@ fun FamilyAssetScreen(
                 }
                 state.unconfigured -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     EmptyState(
-                        title = "还没有连接服务器",
-                        subtitle = "请先在「设置」页填写服务器地址和 API Token",
+                        title = "服务未连接",
+                        subtitle = "安装包里没有内置服务配置，请重新安装应用",
                         actionText = "去设置",
                         onAction = onOpenSettings,
                     )
@@ -102,10 +104,9 @@ fun FamilyAssetScreen(
                     }
                     val error = state.errorMessage
                     val summary = state.summary
-                    // 同一帧先量标题栏高度再把 topInset 交给列表：切到本页时金额不会先闪到顶部标题栏再落下来
                     GlassHeaderScaffold(
+                        featherOverlap = 18.dp,
                         header = {
-                            // 吸顶玻璃标题栏：滚动时卡片 / 图表从它下方穿过、被实时模糊（顶部时完全透明）
                             GlassScrollHeader(
                                 scrolled = scrolled && summary != null,
                                 modifier = Modifier.fillMaxWidth(),
@@ -162,32 +163,43 @@ fun FamilyAssetScreen(
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize().glassContentHazeSource(),
                                     state = listState,
-                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topInset + 8.dp, bottom = 104.dp),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topInset + 8.dp, bottom = 108.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     if (state.fromCache) {
                                         item(key = "cache_banner") {
-                                            Banner("网络不可用，正在显示 ${formatClock(state.cacheSavedAt)} 的缓存数据")
+                                            Banner(
+                        if (state.cacheSavedAt > 0) {
+                            "网络不可用，显示本机保存的数据（${formatClock(state.cacheSavedAt)} 同步）"
+                        } else {
+                            "网络不可用，显示本机保存的离线数据"
+                        }
+                    )
                                         }
                                     }
                                     item(key = "hero") {
-                                        NetWorthHeroCard(summary = summary, hidden = hideAmounts)
+                                        NetWorthHeroCard(summary = summary, hidden = hideAmounts, fx = state.fx)
                                     }
                                     if (summary.isEmpty) {
                                         item(key = "empty_guide") {
                                             EmptyGuideCard(onStart = onOpenDetail)
                                         }
                                     } else {
-                                        if (summary.hintBigAssetWithoutLiability) {
-                                            item(key = "hint_liability") {
+                                        if ((summary.category("fixed")?.count ?: 0) > 0 && summary.fixedRatedAmount.signum() == 0) {
+                                            item(key = "hint_fixed_rate") {
                                                 Banner(
-                                                    message = "已记录大件资产，但没有记录任何负债。房贷已经还清了吗？",
-                                                    actionText = "记负债",
-                                                    onAction = {
-                                                        sheetTarget = EditTarget(null, FamilyAssetCategory.LIABILITY)
-                                                    },
+                                                    message = "固收还没填年化利率，补上就能算加权年化与到期提醒。",
+                                                    actionText = "去补",
+                                                    onAction = onOpenDetail,
                                                 )
                                             }
+                                        }
+                                        item(key = "allocation") {
+                                            AllocationPlanCard(
+                                                summary = summary,
+                                                hidden = hideAmounts,
+                                                onClick = onOpenAllocation,
+                                            )
                                         }
                                         item(key = "composition") {
                                             AssetCompositionCard(summary = summary, hidden = hideAmounts)
@@ -203,7 +215,7 @@ fun FamilyAssetScreen(
                                             )
                                         }
                                         item(key = "trend") {
-                                            TrendEntryCard(onClick = onOpenTrend, snapshots = state.snapshots)
+                                            TrendEntryCard(onClick = onOpenTrend, snapshots = state.snapshots, hidden = hideAmounts)
                                         }
                                         item(key = "add") {
                                             AddItemButton(onClick = {
@@ -234,8 +246,8 @@ fun FamilyAssetScreen(
             presetCategory = target.category,
             saving = state.saving,
             onDismiss = { sheetTarget = null },
-            onSave = { category, name, amount, currency, note ->
-                vm.saveItem(target.item?.id, category, name, amount, currency, note)
+            onSave = { draft ->
+                vm.saveItem(target.item?.id, draft)
                 sheetTarget = null
             },
         )

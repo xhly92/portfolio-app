@@ -1,0 +1,128 @@
+<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><style>
+* { box-sizing: border-box; -webkit-font-smoothing: antialiased; }
+html, body { margin:0; padding:0; width:390px; height:844px; }
+body {
+  font-family: -apple-system, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color:#12151A; background: linear-gradient(165deg,#F6F8FC 0%,#FFFFFF 38%,#FFFFFF 62%,#F2F5FA 100%);
+  overflow:hidden;
+}
+.status { display:flex; align-items:center; justify-content:space-between; padding:14px 18px 6px; font-size:12.5px; font-weight:600; color:#12151A; }
+.status .right { display:flex; align-items:center; gap:5px; font-size:11px; color:#12151A; }
+.dots { letter-spacing:1px; }
+.pill { display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:5px 10px; font-size:11.5px; font-weight:600; color:#374151; background:rgba(255,255,255,0.85); border:0.5px solid rgba(18,21,26,0.08); box-shadow:0 2px 8px rgba(23,35,58,0.05); }
+.page { padding: 4px 14px 90px; }
+h1 { font-size:26px; font-weight:800; letter-spacing:-0.4px; margin:8px 0 0; }
+.sub { font-size:12px; color:#8A93A0; margin-top:4px; }
+.card { background:#fff; border-radius:20px; border:0.5px solid rgba(18,21,26,0.06); box-shadow:0 6px 18px rgba(23,35,58,0.055); padding:10px 12px; margin-top:12px; }
+.row { display:flex; align-items:center; }
+.between { justify-content:space-between; }
+.gap6 { gap:6px; } .gap8 { gap:8px; } .gap12 { gap:12px; }
+.sec { font-size:14.5px; font-weight:700; letter-spacing:-0.2px; }
+.cap { font-size:11.5px; color:#9AA3AF; }
+.body13 { font-size:13px; color:#374151; }
+.num { font-variant-numeric: tabular-nums; font-feature-settings:"tnum"; }
+.strong { font-weight:700; }
+.divider { height:0.5px; background:rgba(18,21,26,0.07); margin:8px 0; }
+.chip { border-radius:999px; padding:7px 12px; font-size:12.5px; font-weight:600; background:#F3F5F8; color:#4B5563; border:0.5px solid rgba(18,21,26,0.05); }
+.chip.on { background:#12151A; color:#fff; border-color:#12151A; }
+.tag { border-radius:6px; padding:2px 6px; font-size:10.5px; font-weight:700; }
+.t-blue { color:#3E7BEA; background:rgba(91,141,239,0.12); }
+.t-teal { color:#2F8C83; background:rgba(78,167,158,0.14); }
+.t-gold { color:#9A7A16; background:rgba(201,162,39,0.16); }
+.t-amber { color:#9C6B12; background:rgba(236,174,85,0.18); }
+.t-red { color:#C2413A; background:rgba(220,90,80,0.12); }
+.t-grey { color:#6B7280; background:#F1F3F6; }
+.btn { border-radius:999px; background:linear-gradient(180deg,#1B1F27,#0E1116); color:#fff; font-size:15px; font-weight:700; text-align:center; padding:13px 0; box-shadow:0 8px 18px rgba(15,18,24,0.22); }
+.input { border:1px solid rgba(18,21,26,0.12); border-radius:14px; padding:12px 12px; font-size:14px; color:#12151A; background:#fff; display:flex; align-items:center; justify-content:space-between; }
+.input .ph { color:#B3BAC4; }
+.label { font-size:11.5px; color:#8A93A0; margin:10px 0 6px; }
+.bar { height:6px; border-radius:99px; background:#EDF1F6; overflow:hidden; }
+.bar > i { display:block; height:100%; border-radius:99px; }
+.dock { position:absolute; left:12px; right:12px; bottom:14px; height:64px; border-radius:24px; background:rgba(255,255,255,0.78); backdrop-filter: blur(18px); border:0.5px solid rgba(18,21,26,0.07); box-shadow:0 10px 26px rgba(23,35,58,0.10); display:flex; align-items:center; justify-content:space-around; }
+.dock .it { display:flex; flex-direction:column; align-items:center; gap:3px; font-size:10px; color:#9AA3AF; font-weight:600; }
+.dock .it.on { color:#12151A; }
+.ico { width:20px; height:20px; border-radius:7px; border:1.5px solid currentColor; opacity:.85; }
+.sheet { position:absolute; left:0; right:0; bottom:0; background:#fff; border-radius:26px 26px 0 0; box-shadow:0 -12px 30px rgba(23,35,58,0.14); padding:10px 16px 20px; }
+.handle { width:36px; height:4px; border-radius:99px; background:#C7CDD6; margin:0 auto 12px; }
+.scrim { position:absolute; inset:0; background:rgba(15,18,24,0.35); }
+</style></head><body>
+<div class="status"><div>11:55</div><div class="right"><span class="dots">▮▮▮</span><span>5G</span><span>94</span></div></div>
+<div class="page">
+  <div class="row gap8" style="align-items:center;margin-top:6px">
+    <div style="font-size:19px;font-weight:800">‹</div><h1 style="font-size:21px;margin:0">固收明细</h1>
+    <div style="flex:1"></div><div style="font-size:13px;font-weight:700">＋ 添加</div>
+  </div>
+
+  <div class="card" style="margin-top:10px">
+    <div class="row between">
+      <div><div class="cap">固收合计</div><div class="num strong" style="font-size:19px;margin-top:2px">¥481,000.00</div></div>
+      <div style="text-align:right"><div class="cap">加权年化</div><div class="num strong" style="font-size:16px;color:#2F8C83;margin-top:2px">2.89%</div></div>
+    </div>
+    <div class="divider"></div>
+    <div class="row between">
+      <div class="cap">预计年利息 <b style="color:#12151A">¥13,900</b></div>
+      <div class="cap">90 天内到期 <b style="color:#12151A">¥100,000</b></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row between" style="align-items:flex-start">
+      <div>
+        <div style="font-size:13.5px;font-weight:700">招行三年期大额存单</div>
+        <div class="cap" style="margin-top:3px">年化 3.15% · 到期一次性付息</div>
+      </div>
+      <div class="num strong" style="font-size:14px">¥300,000.00</div>
+    </div>
+    <div class="row between" style="margin-top:8px">
+      <div class="tag t-teal">2028-12-01 到期</div>
+      <div class="cap">距到期 1,082 天 · 利息约 ¥28,350</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row between" style="align-items:flex-start">
+      <div>
+        <div style="font-size:13.5px;font-weight:700">储蓄国债（电子式）</div>
+        <div class="cap" style="margin-top:3px">年化 2.68% · 按年付息</div>
+      </div>
+      <div class="num strong" style="font-size:14px">¥100,000.00</div>
+    </div>
+    <div class="row between" style="margin-top:8px">
+      <div class="tag t-red">172 天后到期</div>
+      <div class="cap">2027-06-15 · 利息约 ¥2,680 / 年</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row between" style="align-items:flex-start">
+      <div>
+        <div style="font-size:13.5px;font-weight:700">银行 T+0 稳健理财</div>
+        <div class="cap" style="margin-top:3px">年化 2.30% · 随时赎回</div>
+      </div>
+      <div class="num strong" style="font-size:14px">¥81,000.00</div>
+    </div>
+    <div class="row between" style="margin-top:8px">
+      <div class="tag t-grey">无固定到期</div>
+      <div class="cap">利息约 ¥1,863 / 年</div>
+    </div>
+  </div>
+
+  <div class="row between" style="margin:16px 2px 0"><div class="sec">贵金属</div><div class="cap">共 2 类 · ¥134,700</div></div>
+  <div class="card" style="margin-top:8px">
+    <div class="row between">
+      <div class="row gap8"><span style="width:22px;height:22px;border-radius:7px;background:rgba(201,162,39,0.16)"></span>
+        <div><div style="font-size:13.5px;font-weight:700">黄金 · 实物金条</div><div class="cap">200.0 g × ¥612.00/g</div></div>
+      </div>
+      <div class="num strong" style="font-size:14px">¥122,400</div>
+    </div>
+    <div class="divider"></div>
+    <div class="row between">
+      <div class="row gap8"><span style="width:22px;height:22px;border-radius:7px;background:rgba(148,163,184,0.22)"></span>
+        <div><div style="font-size:13.5px;font-weight:700">白银 · 积存</div><div class="cap">3,000 g × ¥4.10/g</div></div>
+      </div>
+      <div class="num strong" style="font-size:14px">¥12,300</div>
+    </div>
+  </div>
+  <div class="cap" style="margin-top:8px;line-height:1.5">贵金属按「克重 × 单价」估值；单价接行情后自动更新，暂用手填价。</div>
+</div>
+</body></html>

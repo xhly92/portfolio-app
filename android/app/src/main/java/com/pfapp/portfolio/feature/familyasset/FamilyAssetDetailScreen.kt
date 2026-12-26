@@ -1,6 +1,6 @@
 package com.pfapp.portfolio.feature.familyasset
 
-import androidx.compose.foundation.background
+import com.pfapp.portfolio.core.ui.components.AppSnackbarHost
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,14 +12,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,7 +77,7 @@ fun FamilyAssetDetailScreen(
         vm.onScreenShown()
     }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, containerColor = Color.Transparent, modifier = modifier) { padding ->
+    Scaffold(snackbarHost = { AppSnackbarHost(snackbarHostState) }, containerColor = Color.Transparent, modifier = modifier) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             Row(
                 modifier = Modifier
@@ -112,7 +110,12 @@ fun FamilyAssetDetailScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(FamilyAssetCategory.entries.toList(), key = { it.key }) { cat ->
+                    // 按占比从高到低排序；负债不是资产，始终排在最后
+                    val ordered = FamilyAssetCategory.entries
+                        .filter { !it.isLiability }
+                        .sortedByDescending { summary.category(it.key)?.value ?: java.math.BigDecimal.ZERO } +
+                        FamilyAssetCategory.entries.filter { it.isLiability }
+                    items(ordered, key = { it.key }) { cat ->
                         when (cat) {
                             FamilyAssetCategory.INVESTMENT -> InvestmentGroupCard(
                                 summary = summary,
@@ -125,9 +128,6 @@ fun FamilyAssetDetailScreen(
                                 onEdit = { item -> sheetTarget = EditTarget(item, cat) },
                             )
                         }
-                    }
-                    item(key = "add_bottom") {
-                        AddItemButton(onClick = { sheetTarget = EditTarget(null, FamilyAssetCategory.CASH) })
                     }
                     item(key = "footnote") {
                         Text(
@@ -162,8 +162,8 @@ fun FamilyAssetDetailScreen(
             presetCategory = target.category,
             saving = state.saving,
             onDismiss = { sheetTarget = null },
-            onSave = { category, name, amount, currency, note ->
-                vm.saveItem(target.item?.id, category, name, amount, currency, note)
+            onSave = { draft ->
+                vm.saveItem(target.item?.id, draft)
                 sheetTarget = null
             },
             onDeleteRequest = target.item?.let { item -> { pendingDelete = item } },
@@ -182,10 +182,9 @@ private fun CategoryGroupCard(
     val items = summary.itemsOf(category)
     val total = summary.category(category.key)?.value ?: java.math.BigDecimal.ZERO
     AppCard(modifier = modifier, contentPadding = 12.dp) {
-        Column {
+        // 去掉左侧色点：标题行 + 条目都从卡片左内边距起排；右边不再放铅笔图标，整行可点
+        Column(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(categoryColor(category.key)))
-                Spacer(Modifier.width(8.dp))
                 Text(category.label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                 Spacer(Modifier.weight(1f))
                 Text(
@@ -195,10 +194,10 @@ private fun CategoryGroupCard(
                     color = if (category.isLiability) UpRed else TextPrimary,
                 )
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(8.dp))
             if (items.isEmpty()) {
                 Row(
-                    Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("还没有记录", fontSize = 13.sp, color = TextTertiary)
@@ -222,60 +221,56 @@ private fun CategoryGroupCard(
 
 @Composable
 private fun ItemRow(item: FamilyAssetItem, isLiability: Boolean, onClick: () -> Unit) {
-    Row(
+    // 名称 + 金额一行，说明文字（品种/年化、利息、起息到期）独占下面的整行宽度，避免被金额挤到换行
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            // 上下各 2dp：相邻两条记录之间正好 4dp
+            .padding(vertical = 2.dp),
     ) {
-        Column(Modifier.weight(1f)) {
+        Row(verticalAlignment = Alignment.Top) {
             Text(
                 text = item.name,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 color = TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            val note = item.note
-            if (!note.isNullOrBlank()) {
-                Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = note,
-                    fontSize = 11.sp,
-                    color = TextTertiary,
+                    text = (if (isLiability) "-¥" else "¥") + MoneyFormatter.formatAmount(item.amountCny),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isLiability) UpRed else TextPrimary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
+                if (item.currency != "CNY") {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "${MoneyFormatter.currencySymbol(item.currency)}${MoneyFormatter.formatAmount(item.amount)}",
+                        fontSize = 10.5.sp,
+                        color = TextTertiary,
+                        maxLines = 1,
+                    )
+                }
             }
         }
-        Spacer(Modifier.width(8.dp))
-        Column(horizontalAlignment = Alignment.End) {
+        val subtitle = itemSubtitle(item)
+        if (!subtitle.isNullOrBlank()) {
+            Spacer(Modifier.height(2.dp))
             Text(
-                text = (if (isLiability) "-¥" else "¥") + MoneyFormatter.formatAmount(item.amountCny),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = if (isLiability) UpRed else TextPrimary,
-                maxLines = 1,
+                text = subtitle,
+                fontSize = 10.5.sp,
+                color = TextTertiary,
+                lineHeight = 14.sp,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
             )
-            if (item.currency != "CNY") {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "${MoneyFormatter.currencySymbol(item.currency)}${MoneyFormatter.formatAmount(item.amount)}",
-                    fontSize = 11.sp,
-                    color = TextTertiary,
-                    maxLines = 1,
-                )
-            }
         }
-        Spacer(Modifier.width(8.dp))
-        Icon(
-            imageVector = Icons.Filled.Edit,
-            contentDescription = "编辑",
-            tint = TextTertiary,
-            modifier = Modifier.size(16.dp),
-        )
     }
 }
 
@@ -290,8 +285,6 @@ private fun InvestmentGroupCard(
         onClick = onOpenPortfolios,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(categoryColor(FamilyAssetCategory.INVESTMENT.key)))
-            Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text("投资", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                 Spacer(Modifier.height(2.dp))

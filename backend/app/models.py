@@ -125,21 +125,33 @@ class FxRate(Base):
 
 
 class FamilyAssetItem(Base):
-    """家庭资产条目（现金 / 大件资产 / 其他资产 / 负债）。
+    """家庭资产条目（现金 / 固收 / 贵金属 / 负债）。
 
     「投资」分类不落库：始终实时取投资组合的当前持仓市值（见 services/family_asset_service.py）。
-    amount 存原币种正数金额（负债也存正数，展示时由客户端加负号）。
+    amount 存原币种正数金额（负债也存正数，展示时由客户端加负号）；
+    固收额外存票面年化与到期日，贵金属额外存克重 / 单价（amount = 克重 × 单价）。
     """
 
     __tablename__ = "family_asset_items"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    category: Mapped[str] = mapped_column(String(16))  # cash / big_asset / other / liability
+    category: Mapped[str] = mapped_column(String(16))  # cash / fixed / metal / liability
     name: Mapped[str] = mapped_column(String(64))
     amount: Mapped[Decimal] = mapped_column(MONEY)
     currency: Mapped[str] = mapped_column(String(8), default="CNY")  # CNY / USD
     note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # 固收：sub_type = deposit / cd / bond / wealth；annual_rate 为年化百分数（3.15 表示 3.15%）
+    sub_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    annual_rate: Mapped[Decimal | None] = mapped_column(Numeric(8, 4), nullable=True)
+    # 起息日：这笔固收从哪天开始按年化计息（用来估「到期总收益」）
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    maturity_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # 贵金属：metal_kind = gold / silver；metal_form = bar / accumulate / etf / other
+    metal_kind: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    metal_form: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    grams: Mapped[Decimal | None] = mapped_column(Numeric(18, 3), nullable=True)
+    unit_price: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -158,6 +170,35 @@ class FamilyAssetSnapshot(Base):
     total_assets: Mapped[Decimal] = mapped_column(MONEY)
     total_liabilities: Mapped[Decimal] = mapped_column(MONEY)
     net_worth: Mapped[Decimal] = mapped_column(MONEY)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class FamilyNetWorthDaily(Base):
+    """家庭净资产日快照：同一自然日（Asia/Shanghai）只保留一条。
+
+    - `source=actual`：系统实测（每天 06:00 调度器写入；条目增删改时也会 upsert 当天）；
+    - `source=manual`：用户补录的历史月份（只有 net_worth 一定有值，分类金额可能为空）；
+    - `source=estimated`：预留（用组合历史反推的估算点）。
+    分类金额用于解释月度涨跌的分项贡献，补录行允许为空。
+    """
+
+    __tablename__ = "family_net_worth_daily"
+    __table_args__ = (UniqueConstraint("user_id", "trade_date", name="uq_family_daily_user_date"),)
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    trade_date: Mapped[date] = mapped_column(Date, index=True)
+    total_assets: Mapped[Decimal] = mapped_column(MONEY)
+    total_liabilities: Mapped[Decimal] = mapped_column(MONEY)
+    net_worth: Mapped[Decimal] = mapped_column(MONEY)
+    cash_value: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    fixed_value: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    metal_value: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    invest_value: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), default="actual")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

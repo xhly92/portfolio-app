@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
@@ -15,9 +16,17 @@ from ..schemas import (
     FamilyAssetItemOut,
     FamilyAssetSnapshotListOut,
     FamilyAssetSummaryOut,
+    MonthlyChangesOut,
+    NetWorthBackfillIn,
+    NetWorthBackfillOut,
+    NetWorthSeriesOut,
 )
 from ..services.family_asset_service import (
+    backfill_net_worth,
     build_summary,
+    delete_daily_point,
+    list_monthly_changes,
+    list_networth_series,
     list_snapshots,
     present_item,
     upsert_month_snapshot,
@@ -66,6 +75,14 @@ async def create_family_asset_item(
         amount=payload.amount,
         currency=payload.currency,
         note=payload.note,
+        sub_type=payload.sub_type,
+        annual_rate=payload.annual_rate,
+        start_date=payload.start_date,
+        maturity_date=payload.maturity_date,
+        metal_kind=payload.metal_kind,
+        metal_form=payload.metal_form,
+        grams=payload.grams,
+        unit_price=payload.unit_price,
     )
     session.add(item)
     await session.commit()
@@ -90,6 +107,14 @@ async def update_family_asset_item(
     item.amount = payload.amount
     item.currency = payload.currency
     item.note = payload.note
+    item.sub_type = payload.sub_type
+    item.annual_rate = payload.annual_rate
+    item.start_date = payload.start_date
+    item.maturity_date = payload.maturity_date
+    item.metal_kind = payload.metal_kind
+    item.metal_form = payload.metal_form
+    item.grams = payload.grams
+    item.unit_price = payload.unit_price
     await session.commit()
     await upsert_month_snapshot(session, services.market_service, user_id)
     await session.refresh(item)
@@ -119,3 +144,93 @@ async def family_asset_snapshots(
 ) -> FamilyAssetSnapshotListOut:
     points = await list_snapshots(session, user_id, limit=limit)
     return FamilyAssetSnapshotListOut(currency="CNY", points=points)
+
+# --------------------------------------------------------------------------- 净资产时间轴
+
+
+@router.post(
+    "/networth-snapshot",
+    response_model=NetWorthBackfillOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="补写「今天」的净资产点位（App 打开时间轴时调用，幂等）",
+)
+async def family_networth_today_snapshot(
+    user_id: uuid.UUID = Depends(require_user),
+    session: AsyncSession = Depends(get_session),
+    services: Services = Depends(get_services),
+) -> NetWorthBackfillOut:
+    snap = await upsert_month_snapshot(session, services.market_service, user_id)
+    await session.commit()
+    return NetWorthBackfillOut(
+        month=snap.month,
+        date=snap.updated_at.date() if snap.updated_at else date.today(),
+        net_worth=snap.net_worth,
+        total_assets=snap.total_assets,
+        total_liabilities=snap.total_liabilities,
+        source="actual",
+    )
+
+
+@router.get("/networth-series", response_model=NetWorthSeriesOut, summary="家庭净资产时间轴（日/月末折线 + 区间摘要）")
+async def family_networth_series(
+    range: str = Query(default="6M", description="1M / 3M / 6M / 1Y / ALL", alias="range"),
+    user_id: uuid.UUID = Depends(require_user),
+    session: AsyncSession = Depends(get_session),
+) -> NetWorthSeriesOut:
+    try:
+        data = await list_networth_series(session, user_id, range_key=range)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return NetWorthSeriesOut(**data)
+
+
+@router.get("/monthly-changes", response_model=MonthlyChangesOut, summary="每月净资产变化（含分类贡献）")
+async def family_monthly_changes(
+    months: int = Query(default=12, ge=1, le=60),
+    user_id: uuid.UUID = Depends(require_user),
+    session: AsyncSession = Depends(get_session),
+) -> MonthlyChangesOut:
+    items = await list_monthly_changes(session, user_id, months=months)
+    return MonthlyChangesOut(currency="CNY", items=items)
+
+
+@router.post(
+    "/networth-backfill",
+    response_model=NetWorthBackfillOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="补录历史月份的净资产（source=manual，写到该月最后一天，幂等）",
+)
+async def family_networth_backfill(
+    payload: NetWorthBackfillIn,
+    user_id: uuid.UUID = Depends(require_user),
+    session: AsyncSession = Depends(get_session),
+) -> NetWorthBackfillOut:
+    try:
+        data = await backfill_net_worth(
+            session,
+            user_id,
+            month=payload.month,
+            net_worth=payload.net_worth,
+            total_assets=payload.total_assets,
+            total_liabilities=payload.total_liabilities,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return NetWorthBackfillOut(**data)
+
+
+@router.delete(
+    "/networth-series/{trade_date}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="删除一条补录点（系统实测点不可删）",
+)
+async def family_networth_delete_point(
+    trade_date: date,
+    user_id: uuid.UUID = Depends(require_user),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    try:
+        await delete_daily_point(session, user_id, trade_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

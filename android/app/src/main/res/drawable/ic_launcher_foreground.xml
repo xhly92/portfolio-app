@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 桌面图标前景：一块白色玻璃卡片 + 向上的净值折线（内容控制在 72dp 安全区内） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 投影第一层（更大更淡，模拟柔和阴影） -->
+    <path
+        android:pathData="M39,34 H69 A14.5,14.5 0 0 1 83.5,48.5 V68 A14.5,14.5 0 0 1 69,82.5 H39 A14.5,14.5 0 0 1 24.5,68 V48.5 A14.5,14.5 0 0 1 39,34 Z"
+        android:fillColor="#0D0F172A" />
+
+    <!-- 投影第二层（贴着卡片下沿） -->
+    <path
+        android:pathData="M39,32.5 H69 A13,13 0 0 1 82,45.5 V67.5 A13,13 0 0 1 69,80.5 H39 A13,13 0 0 1 26,67.5 V45.5 A13,13 0 0 1 39,32.5 Z"
+        android:fillColor="#140F172A" />
+
+    <!-- 玻璃卡片本体 -->
+    <path
+        android:pathData="M39,30 H69 A13,13 0 0 1 82,43 V65 A13,13 0 0 1 69,78 H39 A13,13 0 0 1 26,65 V43 A13,13 0 0 1 39,30 Z"
+        android:fillColor="#FFFFFFFF"
+        android:strokeColor="#FFCEE0F6"
+        android:strokeWidth="1.4" />
+
+    <!-- 上升折线 -->
+    <path
+        android:pathData="M36,65 L47,53 L57,60 L71,45"
+        android:strokeColor="#FF12151A"
+        android:strokeWidth="4.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- 末端光点（涨） -->
+    <path
+        android:pathData="M71,45m-4.1,0a4.1,4.1 0 1,0 8.2,0a4.1,4.1 0 1,0 -8.2,0"
+        android:fillColor="#FF1FA971" />
+</vector>

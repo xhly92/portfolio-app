@@ -54,12 +54,21 @@ class Settings(BaseSettings):
     # 每日任务时间（北京时间）
     snapshot_hour: int = 5
     snapshot_minute: int = 35
+    # 家庭净资产日快照（每天 06:00，北京时间）
+    family_snapshot_hour: int = 6
+    family_snapshot_minute: int = 0
     fx_refresh_hour: int = 6
     fx_refresh_minute: int = 5
 
     # 本地演示/测试时可关闭定时任务
     enable_scheduler: bool = True
     http_timeout_seconds: float = 10.0
+
+    # ===== 阶段 6：个人数据本地化后，服务端是否还提供「有状态」个人数据接口 =====
+    # 1（默认）＝ 兼容旧客户端，个人表照旧；0 ＝ 服务端只做行情/资讯/AI 网关，
+    # 个人表不再建、不再挂载 /portfolios /holdings /family-assets /backup 等旧接口，
+    # 每日快照与家庭净资产定时任务也一并停掉。
+    enable_personal_api: bool = True
 
     # ===== AI 诊断（默认接智谱 GLM-4.7-Flash 免费模型，OpenAI 兼容接口） =====
     ai_enabled: bool = True

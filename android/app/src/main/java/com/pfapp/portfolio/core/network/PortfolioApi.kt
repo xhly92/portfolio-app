@@ -6,10 +6,15 @@ import com.pfapp.portfolio.data.api.FeedOutDto
 import com.pfapp.portfolio.data.api.FamilyAssetItemDto
 import com.pfapp.portfolio.data.api.FamilyAssetItemOutDto
 import com.pfapp.portfolio.data.api.FamilyAssetSnapshotListOutDto
+import com.pfapp.portfolio.data.api.MonthlyChangesOutDto
+import com.pfapp.portfolio.data.api.NetWorthBackfillOutDto
+import com.pfapp.portfolio.data.api.NetWorthBackfillRequestDto
+import com.pfapp.portfolio.data.api.NetWorthSeriesOutDto
 import com.pfapp.portfolio.data.api.FamilyAssetSummaryOutDto
 import com.pfapp.portfolio.data.api.InsightsOutDto
 import com.pfapp.portfolio.data.api.PortfolioListOutDto
 import com.pfapp.portfolio.data.api.AssetSectorUpdateDto
+import com.pfapp.portfolio.data.api.ContentFeedInDto
 import com.pfapp.portfolio.data.api.HoldingCreateDto
 import com.pfapp.portfolio.data.api.HoldingMutationOutDto
 import com.pfapp.portfolio.data.api.HoldingUpdateDto
@@ -133,22 +138,10 @@ interface PortfolioApi {
     @GET("api/v1/assets/{symbolKey}/insights")
     suspend fun assetInsights(@Path("symbolKey") symbolKey: String): InsightsOutDto
 
-    /** 全部资产动态流（可用持仓标的合并） */
-    @GET("api/v1/portfolios/overview/feed")
-    suspend fun overviewFeed(
-        @Query("currency") currency: String,
-        @Query("limit") limit: Int = 20,
-        @Query("offset") offset: Int = 0,
-    ): FeedOutDto
 
-    /** 单组合动态流 */
-    @GET("api/v1/portfolios/{id}/feed")
-    suspend fun portfolioFeed(
-        @Path("id") id: String,
-        @Query("currency") currency: String,
-        @Query("limit") limit: Int = 20,
-        @Query("offset") offset: Int = 0,
-    ): FeedOutDto
+    /** 无状态动态流：只上传前 N 大重仓的 symbol_key，服务端不碰任何个人数据 */
+    @POST("api/v1/content/feed")
+    suspend fun contentFeed(@Body body: ContentFeedInDto): FeedOutDto
 
     /** 文章页整页翻译：批量把英文文本译成中文（后端统一走资讯翻译词表与缓存） */
     @POST("api/v1/translate")
@@ -170,4 +163,27 @@ interface PortfolioApi {
 
     @GET("api/v1/family-assets/snapshots")
     suspend fun familyAssetSnapshots(@Query("limit") limit: Int = 24): FamilyAssetSnapshotListOutDto
+
+    /** 补写「今天」的净资产点位（打开时间轴时调用，幂等） */
+    @POST("api/v1/family-assets/networth-snapshot")
+    suspend fun familyNetWorthTodaySnapshot(): NetWorthBackfillOutDto
+
+    /** 净资产时间轴：range = 1M / 3M / 6M / 1Y / ALL */
+    @GET("api/v1/family-assets/networth-series")
+    suspend fun familyNetWorthSeries(@Query("range") range: String = "6M"): NetWorthSeriesOutDto
+
+    @GET("api/v1/family-assets/monthly-changes")
+    suspend fun familyMonthlyChanges(@Query("months") months: Int = 12): MonthlyChangesOutDto
+
+    @POST("api/v1/family-assets/networth-backfill")
+    suspend fun familyNetWorthBackfill(@Body body: NetWorthBackfillRequestDto): NetWorthBackfillOutDto
+
+    @DELETE("api/v1/family-assets/networth-series/{date}")
+    suspend fun familyNetWorthDeletePoint(@Path("date") date: String)
+
+    // ---------- 本地化：一次性迁移导出 ----------
+
+    /** 后端把全部个人表打包成备份 JSON（Schema v1），用于迁入手机本地（后端 v2.8.0+）。 */
+    @GET("api/v1/backup/export")
+    suspend fun exportBackup(): okhttp3.ResponseBody
 }

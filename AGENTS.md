@@ -1,7 +1,7 @@
 # AGENTS.md — 给 AI 协作者的入口
 
 本仓库是「跨市场投资组合管理 App（A 股 + 美股）」的代码仓。**先读本文件，再按 §5 的索引去读对应文档。**
-**工程统一位于 `D:\Project\Test1`（2026-12-21 从 C 盘迁移，此后所有代码/构建只写 D 盘，禁止再改 C 盘代码）。** 当前后端 v2.7.1（`backend/`，Python FastAPI，143 个 pytest 通过；已部署 GCP `/opt/portfolio/portfolio-app`，**v2.6.0 待部署**；v2.4.0 落地 AI 诊断：`ai_reports` 表 + `GET/POST /api/v1/ai-diagnosis`，默认智谱免费模型 `glm-4.5-flash`，Key 仅放服务端 `.env`；社区讨论源：美股 **雪球（中文美股讨论，主源）** + [StockTwits（散户情绪，`CONTENT_STOCKTWITS_ENABLED=1` 才装）] + Hacker News + 东方财富美股吧，A 股东方财富股吧；Reddit 已弃用（官方 403/429、PullPush 废弃、Arctic Shift 归档滞后约 6 天），动态流单只标的可返回 60 条社区帖）；Android 客户端 v1.22.0（`android/`，Kotlin 2.0 + Compose + Hilt + Retrofit + Room，versionCode 44，已支持深色模式；v1.22.0「AI 诊断」页（七维体检报告、不限次数），新增 `AiDiagnosisApi` 75s 读超时与 `AiDiagnosisViewModel`），本机 Windows 编译通过、39 个 JVM 单测全绿，产物 `dist/app-debug.apk`。
+**工程统一位于 `D:\Project\Test1`（2026-12-21 从 C 盘迁移，此后所有代码/构建只写 D 盘，禁止再改 C 盘代码）。** 当前后端 v2.8.0（`backend/`，Python FastAPI，166 个 pytest 通过；已部署 GCP `/opt/portfolio/portfolio-app`，**已开 `ENABLE_PERSONAL_API=0`：服务端零个人数据，只做行情/资讯/翻译/AI 网关**；v2.4.0 落地 AI 诊断：`ai_reports` 表 + `GET/POST /api/v1/ai-diagnosis`，默认智谱免费模型 `glm-4.5-flash`，Key 仅放服务端 `.env`；社区讨论源：美股 **雪球（中文美股讨论，主源）** + [StockTwits（散户情绪，`CONTENT_STOCKTWITS_ENABLED=1` 才装）] + Hacker News + 东方财富美股吧，A 股东方财富股吧；Reddit 已弃用（官方 403/429、PullPush 废弃、Arctic Shift 归档滞后约 6 天），动态流单只标的可返回 60 条社区帖）；Android 客户端 v1.36.1（`android/`，Kotlin 2.0 + Compose + Hilt + Retrofit + Room，versionCode 93，已支持深色模式；v1.33.0 落地个人数据本地化阶段 3–5：Room `portfolio_user.db` 八张 `local_*` 表、`data/backup`（Schema v1 + AES-GCM 加密备份 + 覆盖/合并导入）、设置页「数据与备份」卡、`LocalCalc` 本地计算引擎（首页/资产页数字由本地库计算）、`DirectQuoteClient` 手机直连腾讯行情/汇率），本机 Windows 编译通过、75 个 JVM 单测全绿，产物 `dist/app-debug.apk`。
 
 ## 1. 30 秒了解
 
@@ -42,7 +42,7 @@ Copy-Item -LiteralPath 'D:\Project\Test1\android\app\build\outputs\apk\debug\app
 
 **任意机器（Linux/macOS/Windows）**：装 JDK 17+ 与 Android SDK（`platforms;android-35`、`build-tools;35.0.0`），写 `android/local.properties` 的 `sdk.dir=...`，然后 `./gradlew :app:assembleDebug` 或 `gradlew.bat :app:assembleDebug`；或用 Android Studio（Ladybug 2024.2+）直接 Open `android/` 目录。
 
-- 真机安装与首次配置：`adb install -r dist/app-debug.apk` → 底部「设置」填服务器地址（模拟器 `http://10.0.2.2:8000`；真机 `http://<电脑局域网IP>:8000`）+ API Token → 测试连接。
+- 真机安装：`adb install -r dist/app-debug.apk` **装好即用**（v1.28.0 起服务器地址与访问凭证已内置，设置页只留「测试连接」自检）。内置值在构建时注入 `BuildConfig`：`API_BASE_URL` 默认 `http://34.92.172.102:8000/`，可在 `android/local.properties` 用 `pf.apiBaseUrl` 覆盖（调试本机后端）；Token 取同文件的 `pf.apiToken`（或环境变量 `PF_API_TOKEN`，**不入库**）。
 - 改 Android 代码前**必读** `docs/07-Android端架构设计.md`（重点 §14 十条不变量 与 §16 实现落地记录）。
 - **真机联调（不依赖电脑局域网）**：后端跑起来后执行 `backend/scripts/public_tunnel.sh start` 拿公网 HTTPS 地址（手机 4G/5G 直连）；详见 `docs/07-Android端架构设计.md` §12.1（还列了 `adb reverse` 与公网服务器部署两种方式）。
 
@@ -118,9 +118,14 @@ portfolio-app/
 | 编译 APK / 配构建环境 / 交付安装包 | `docs/10-编译打包与环境指南.md`（或加载 Skill `portfolio-apk-build`） |
 | 想知道「为什么是这样」/ 踩过什么坑 | `docs/06-决策与限制.md`（§1 ADR、§2 踩坑、§3 限制、§5 V1.1） |
 | 要上生产 | `docs/06-决策与限制.md` §4 冒烟清单 |
+| 换后端服务器 / 换地址、Token、搬数据 | `docs/12-换服务器与配置迁移指南.md`（§8 的 SMTP 部分属已搁置的账号体系，仅存档） |
+| 家庭净资产时间轴 / 日采样 / 补录历史月份 | `docs/14-家庭净资产时间轴方案.md`（每天 06:00 日采样、真实时间轴折线、月度分类贡献、补录与删点） |
+| 个人数据本地化 / 备份导出恢复 / 无状态网关 | `docs/15-个人数据本地化与导入导出方案.md`（阶段 1–4 已落地，§8 是实施记录；备份 Schema v1、checksum 算法、覆盖/合并导入、/backup/export 与 4 个无状态接口） |
+| ~~登录、多用户、把现有数据迁到新账号~~ **已搁置** | `docs/13-账号体系与注册登录方案.md`（**不做注册登录**，v1.29.0 曾在 v1.30.0 全部回滚；当前仍为单一内置 `API_TOKEN` 单用户） |
 
 ## 6. 当前下一步
 
 - **Android 端已落地并可编译**：源码在 `android/`（单模块 `:app`，包名 `com.pfapp.portfolio`），最近一次验证 `:app:testDebugUnitTest` 26/26 通过、`:app:assembleDebug` 成功（2026-12-21，用户本机 Windows）。实现细节与设计稿的偏差见 `docs/07-Android端架构设计.md` §16；已知待办见 §16.4（真机手测、MockWebServer/ViewModel 单测、App 图标、R8；深色模式已于 v1.20.0 适配）。
 - **云主机（vm）没有 Android SDK / JDK 17，仍然不能编译 Android**；源码修改只能在有 SDK 的机器上验证，改完记得同步回本仓库 `android/`（排除 `build/`、`.gradle/`、`.kotlin/`、`.idea/`、`local.properties`）。
 - 后端 V1.1 待办优先级见 `docs/06-决策与限制.md` §5。
+

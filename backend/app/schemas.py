@@ -473,7 +473,10 @@ class FeedOut(BaseModel):
 
 # --------------------------------------------------------------------------- 家庭资产
 
-FamilyAssetCategoryKey = Literal["cash", "big_asset", "other", "liability"]
+FamilyAssetCategoryKey = Literal["cash", "fixed", "metal", "liability"]
+FamilyAssetFixedKind = Literal["deposit", "cd", "bond", "wealth"]
+FamilyAssetMetalKind = Literal["gold", "silver"]
+FamilyAssetMetalForm = Literal["bar", "accumulate", "etf", "other"]
 
 
 def _check_family_amount(v: Decimal) -> Decimal:
@@ -490,6 +493,16 @@ class FamilyAssetItemCreate(BaseModel):
     amount: Decimal
     currency: Currency = "CNY"
     note: str | None = Field(default=None, max_length=200)
+    # 固收：品种 + 年化(%) + 到期日（不填表示活期/无固定期限）
+    sub_type: FamilyAssetFixedKind | None = None
+    annual_rate: Decimal | None = None
+    start_date: date | None = None  # 起息日：从这天起按年化计息
+    maturity_date: date | None = None
+    # 贵金属：品种 / 形态 / 克重 / 单价
+    metal_kind: FamilyAssetMetalKind | None = None
+    metal_form: FamilyAssetMetalForm | None = None
+    grams: Decimal | None = None
+    unit_price: Decimal | None = None
 
     @field_validator("name")
     @classmethod
@@ -521,11 +534,33 @@ class FamilyAssetItemOut(BaseModel):
     currency: str
     amount_cny: Decimal  # 折算成人民币的金额
     note: str | None = None
+    sub_type: str | None = None
+    annual_rate: Decimal | None = None  # 年化百分数，3.15 = 3.15%
+    annual_interest: Decimal | None = None  # 一年利息估算（人民币）
+    maturity_date: date | None = None
+    days_to_maturity: int | None = None  # 距到期天数（负数表示已过期）
+    start_date: date | None = None  # 起息日
+    term_days: int | None = None  # 起息日 → 到期日 的天数
+    mature_interest: Decimal | None = None  # 到期总收益 = 本金 × 年化/100 × 天数/365
+    metal_kind: str | None = None
+    metal_form: str | None = None
+    grams: Decimal | None = None
+    unit_price: Decimal | None = None
     updated_at: datetime
 
 
+class FamilyAssetFixedStatsOut(BaseModel):
+    weighted_rate: Decimal | None = None  # 加权年化（只统计填了年化的条目）
+    annual_interest: Decimal = Decimal("0")  # 预计年利息合计
+    due_in_90d: Decimal = Decimal("0")  # 90 天内到期金额
+    next_maturity: date | None = None
+    rated_amount: Decimal = Decimal("0")
+    total_interest: Decimal = Decimal("0")  # 已知起息日的固收，到期总收益合计
+    interest_count: int = 0  # 能算出到期总收益的条目数
+
+
 class FamilyAssetCategoryOut(BaseModel):
-    key: str  # cash / investment / big_asset / other / liability
+    key: str  # cash / fixed / metal / investment / liability
     label: str
     value: Decimal  # 负债为正数金额
     weight: Decimal  # 资产类 = 占总资产百分比；负债 = 资产负债率
@@ -557,6 +592,7 @@ class FamilyAssetSummaryOut(BaseModel):
     categories: list[FamilyAssetCategoryOut]
     items: list[FamilyAssetItemOut]
     hints: FamilyAssetHintsOut
+    fixed_stats: FamilyAssetFixedStatsOut = FamilyAssetFixedStatsOut()
 
 
 class FamilyAssetSnapshotOut(BaseModel):
@@ -571,6 +607,75 @@ class FamilyAssetSnapshotOut(BaseModel):
 class FamilyAssetSnapshotListOut(BaseModel):
     currency: str = "CNY"
     points: list[FamilyAssetSnapshotOut]
+
+
+# --------------------------------------------------------------- 净资产时间轴（日快照）
+
+
+class NetWorthPointOut(BaseModel):
+    date: date
+    month: str  # YYYY-MM
+    total_assets: Decimal
+    total_liabilities: Decimal
+    net_worth: Decimal
+    delta: Decimal | None = None
+    delta_pct: Decimal | None = None
+    source: str = "actual"  # actual / manual / estimated
+
+
+class NetWorthSummaryOut(BaseModel):
+    first_date: date | None = None
+    last_date: date | None = None
+    first: Decimal | None = None
+    last: Decimal | None = None
+    change: Decimal | None = None
+    change_pct: Decimal | None = None
+    max: Decimal | None = None
+    min: Decimal | None = None
+    max_drawdown: Decimal | None = None
+    avg_monthly_change: Decimal | None = None
+    months: int = 0
+
+
+class NetWorthSeriesOut(BaseModel):
+    currency: str = "CNY"
+    range: str
+    granularity: str  # day / month
+    points: list[NetWorthPointOut]
+    summary: NetWorthSummaryOut
+
+
+class MonthlyChangeOut(BaseModel):
+    month: str
+    date: date
+    net_worth: Decimal
+    total_assets: Decimal
+    total_liabilities: Decimal
+    delta: Decimal | None = None
+    delta_pct: Decimal | None = None
+    change_by: dict[str, Decimal | None] | None = None  # cash / fixed / metal / invest / liability
+    source: str = "actual"
+
+
+class MonthlyChangesOut(BaseModel):
+    currency: str = "CNY"
+    items: list[MonthlyChangeOut]
+
+
+class NetWorthBackfillIn(BaseModel):
+    month: str = Field(pattern=r"^\d{4}-\d{2}$", description="要补录的月份 YYYY-MM（不能是当月/未来）")
+    net_worth: Decimal | None = Field(default=None, description="只填净值时，总资产按净值记、负债记 0")
+    total_assets: Decimal | None = None
+    total_liabilities: Decimal | None = None
+
+
+class NetWorthBackfillOut(BaseModel):
+    month: str
+    date: date
+    net_worth: Decimal
+    total_assets: Decimal
+    total_liabilities: Decimal
+    source: str
 
 
 # --------------------------------------------------------------------------- 收益走势（日 / 周 / 月 / 年）
@@ -673,3 +778,97 @@ class AiDiagnosisStateOut(BaseModel):
 class AiDiagnosisGenerateIn(BaseModel):
     portfolio_id: uuid.UUID | None = None
     force: bool = False
+
+
+# --------------------------------------------------------------------------- 无状态网关（本地化后 Android 只调用这些接口）
+
+
+class SymbolKeysIn(BaseModel):
+    """客户端只传标的代码列表，不传任何金额 / 股数 / 成本。"""
+
+    symbol_keys: list[str] = Field(default_factory=list, max_length=300)
+
+    @field_validator("symbol_keys")
+    @classmethod
+    def _normalize(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for raw in v:
+            key = normalize_symbol_key(raw)
+            if key not in out:
+                out.append(key)
+        return out
+
+
+class QuoteSnapshotOut(BaseModel):
+    symbol_key: str
+    price: Decimal
+    prev_close: Decimal
+    change: Decimal
+    change_pct: Decimal
+    currency: str
+    name: str | None = None
+    quote_ts: datetime | None = None
+    source: str | None = None
+    stale: bool = False
+
+
+class QuotesOut(BaseModel):
+    as_of: datetime
+    quotes: list[QuoteSnapshotOut]
+    failed: list[str] = Field(default_factory=list)
+
+
+class HistoryIn(SymbolKeysIn):
+    range: Literal["1M", "3M", "6M", "1Y", "day", "week", "month", "year"] = "6M"
+
+
+class HistoryBarOut(BaseModel):
+    date: date
+    close: Decimal
+
+
+class SymbolHistoryOut(BaseModel):
+    symbol_key: str
+    currency: str
+    bars: list[HistoryBarOut] = Field(default_factory=list)
+
+
+class FxHistoryPointOut(BaseModel):
+    date: date
+    usd_cny: Decimal
+
+
+class HistoryOut(BaseModel):
+    range: str
+    as_of: datetime
+    latest_fx: Decimal
+    series: list[SymbolHistoryOut]
+    fx_history: list[FxHistoryPointOut] = Field(default_factory=list)
+
+
+class ContentFeedIn(SymbolKeysIn):
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+
+
+class ContentFeedOut(BaseModel):
+    scope: str
+    as_of: datetime
+    items: list[FeedItemOut]
+    has_more: bool = False
+
+
+class AiAnalyzeIn(BaseModel):
+    """手机端在本地完成脱敏后上传：只有比例、收益率与体检结论，没有金额/股数/成本。"""
+
+    payload: dict
+    scope: str = "overview"
+
+
+class AiAnalyzeOut(BaseModel):
+    report: dict  # 与 AiReportOut 同结构（含 headline/dimensions/risk_list/suggestions/disclaimer）
+    generated_at: datetime
+    model: str
+    prompt_version: str
+    tokens_in: int = 0
+    tokens_out: int = 0

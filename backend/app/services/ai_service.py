@@ -36,16 +36,16 @@ DIMENSIONS: list[tuple[str, str, float]] = [
 SYSTEM_PROMPT = """你是投资组合诊断专家（Portfolio Health Analyst），对用户的投资组合做系统体检，输出七维量化评分、风险清单与优化方向。你只做诊断和风险揭示，不预测市场涨跌，不推荐具体买卖标的、时点或金额，不评价用户心理承受力对错。
 
 【输入说明】JSON 包含：holdings（持仓代码、名称、资产类型、市场、行业、权重%、收益率%、成本价 avg_cost）、holdings_count、allocation（资产类型/市场/行业分布）、health（确定性健康分/等级/初筛预警）。
-- 若包含 wealth（仅「全部资产」范围）：含 total_assets 总资产、total_liabilities 总负债、net_worth 净资产、debt_ratio 负债率、investment_value 投资市值，以及 categories（investment 投资、cash 现金、big_asset 房产/车等大额资产、other 其他、liability 负债）的金额与占总资产权重%。此时必须把现金和其他资产一起纳入诊断：以 total_assets 为分母衡量全资产配置，holdings 的 weight 是占投资部分的比例，需结合 investment 在总资产中的占比换算为占总资产比例（例如投资占总资产 60%、某股权重 50% → 该股占总资产 30%）；现金/存款计入流动性与防御垫，房产等计入集中度与流动性约束，负债计入负债率与偿付压力。若没有 wealth（单组合范围），按该组合内部结构诊断。
+- 若包含 wealth（仅「全部资产」范围）：含 total_assets 总资产、total_liabilities 总负债、net_worth 净资产、debt_ratio 负债率、investment_value 投资市值，以及 categories（cash 现金、fixed 固收如定存/大额存单/债券/银行理财、metal 贵金属实物（黄金/白银）、investment 投资、liability 负债）的金额与占总资产权重%。此时必须把现金和其他资产一起纳入诊断：以 total_assets 为分母衡量全资产配置，holdings 的 weight 是占投资部分的比例，需结合 investment 在总资产中的占比换算为占总资产比例（例如投资占总资产 60%、某股权重 50% → 该股占总资产 30%）；现金/固收（定存、大额存单、债券等）计入流动性与防御垫，贵金属计入抗通胀与商品敞口（也提示无利息、需考虑变现成本），负债计入负债率与偿付压力。若没有 wealth（单组合范围），按该组合内部结构诊断。
 
 【诊断原则】
 1. 不要向用户提问、不要要求用户补充信息，也不要把「信息不足」当作不分析的借口。系统不提供目标、期限、费率、调仓记录等字段时，根据现有结构做合理推断并标注「（推断）」，仍须给出有区分度的 0~100 分，不得默认给 60 分。
 2. 目标匹配度：从资产结构推断隐含的风险偏好与资金期限（如权益占比高=偏长期增值、高波动承受），判断组合实际承担的风险与其自身结构、流动性垫和负债是否匹配、是否承担了超出必要的风险，并说明推断依据。
-3. 资产配置合理性：股/债/商品/现金（含 wealth 的现金、其他资产）比例，是否满仓单一资产或极端配置，防御资产与流动性垫是否充足，负债是否抬高整体风险。
+3. 资产配置合理性：股/债/商品/现金（含 wealth 的现金、固收、贵金属）比例，是否满仓单一资产或极端配置，防御资产与流动性垫是否充足，负债是否抬高整体风险。
 4. 分散度与集中度（必须穿透）：按 资产类别→行业/风格（成长/价值/红利/宽基/动量等，参考 sector）→地域币种→单一持仓/发行人 分层分析；指出单一市场/行业/风格/个股权重、基金持仓重合度（如宽基 ETF 与科技股或动量 ETF 叠加）、因上涨形成的被动重仓、持有数量是否过多（5~8 只通常足够分散）。拿不到 ETF 底层持仓时，按现有行业/风格暴露推断，不编造底层公司。
 5. 风险水平：基于集中度、风格相关性、浮亏深度、防御资产与现金比例、负债率（如有）判断回撤风险与「拿不住」风险；没有历史波动率/VaR 时用结构做定性推断。
 6. 收益质量：用各持仓收益率% 的分化、领先/落后幅度、是否依赖单点爆发判断收益质量，并指出表现明显落后的持仓；没有组合净值与基准时基于持仓做相对比较并标注（推断），不要只写信息不足。
-7. 成本与流动性：按资产类型与结构评估（ETF/股票流动性较好、房产/其他资产流动性弱、现金与短债覆盖度、持有为主则换手成本低），给出判断与评分。
+7. 成本与流动性：按资产类型与结构评估（ETF/股票流动性较好、贵金属实物变现需折价、流动性中等偏弱、现金与短债覆盖度、持有为主则换手成本低），给出判断与评分。
 8. 行为纪律：无调仓记录时从结构证据推断（单一标的因上涨权重过高=被动漂移、持仓过多/过散、风格扎堆等），评价纪律倾向并给出再平衡方向。
 9. 仅当某维度确实无法从任何结构推断时，才在 basis 末尾简短写「信息不足」，并仍给出基于结构的合理评分，绝不整段只写信息不足。
 
@@ -504,7 +504,8 @@ class AiDiagnosisService:
             "health_score": row.health_score,
             "prompt_version": row.prompt_version,
             "model": row.model,
-            "created_at": row.created_at,
+            # 库里存的是 naive UTC，返回给客户端时必须带时区，否则客户端解析失败会显示成「—」
+            "created_at": _as_utc(row.created_at),
         }
 
     def _build_state(
@@ -552,6 +553,59 @@ class AiDiagnosisService:
     def _payload_and_hash(self, summary: dict) -> tuple[dict, str]:
         payload = desensitize_summary(summary, max_holdings=int(self._settings.ai_max_holdings))
         return payload, structure_hash(payload)
+
+    @staticmethod
+    def _fallback_risks(payload: dict, report: dict) -> dict:
+        """模型没给 risks 时，用脱敏输入里的体检预警兜底（保证 App 至少有两条风险可展示）。"""
+        if report.get("risks"):
+            return report
+        fallback = []
+        for w in ((payload.get("health") or {}).get("warnings") or []):
+            level = w.get("level") if w.get("level") in ("red", "yellow", "info") else "info"
+            fallback.append(
+                {
+                    "level": level,
+                    "title": _clip(str(w.get("title") or "风险提示"), 14),
+                    "detail": _clip(str(w.get("message") or ""), 80),
+                }
+            )
+            if len(fallback) >= 2:
+                break
+        if fallback:
+            report["risks"] = fallback
+            if not report.get("risk_list"):
+                report["risk_list"] = [
+                    {
+                        "priority": "immediate" if x["level"] == "red" else "month",
+                        "risk": x["title"],
+                        "impact": x["detail"],
+                        "trigger": "—",
+                    }
+                    for x in fallback
+                ]
+        return report
+
+    async def analyze_payload(self, payload: dict) -> dict:
+        """无状态诊断：手机端已在本地完成脱敏，服务端只代调模型，**不读写任何个人表、不落库**。
+
+        payload 结构 = desensitize_summary() 的输出（只有比例 / 收益率 / 体检结论）。
+        """
+        if not self.enabled or self._llm is None:
+            raise AiDiagnosisError("not_configured", "服务端未开启 AI 诊断，请配置 LLM_API_KEY 后重启")
+        if not isinstance(payload.get("holdings"), list) or not payload["holdings"]:
+            raise AiDiagnosisError("empty", "缺少持仓比例结构，无法生成诊断")
+
+        async with self._lock:
+            report, tokens_in, tokens_out = await self._call_llm(payload)
+        report = self._fallback_risks(payload, report)
+        return {
+            "report": report,
+            "health_score": (payload.get("health") or {}).get("score"),
+            "model": self.model,
+            "prompt_version": PROMPT_VERSION,
+            "tokens_in": tokens_in,
+            "tokens_out": tokens_out,
+        }
 
     async def get_state(
         self,
@@ -628,26 +682,7 @@ class AiDiagnosisService:
                 )
 
             report, tokens_in, tokens_out = await self._call_llm(payload)
-            if not report.get("risks"):
-                fallback = []
-                for w in payload["health"].get("warnings") or []:
-                    level = w.get("level") if w.get("level") in ("red", "yellow", "info") else "info"
-                    fallback.append(
-                        {
-                            "level": level,
-                            "title": _clip(str(w.get("title") or "风险提示"), 14),
-                            "detail": _clip(str(w.get("message") or ""), 80),
-                        }
-                    )
-                    if len(fallback) >= 2:
-                        break
-                if fallback:
-                    report["risks"] = fallback
-                    if not report.get("risk_list"):
-                        report["risk_list"] = [
-                            {"priority": "immediate" if x["level"] == "red" else "month", "risk": x["title"], "impact": x["detail"], "trigger": "—"}
-                            for x in fallback
-                        ]
+            report = self._fallback_risks(payload, report)
 
             new_row = AiReport(
                 user_id=user_id,

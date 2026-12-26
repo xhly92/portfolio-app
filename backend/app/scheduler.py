@@ -10,7 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .config import Settings
-from .models import Portfolio
+from .models import Portfolio, User
+from .services.family_asset_service import upsert_month_snapshot
 from .services.market_service import MarketService
 from .services.portfolio_service import take_snapshot
 from .timeutil import TZ_SH, market_in_session
@@ -41,16 +42,29 @@ class SchedulerManager:
             max_instances=1,
             coalesce=True,
         )
-        s.add_job(
-            self.snapshot_job,
-            CronTrigger(hour=self.settings.snapshot_hour, minute=self.settings.snapshot_minute, timezone=TZ_SH),
-            id="snapshot_daily",
-            max_instances=1,
-            coalesce=True,
-        )
+        if self.settings.enable_personal_api:
+            s.add_job(
+                self.snapshot_job,
+                CronTrigger(hour=self.settings.snapshot_hour, minute=self.settings.snapshot_minute, timezone=TZ_SH),
+                id="snapshot_daily",
+                max_instances=1,
+                coalesce=True,
+            )
+            s.add_job(
+                self.family_networth_job,
+                CronTrigger(
+                    hour=self.settings.family_snapshot_hour,
+                    minute=self.settings.family_snapshot_minute,
+                    timezone=TZ_SH,
+                ),
+                id="family_networth_daily",
+                max_instances=1,
+                coalesce=True,
+            )
         s.start()
-        logger.info("scheduler started: poll=%ss snapshot=%02d:%02d fx=%02d:%02d (Asia/Shanghai)",
+        logger.info("scheduler started: poll=%ss snapshot=%02d:%02d family=%02d:%02d fx=%02d:%02d (Asia/Shanghai)",
                     self.settings.quote_poll_seconds, self.settings.snapshot_hour, self.settings.snapshot_minute,
+                    self.settings.family_snapshot_hour, self.settings.family_snapshot_minute,
                     self.settings.fx_refresh_hour, self.settings.fx_refresh_minute)
 
     def shutdown(self) -> None:
@@ -88,3 +102,14 @@ class SchedulerManager:
                 logger.info("daily snapshots written: %s portfolios", len(portfolios))
             except Exception:
                 logger.exception("daily snapshot job failed")
+
+    async def family_networth_job(self) -> None:
+        """每天 06:00：给每个用户写一条家庭净资产日快照（同时刷新当月月度快照）。"""
+        async with self.session_factory() as session:
+            try:
+                users = (await session.execute(select(User.id))).scalars().all()
+                for uid in users:
+                    await upsert_month_snapshot(session, self.market_service, uid)
+                logger.info("family net worth snapshot written: %s users", len(users))
+            except Exception:
+                logger.exception("family net worth snapshot job failed")

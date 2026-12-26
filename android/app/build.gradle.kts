@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,6 +7,21 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+}
+
+/**
+ * App 内置的后端连接配置：用户不需要在界面里填服务器地址和 Token。
+ * - 地址默认指向已部署的后端；调试本机后端时在 local.properties 写 `pf.apiBaseUrl=http://192.168.x.x:8000`
+ * - Token 不入库：从本机 local.properties 的 `pf.apiToken`（或环境变量 PF_API_TOKEN）注入，缺失时 App 内提示「服务未配置」
+ */
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+fun buildConfigValue(propKey: String, envKey: String, default: String): String {
+    val raw = localProps.getProperty(propKey) ?: System.getenv(envKey) ?: default
+    return "\"" + raw.trim().replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }
 
 android {
@@ -15,8 +32,20 @@ android {
         applicationId = "com.pfapp.portfolio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 48
-        versionName = "1.23.3"
+        versionCode = 107
+        versionName = "1.36.15"
+
+        // 内置服务地址与访问凭证（打在 BuildConfig 里，运行时无需配置）
+        buildConfigField(
+            "String",
+            "API_BASE_URL",
+            buildConfigValue("pf.apiBaseUrl", "PF_API_BASE_URL", "http://34.92.172.102:8000/"),
+        )
+        buildConfigField(
+            "String",
+            "API_TOKEN",
+            buildConfigValue("pf.apiToken", "PF_API_TOKEN", ""),
+        )
     }
 
     buildTypes {
@@ -47,6 +76,11 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+}
+
+// Room 表结构导出：schema 变更时把 JSON 一起提交，便于追踪本地库迁移（docs/15 §3.1）
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -86,3 +120,6 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 }
+
+
+

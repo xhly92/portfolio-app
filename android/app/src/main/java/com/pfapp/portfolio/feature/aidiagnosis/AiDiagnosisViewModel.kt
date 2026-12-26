@@ -1,16 +1,20 @@
 package com.pfapp.portfolio.feature.aidiagnosis
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pfapp.portfolio.core.event.DataChangeBus
 import com.pfapp.portfolio.core.network.AppError
 import com.pfapp.portfolio.core.network.userMessage
 import com.pfapp.portfolio.core.settings.SettingsRepository
+import com.pfapp.portfolio.data.repository.AiDiagnosisRunner
+import com.pfapp.portfolio.data.repository.AiGeneration
 import com.pfapp.portfolio.domain.model.AiDiagnosisState
 import com.pfapp.portfolio.domain.model.AppSettings
 import com.pfapp.portfolio.domain.model.PortfolioBrief
 import com.pfapp.portfolio.domain.repository.PortfolioRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +28,8 @@ data class AiDiagnosisUiState(
     val loading: Boolean = false,
     val refreshing: Boolean = false,
     val generating: Boolean = false,
+    /** 本次生成开始的时间戳：用来说明「已经等了多久」，切页面回来也能对上 */
+    val generatingSince: Long? = null,
     val unconfigured: Boolean = false,
     val selectedPortfolioId: String? = null,
     val portfolios: List<PortfolioBrief> = emptyList(),
@@ -38,6 +44,8 @@ class AiDiagnosisViewModel @Inject constructor(
     private val portfolioRepository: PortfolioRepository,
     private val settingsRepository: SettingsRepository,
     private val dataChangeBus: DataChangeBus,
+    private val aiRunner: AiDiagnosisRunner,
+    @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AiDiagnosisUiState())
@@ -54,6 +62,63 @@ class AiDiagnosisViewModel @Inject constructor(
             // 持仓 / 组合增删改后静默刷新；结构是否变化由后端 hash 判定（GET 不消耗次数）
             dataChangeBus.events.collect { load(showLoading = false, silent = true) }
         }
+        // 生成任务跑在应用级作用域（AiDiagnosisRunner），这里只订阅状态：
+        // 用户切 Tab / 退后台 / 页面重建都不影响生成，回来还能看到进度与结果
+        viewModelScope.launch {
+            aiRunner.generation.collect { onGeneration(it) }
+        }
+    }
+
+    private fun onGeneration(g: AiGeneration) {
+        val key = AiDiagnosisRunner.scopeKey(_uiState.value.selectedPortfolioId)
+        when (g) {
+            is AiGeneration.Running -> {
+                val mine = g.scopeKey == key
+                _uiState.update {
+                    it.copy(
+                        generating = mine,
+                        generatingSince = if (mine) g.startedAt else null,
+                        actionError = if (mine) null else it.actionError,
+                    )
+                }
+            }
+
+            is AiGeneration.Done -> {
+                _uiState.update { cur ->
+                    if (g.scopeKey != AiDiagnosisRunner.scopeKey(cur.selectedPortfolioId)) {
+                        // 别的范围生成完了：报告已落本地库，这里不覆盖当前页
+                        return@update cur.copy(generating = false, generatingSince = null)
+                    }
+                    val currentAt = cur.state?.report?.createdAt
+                    val doneAt = g.state.report?.createdAt
+                    val newer = cur.state?.report == null || (doneAt != null && (currentAt == null || doneAt > currentAt))
+                    if (newer) {
+                        cur.copy(
+                            generating = false,
+                            generatingSince = null,
+                            state = g.state,
+                            errorMessage = null,
+                            actionError = null,
+                            initialized = true,
+                        )
+                    } else {
+                        cur.copy(generating = false, generatingSince = null)
+                    }
+                }
+            }
+
+            is AiGeneration.Failed -> {
+                _uiState.update { cur ->
+                    if (g.scopeKey != AiDiagnosisRunner.scopeKey(cur.selectedPortfolioId)) {
+                        cur.copy(generating = false, generatingSince = null)
+                    } else {
+                        cur.copy(generating = false, generatingSince = null, actionError = g.message)
+                    }
+                }
+            }
+
+            AiGeneration.Idle -> _uiState.update { it.copy(generating = false, generatingSince = null) }
+        }
     }
 
     private fun onSettings(s: AppSettings) {
@@ -67,12 +132,18 @@ class AiDiagnosisViewModel @Inject constructor(
             prev.hasToken != s.hasToken ||
             prev.selectedPortfolioId != s.selectedPortfolioId
         _uiState.update {
+            // 范围切换后，「生成中」要按新范围重算：别的范围内的生成不该污染当前页的按钮状态
+            val running = aiRunner.generation.value as? AiGeneration.Running
+            val myKey = AiDiagnosisRunner.scopeKey(s.selectedPortfolioId)
+            val mine = running?.scopeKey == myKey
             it.copy(
                 unconfigured = !s.configured,
                 selectedPortfolioId = s.selectedPortfolioId,
                 displayCurrency = s.currency,
                 state = if (switched) null else it.state,
                 actionError = if (switched) null else it.actionError,
+                generating = mine,
+                generatingSince = if (mine) running?.startedAt else null,
             )
         }
         if (!s.configured) {
@@ -157,29 +228,15 @@ class AiDiagnosisViewModel @Inject constructor(
     fun generate(force: Boolean) {
         val s = _uiState.value
         if (s.generating || s.unconfigured) return
-        val pid = s.selectedPortfolioId
-        _uiState.update { it.copy(generating = true, actionError = null) }
-        viewModelScope.launch {
-            try {
-                val st = portfolioRepository.generateAiDiagnosis(pid, force)
-                if (_uiState.value.selectedPortfolioId == pid) {
-                    _uiState.update {
-                        it.copy(generating = false, state = st, errorMessage = null, initialized = true)
-                    }
-                } else {
-                    _uiState.update { it.copy(generating = false) }
-                }
-            } catch (e: AppError) {
-                if (_uiState.value.selectedPortfolioId == pid) {
-                    _uiState.update { it.copy(generating = false, actionError = e.userMessage()) }
-                } else {
-                    _uiState.update { it.copy(generating = false) }
-                }
-            }
-        }
+        _uiState.update { it.copy(actionError = null) }
+        // 先把进程顶成前台服务，再交给应用级 Runner 干活：
+        // 只有这样退到后台/切页面时，系统才不会冻结进程或掐掉这条要等几十秒的请求
+        AiDiagnosisService.start(appContext)
+        aiRunner.start(s.selectedPortfolioId, force)
     }
 
     fun clearActionError() {
+        aiRunner.clearFailure()
         _uiState.update { it.copy(actionError = null) }
     }
 }
