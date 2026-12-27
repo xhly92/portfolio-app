@@ -58,4 +58,25 @@ class MaturityCalcTest {
         assertEquals("今天到期", due[1].label)
         assertEquals("还有 5 天到期", due[2].label)
     }
+
+    @Test
+    fun `通知只在 7 3 1 天 当天与过期第 1 天推 不每天重复`() {
+        val due = MaturityCalc.dueSoon(
+            listOf(
+                item("d7", maturity = "2027-01-03"), // 7 天后 → 推
+                item("d5", maturity = "2027-01-01"), // 5 天后 → 不推
+                item("d3", maturity = "2026-12-30"), // 3 天后 → 推
+                item("d2", maturity = "2026-12-29"), // 2 天后 → 不推
+                item("d1", maturity = "2026-12-28"), // 1 天后 → 推
+                item("d0", maturity = "2026-12-27"), // 当天 → 推
+                item("m1", maturity = "2026-12-26"), // 过期 1 天 → 推
+                item("m3", maturity = "2026-12-24"), // 过期 3 天 → 不推（App 内提醒卡还在）
+            ),
+            today,
+        )
+        assertEquals(
+            listOf("d0", "d1", "d3", "d7", "m1").sorted(),
+            MaturityCalc.notifyDue(due).map { it.id }.sorted(),
+        )
+    }
 }

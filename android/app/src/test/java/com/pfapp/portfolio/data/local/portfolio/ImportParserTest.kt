@@ -111,4 +111,41 @@ class ImportParserTest {
         assertEquals("US:BRK.B", ImportParser.normalizeSymbol("BRK.B"))
         assertNull(ImportParser.normalizeSymbol("贵州茅台"))
     }
+
+    @Test
+    fun `代码归一化：港股与前缀写法`() {
+        // 常见券商导出写法
+        assertEquals("HK:00700", ImportParser.normalizeSymbol("HK:00700"))
+        assertEquals("HK:00700", ImportParser.normalizeSymbol("hk00700"))
+        assertEquals("HK:00700", ImportParser.normalizeSymbol("HK.700"))
+        assertEquals("HK:00700", ImportParser.normalizeSymbol("00700"))
+        assertEquals("HK:00700", ImportParser.normalizeSymbol("0700.HK"))
+        assertEquals("HK:09988", ImportParser.normalizeSymbol("9988"))
+        // 自带市场前缀的写法（CN / US / SH / SZ）
+        assertEquals("CN:600519", ImportParser.normalizeSymbol("CN:600519"))
+        assertEquals("CN:600519", ImportParser.normalizeSymbol("SH:600519"))
+        assertEquals("US:NVDA", ImportParser.normalizeSymbol("US:NVDA"))
+        // 裸的短数字默认不当代码（避免把「数量」列认成港股）
+        assertNull(ImportParser.normalizeSymbol("100", ImportParser.SymbolMode.STRICT))
+        assertNull(ImportParser.normalizeSymbol("100", ImportParser.SymbolMode.HK_MIN4))
+        assertEquals("HK:00100", ImportParser.normalizeSymbol("100", ImportParser.SymbolMode.LENIENT))
+    }
+
+    @Test
+    fun `流水：带 HK 前缀的港股代码能认出来`() {
+        val r = ImportParser.parse("2026-12-01,买入,HK:00700,100,380,5", today)
+        assertEquals(1, r.txs.size)
+        assertEquals("HK:00700", r.txs.single().symbolKey)
+        assertEquals("2026-12-01", r.txs.single().tradeDate)
+        assertEquals("HKD", r.txs.single().currency)
+    }
+
+    @Test
+    fun `流水：数量列不会被误认成港股代码`() {
+        // 数量 100 在前、真正的（裸 5 位）港股代码 00700 在后：应取后者，而不是把 100 当成 HK:00100
+        val r = ImportParser.parse("2026-12-01,买入,100,00700,380", today)
+        assertEquals(1, r.txs.size)
+        assertEquals("HK:00700", r.txs.single().symbolKey)
+        assertEquals(0, r.txs.single().quantity.compareTo(d("100")))
+    }
 }

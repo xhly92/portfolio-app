@@ -218,14 +218,25 @@ class HoldingDetailViewModel @Inject constructor(
         symbolKey: String,
         draft: TransactionDraft,
         editingId: String?,
+        meta: AssetOption? = null,
         onDone: () -> Unit,
     ) {
         if (_uiState.value.ledgerBusy) return
         viewModelScope.launch {
             _uiState.update { it.copy(ledgerBusy = true) }
             try {
-                if (editingId == null) ledgerRepository.recordTransaction(portfolioId, symbolKey, draft)
-                else ledgerRepository.updateTransaction(editingId, draft)
+                if (editingId == null) {
+                    ledgerRepository.recordTransaction(
+                        portfolioId = portfolioId,
+                        symbolKey = symbolKey,
+                        draft = draft,
+                        assetName = meta?.name,
+                        assetType = meta?.assetType,
+                        assetPrice = meta?.lastPrice,
+                    )
+                } else {
+                    ledgerRepository.updateTransaction(editingId, draft)
+                }
                 _messages.trySend(if (editingId == null) "已记一笔" else "已更新这笔流水")
                 _uiState.update { it.copy(ledgerSide = null) }
                 onDone()

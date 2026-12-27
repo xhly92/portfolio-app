@@ -307,4 +307,30 @@ class LedgerCalcTest {
         assertEquals(0, month.realized.compareTo(d("-30")))
         assertEquals(0, month.netCashFlow.compareTo(d("-2035")))
     }
+
+    @Test
+    fun `改日期后按插入位置预览 与整段重放一致`() {
+        // 台账：先买 100，再卖 40；把卖出改成「买入之前」的日期后，它应该排到最前面
+        val txs = listOf(empty.buy("100", "10"), empty.sell("40", "12"))
+        val movedEarlier = empty.sell("10", "12")
+        val step = LedgerCalc.previewInsert(d("0"), d("0"), d("0"), txs, insertIndex = 0, draft = movedEarlier)
+        // 插到最前面时前面没有买入：没有可卖数量，已实现与持仓都不会凭空变出来（夹到 0）
+        assertEquals(0, step.realizedDelta.signum())
+        assertEquals(0, step.quantityAfter.signum())
+        assertTrue(step.clamped)
+
+        // 插到中间（第 1 位，即买入之后）时才是正常的一笔卖出
+        val inMiddle = LedgerCalc.previewInsert(d("0"), d("0"), d("0"), txs, insertIndex = 1, draft = movedEarlier)
+        assertEquals(0, inMiddle.realizedDelta.compareTo(d("20")))
+        assertEquals(0, inMiddle.quantityAfter.compareTo(d("90")))
+    }
+
+    @Test
+    fun `改日期后可用数量按新位置重算 不按旧下标`() {
+        val txs = listOf(empty.buy("100", "10"))
+        // 卖出排在买入之后：可卖 100
+        assertEquals(0, LedgerCalc.availableQuantity(d("0"), d("0"), txs, beforeIndex = 1).compareTo(d("100")))
+        // 卖出改到买入之前（下标 0）：可卖 0
+        assertEquals(0, LedgerCalc.availableQuantity(d("0"), d("0"), txs, beforeIndex = 0).signum())
+    }
 }

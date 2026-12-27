@@ -43,14 +43,14 @@ import com.pfapp.portfolio.core.ui.theme.TextTertiary
 import com.pfapp.portfolio.domain.model.PerformanceCurve
 import java.math.BigDecimal
 
-private val RANGE_KEYS = listOf("day", "week", "month", "year")
-private val RANGE_LABELS = listOf("日", "周", "月", "年")
+private val RANGE_KEYS = listOf("week", "month", "quarter", "year")
+private val RANGE_LABELS = listOf("周", "月", "季", "年")
 
 private fun rangeCaption(range: String): String = when (range) {
-    "day" -> "最近交易日分时走势（北京时间）"
-    "week" -> "近 1 周走势（每个交易日收盘）"
-    "month" -> "近 1 月走势（每个交易日收盘）"
-    else -> "近 1 年走势（每个交易日收盘）"
+    "week" -> "近 1 周（本机每天采样一次组合市值）"
+    "quarter" -> "近 3 个月（本机每天采样一次组合市值）"
+    "year" -> "近 1 年（本机每天采样一次组合市值）"
+    else -> "近 1 个月（本机每天采样一次组合市值）"
 }
 
 @Composable
@@ -136,7 +136,7 @@ fun PerformanceScreen(
                     }
 
                     curve == null || curve.points.size < 2 -> Text(
-                        text = "暂无走势数据（历史行情源暂不可用，或当前没有持仓）",
+                        text = "还没有足够的历史点位：本机每天采样一次组合市值，攒够两天就能画线（也可在资产页下拉刷新触发当天采样）",
                         fontSize = 13.sp,
                         color = TextSecondary,
                         modifier = Modifier.padding(vertical = 24.dp),
@@ -156,7 +156,7 @@ fun PerformanceScreen(
             Spacer(Modifier.height(12.dp))
             Text(
                 text = "说明：收益率 = 累计收益 ÷ 累计投入本金；累计投入本金 = 区间起点市值 − 期内流水净现金流（买入使本金增加，卖出/分红使本金减少），因此中途加仓不会把收益率虚高、取钱也不会被当成亏损。曲线取本机每天采样到的市值，按最新汇率折算；起点当天之后的流水才计入本金。" +
-                    "日/周/月/年分别看近 1 天、7 天、30 天、365 天。",
+                    "周 / 月 / 季 / 年分别看近 7 天、30 天、90 天、365 天，攒到几个点就画几个点。",
                 fontSize = 12.sp,
                 color = TextTertiary,
                 lineHeight = 18.sp,

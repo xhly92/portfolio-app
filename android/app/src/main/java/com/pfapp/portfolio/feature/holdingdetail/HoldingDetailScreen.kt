@@ -280,8 +280,8 @@ fun HoldingDetailScreen(
             editing = null,
             submitting = state.ledgerBusy,
             onDismiss = { vm.closeLedger() },
-            onSubmit = { symbolKey, draft, editingId ->
-                vm.saveTransaction(symbolKey, draft, editingId) { onChanged() }
+            onSubmit = { symbolKey, draft, editingId, meta ->
+                vm.saveTransaction(symbolKey, draft, editingId, meta) { onChanged() }
             },
             books = ledgerPage.books,
             onSearch = vm::searchSymbols,

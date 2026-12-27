@@ -374,6 +374,23 @@ private fun HomeHeader(onAddClick: () -> Unit) {
     }
 }
 
+/** 收益走势入口：一行白玻璃条，右侧小字说明口径 */
+@Composable
+private fun PerformanceEntryRow(onClick: () -> Unit) {
+    AppCard(onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("收益走势", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "周 / 月 / 季 / 年 · 已剔除加减仓 ›",
+                fontSize = 11.5.sp,
+                color = TextTertiary,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 @Composable
 private fun HomeContent(
     state: HomeUiState,
@@ -402,7 +419,8 @@ private fun HomeContent(
     // 排序：默认按市值（仓位大小）从大到小；切到「涨跌幅」按今日涨跌幅从高到低（无今日数据的排最后）
     var sortByChange by remember { mutableStateOf(false) }
     val sortedHoldings = remember(holdings, sortByChange) {
-        if (!sortByChange) holdings.sortedByDescending { it.marketValue }
+        // 跨市场/多组合下必须按「展示币种」的市值排序，否则 ¥5 万的 A 股会排到 $2 万（≈¥14 万）的美股前面
+        if (!sortByChange) holdings.sortedByDescending { it.marketValueDisplay }
         else holdings.sortedWith { a, b ->
             val av = a.todayPnlPct ?: MISSING_CONTRIBUTION
             val bv = b.todayPnlPct ?: MISSING_CONTRIBUTION
@@ -469,6 +487,12 @@ private fun HomeContent(
         if (!empty && !state.minimalMode) {
             item(key = "health_entry") {
                 HealthEntryCard(aiCheck = aiCheck, onClick = onOpenAiDiagnosis)
+            }
+        }
+        // 收益走势入口：曲线按本机每日快照 + 流水现金流算（已剔除加减仓资金进出）
+        if (!empty) {
+            item(key = "performance_entry") {
+                PerformanceEntryRow(onClick = onOpenPerformance)
             }
         }
         if (empty && state.portfolios.isEmpty()) {

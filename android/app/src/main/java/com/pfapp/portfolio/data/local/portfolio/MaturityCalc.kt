@@ -58,4 +58,9 @@ object MaturityCalc {
         }
         .sortedBy { it.daysLeft }
         .toList()
+
+    /** 真正值得推通知的节点：到期前 7 天 / 3 天 / 1 天、当天、过期第 1 天。其余天数只留在 App 内的提醒卡里，避免每天骚扰。 */
+    private val NOTIFY_DAYS = setOf(7L, 3L, 1L, 0L, -1L)
+
+    fun notifyDue(due: List<Due>): List<Due> = due.filter { it.daysLeft in NOTIFY_DAYS }
 }

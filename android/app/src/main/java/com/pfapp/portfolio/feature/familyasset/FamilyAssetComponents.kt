@@ -2147,7 +2147,7 @@ fun MaturityDueCard(
             text = {
                 Text(
                     text = "把「${item.name}」改成现金类目，金额 = 本金" +
-                        ((item.matureInterest ?: BigDecimal.ZERO).takeIf { it.signum() > 0 }?.let {
+                        ((item.matureInterestNative ?: BigDecimal.ZERO).takeIf { it.signum() > 0 }?.let {
                             " + 到期利息 ${MoneyFormatter.formatWithSymbol(it, item.currency)}"
                         } ?: "") +
                         "。总资产不变，条目保留，之后还能编辑改回固收。",

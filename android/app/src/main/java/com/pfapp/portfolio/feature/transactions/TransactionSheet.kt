@@ -92,7 +92,8 @@ fun TransactionSheet(
     editing: TransactionRecord?,
     submitting: Boolean,
     onDismiss: () -> Unit,
-    onSubmit: (symbolKey: String, draft: TransactionDraft, editingId: String?) -> Unit,
+    /** [meta] 只在「搜出来一支还没入过库的新标的」时有值：带上名称 / 类型 / 参考价，落库时一起写进本机标的表 */
+    onSubmit: (symbolKey: String, draft: TransactionDraft, editingId: String?, meta: AssetOption?) -> Unit,
     books: Map<String, LedgerBook> = emptyMap(),
     /** 预设 side（BUY / SELL / DIVIDEND / FEE）：从持仓详情「买入 / 卖出 / 分红」直接进来时用 */
     presetSide: String? = null,
@@ -115,6 +116,8 @@ fun TransactionSheet(
     // 搜索新标的（补记历史 / 建仓一只还没持有过的标的）
     var query by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<LedgerHolding>>(emptyList()) }
+    // 搜索结果里带的完整元数据（名称 / 类型 / 参考价）：选中新标的时随流水一起落库
+    var searchMeta by remember { mutableStateOf<Map<String, AssetOption>>(emptyMap()) }
     var searching by remember { mutableStateOf(false) }
     var qtyText by remember {
         mutableStateOf(editing?.quantity?.takeIf { it.signum() > 0 }?.stripTrailingZeros()?.toPlainString() ?: "")
@@ -127,6 +130,18 @@ fun TransactionSheet(
     }
     var feeText by remember {
         mutableStateOf(editing?.fee?.takeIf { it.signum() > 0 }?.stripTrailingZeros()?.toPlainString() ?: "")
+    }
+    // 成交总额 ↔ 单价双向联动：券商成交单多数只有「股数 + 成交总额」，定投也按固定金额买
+    var totalText by remember {
+        mutableStateOf(
+            editing?.let { e ->
+                if (e.quantity.signum() > 0 && e.price.signum() > 0) {
+                    e.quantity.multiply(e.price).stripTrailingZeros().toPlainString()
+                } else {
+                    ""
+                }
+            } ?: "",
+        )
     }
     var noteText by remember { mutableStateOf(editing?.note.orEmpty()) }
 
@@ -145,6 +160,7 @@ fun TransactionSheet(
         val q = query.trim()
         if (q.isEmpty() || onSearch == null || presetSymbolKey != null) {
             searchResults = emptyList()
+            searchMeta = emptyMap()
             searching = false
             return@LaunchedEffect
         }
@@ -162,6 +178,7 @@ fun TransactionSheet(
                 lastPrice = o.lastPrice,
             )
         }
+        searchMeta = found.associateBy { it.symbolKey }
         searching = false
     }
     val isTrade = side == LedgerCalc.SIDE_BUY || side == LedgerCalc.SIDE_SELL
@@ -173,6 +190,26 @@ fun TransactionSheet(
     val fee = parsePositiveDecimal(feeText) ?: BigDecimal.ZERO
     val dateValid = runCatching { LocalDate.parse(dateText.trim()) }.isSuccess
     val splitRatioValid = !isSplit || (qty != null && LedgerCalc.isValidSplitRatio(qty))
+
+    /** 改了数量 / 单价 → 总额跟着变（取 4 位有效小数，不制造一串零）。 */
+    fun syncTotalFromPrice() {
+        val q = parsePositiveDecimal(qtyText)
+        val p = parsePositiveDecimal(priceText)
+        totalText = if (q != null && p != null) {
+            q.multiply(p).stripTrailingZeros().toPlainString()
+        } else {
+            ""
+        }
+    }
+
+    /** 改了总额 → 按数量反算单价（数量还没填就只记住总额，等填了数量再算）。 */
+    fun applyTotal(raw: String) {
+        totalText = raw
+        val t = parsePositiveDecimal(raw) ?: return
+        val q = parsePositiveDecimal(qtyText) ?: return
+        if (q.signum() <= 0) return
+        priceText = t.divide(q, 4, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    }
 
     // 该标的的台账上下文：期初 + 未归档流水（升序）。没有台账（只存在于旧持仓）时退化成当前持仓。
     val book = symbolKey?.let { books[it] }
@@ -191,6 +228,32 @@ fun TransactionSheet(
     val editingIndex = remember(book, editing) {
         if (editing == null) -1 else book?.txs?.indexOfFirst { it.id == editing.id } ?: -1
     }
+    /**
+     * 编辑时把日期改掉 = 这一笔在台账里的位置也变了（流水按日期升序重放）。
+     * 此时先把它从列表里摘出来，再按新日期算出插入下标，预检与预览都按「插入」而不是「按原下标替换」来算，
+     * 否则表单预检会挤掉另一笔、和保存后本机重算的结果对不上。
+     */
+    val reinserted = editing != null && editingIndex >= 0 && dateText.trim() != editing.tradeDate
+    val calcTxs = remember(bookTxs, editingIndex, reinserted) {
+        if (reinserted && editingIndex in bookTxs.indices) {
+            bookTxs.filterIndexed { i, _ -> i != editingIndex }
+        } else {
+            bookTxs
+        }
+    }
+    val calcIndex = remember(calcTxs, editingIndex, reinserted, dateText, book) {
+        when {
+            reinserted -> {
+                val d = dateText.trim()
+                // ISO 日期字符串可直接比较；同一天插在同日流水之后，与落库时的排序（日期 + 行序）一致
+                book?.txs.orEmpty()
+                    .filterIndexed { i, _ -> i != editingIndex }
+                    .count { it.tradeDate <= d }
+            }
+            editingIndex >= 0 -> editingIndex
+            else -> calcTxs.size
+        }
+    }
 
     /**
      * 「这笔最多能卖多少」：不是当前持仓（当前持仓已经被这笔以及之后的流水扣过了），
@@ -200,8 +263,8 @@ fun TransactionSheet(
         book != null -> LedgerCalc.availableQuantity(
             openQuantity = book.openQuantity,
             openAvgCost = book.openAvgCost,
-            txs = bookTxs,
-            beforeIndex = if (editingIndex >= 0) editingIndex else bookTxs.size,
+            txs = calcTxs,
+            beforeIndex = calcIndex,
         )
 
         else -> holding?.quantity
@@ -218,7 +281,7 @@ fun TransactionSheet(
     }
 
     // 结算预览：有台账时把这一笔放进流水的正确位置整体重放（精确）；没有台账时以当前持仓为起点（近似）
-    val preview = remember(side, symbolKey, qtyText, priceText, amountText, feeText, book, editingIndex) {
+    val preview = remember(side, symbolKey, qtyText, priceText, amountText, feeText, book, calcIndex, reinserted) {
         val draft = LedgerCalc.Tx(
             side = side,
             quantity = qty ?: BigDecimal.ZERO,
@@ -228,14 +291,25 @@ fun TransactionSheet(
         )
         if (book != null) {
             runCatching {
-                LedgerCalc.previewAt(
-                    openQuantity = book.openQuantity,
-                    openAvgCost = book.openAvgCost,
-                    openRealized = BigDecimal.ZERO,
-                    txs = bookTxs,
-                    index = editingIndex,
-                    draft = draft,
-                )
+                if (reinserted) {
+                    LedgerCalc.previewInsert(
+                        openQuantity = book.openQuantity,
+                        openAvgCost = book.openAvgCost,
+                        openRealized = BigDecimal.ZERO,
+                        txs = calcTxs,
+                        insertIndex = calcIndex,
+                        draft = draft,
+                    )
+                } else {
+                    LedgerCalc.previewAt(
+                        openQuantity = book.openQuantity,
+                        openAvgCost = book.openAvgCost,
+                        openRealized = BigDecimal.ZERO,
+                        txs = calcTxs,
+                        index = calcIndex,
+                        draft = draft,
+                    )
+                }
             }.getOrNull()
         } else if (holding != null) {
             runCatching {
@@ -432,7 +506,11 @@ fun TransactionSheet(
                             TxField(
                                 label = "数量",
                                 value = qtyText,
-                                onValueChange = { qtyText = sanitizeDecimalInput(it) },
+                                onValueChange = {
+                                    qtyText = sanitizeDecimalInput(it)
+                                    // 数量变了，总额按「数量 × 当前单价」跟着走
+                                    syncTotalFromPrice()
+                                },
                                 placeholder = "股数",
                                 suffix = "股",
                                 numeric = true,
@@ -443,6 +521,7 @@ fun TransactionSheet(
                                 onAction = {
                                     availableQuantity?.let {
                                         qtyText = it.stripTrailingZeros().toPlainString()
+                                        syncTotalFromPrice()
                                     }
                                 },
                             )
@@ -450,7 +529,10 @@ fun TransactionSheet(
                             TxField(
                                 label = "价格",
                                 value = priceText,
-                                onValueChange = { priceText = sanitizeDecimalInput(it) },
+                                onValueChange = {
+                                    priceText = sanitizeDecimalInput(it)
+                                    syncTotalFromPrice()
+                                },
                                 placeholder = "成交价",
                                 suffix = holding?.currency.orEmpty(),
                                 numeric = true,
@@ -458,8 +540,19 @@ fun TransactionSheet(
                                 onAction = {
                                     holding?.lastPrice?.let {
                                         priceText = it.stripTrailingZeros().toPlainString()
+                                        syncTotalFromPrice()
                                     }
                                 },
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            // 成交总额：填了它就不用再算单价（数量 × 单价 ↔ 总额，两个方向都能填）
+                            TxField(
+                                label = "总金额",
+                                value = totalText,
+                                onValueChange = { applyTotal(sanitizeDecimalInput(it)) },
+                                placeholder = "可填总额自动反算单价",
+                                suffix = holding?.currency.orEmpty(),
+                                numeric = true,
                             )
                             Spacer(Modifier.height(8.dp))
                             TxField(
@@ -519,7 +612,7 @@ fun TransactionSheet(
                 }
                 if (tooMuchToSell) {
                     // 改历史流水时提示「这笔之前」的持仓，避免让用户以为自己现在真的还拿着这么多
-                    val scope = if (editingIndex in 0 until bookTxs.size) "这笔之前可卖" else "当前可卖"
+                    val scope = if (editingIndex >= 0) "这笔之前可卖" else "当前可卖"
                     Text(
                         text = "$scope ${
                             availableQuantity?.stripTrailingZeros()?.toPlainString().orEmpty()
@@ -579,6 +672,8 @@ fun TransactionSheet(
                                 note = noteText.trim().takeIf { it.isNotEmpty() },
                             ),
                             editing?.id,
+                            // 只有「搜出来、还没入过库的新标的」才需要带元数据（持仓 / 已清仓标的库里已有正式名称与类型）
+                            searchMeta[key]?.takeIf { editing == null && candidates.none { c -> c.symbolKey == key } },
                         )
                     },
                 contentAlignment = Alignment.Center,

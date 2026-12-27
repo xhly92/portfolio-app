@@ -148,7 +148,7 @@ class LocalSnapshots @Inject constructor(
      * 组合收益曲线：本机采样到的每天市值 + 本机流水现金流，算出**剔除加减仓失真**的累计收益曲线
      * （口径见 [LedgerCalc.adjustedCurve]：累计收益 ÷ 累计投入本金，中途加仓不会虚高）。
      * `portfolioId == null` 时把全部组合按日期加总（首页「全部资产」视角）。
-     * 区间：day=1 天、week=7 天、month=30 天、year=365 天。
+     * 区间：week=7 天、month=30 天、quarter=90 天、year=365 天（本机只有日频快照，没有分时，故不提供「日」档）。
      */
     suspend fun portfolioCurve(
         portfolioId: String?,
@@ -158,8 +158,8 @@ class LocalSnapshots @Inject constructor(
     ): PerformanceCurve =
         withContext(io) {
             val days = when (range) {
-                "day" -> 1
                 "week" -> 7
+                "quarter" -> 90
                 "year" -> 365
                 else -> 30
             }

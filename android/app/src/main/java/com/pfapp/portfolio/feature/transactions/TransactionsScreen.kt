@@ -1,5 +1,7 @@
 package com.pfapp.portfolio.feature.transactions
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,10 +37,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -70,6 +74,7 @@ import com.pfapp.portfolio.domain.model.TransactionDraft
 import com.pfapp.portfolio.domain.model.TxPeriodStat
 import com.pfapp.portfolio.domain.model.TransactionRecord
 import java.math.BigDecimal
+import kotlinx.coroutines.launch
 
 private val FILTER_LABELS = listOf("全部", "买入", "卖出", "分红", "费用", "拆股")
 private val FILTER_KEYS = listOf(
@@ -96,6 +101,26 @@ fun TransactionsScreen(
     var showOpeningDialog by remember { mutableStateOf(false) }
     // 从「已清仓」区点某个标的进来时预选它（不锁定，仍可在面板里换标的）
     var presetSymbol by remember { mutableStateOf<String?>(null) }
+    // 导出 CSV 对账单：先算好内容，再让系统弹「另存为」（SAF，不需要存储权限）
+    val exportContext = LocalContext.current
+    val exportScope = rememberCoroutineScope()
+    var pendingStatement by remember { mutableStateOf<TransactionsViewModel.Statement?>(null) }
+    val saveCsv = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+        val st = pendingStatement
+        pendingStatement = null
+        if (st == null) return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        val ok = runCatching {
+            exportContext.contentResolver.openOutputStream(uri)?.use {
+                it.write(st.content.toByteArray(Charsets.UTF_8))
+            } ?: error("打不开这个位置")
+        }.isSuccess
+        exportScope.launch {
+            snackbarHostState.showSnackbar(if (ok) "已导出 ${st.fileName}" else "导出失败，换个位置再试")
+        }
+    }
 
     LaunchedEffect(Unit) {
         vm.messages.collect { snackbarHostState.showSnackbar(it) }
@@ -176,6 +201,26 @@ fun TransactionsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Spacer(Modifier.weight(1f))
+                                    Text(
+                                        text = "导出 CSV",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextSecondary,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .clickable {
+                                                val st = vm.buildStatement()
+                                                if (st == null) {
+                                                    exportScope.launch {
+                                                        snackbarHostState.showSnackbar("还没有可导出的数据")
+                                                    }
+                                                } else {
+                                                    pendingStatement = st
+                                                    saveCsv.launch(st.fileName)
+                                                }
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
                                     Text(
                                         text = "批量导入 ›",
                                         fontSize = 12.sp,
@@ -269,8 +314,8 @@ fun TransactionsScreen(
             editing = editing,
             submitting = state.busy,
             onDismiss = { showSheet = false; editing = null; presetSymbol = null },
-            onSubmit = { symbolKey, draft, editingId ->
-                vm.save(symbolKey, draft, editingId) {
+            onSubmit = { symbolKey, draft, editingId, meta ->
+                vm.save(symbolKey, draft, editingId, meta) {
                     showSheet = false
                     editing = null
                     presetSymbol = null

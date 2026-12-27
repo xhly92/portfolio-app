@@ -222,6 +222,27 @@ object LedgerCalc {
     }
 
     /**
+     * 插入式预览（改历史流水的**日期**时用）：[draft] 不替换任何一笔，而是插到 [txs] 的第 [insertIndex] 位。
+     *
+     * 为什么需要它：把一笔流水改成更早/更晚的日期后，它在台账里的位置变了，
+     * 若仍按原下标「替换」会挤掉另一笔，预览与本机落库后的重算结果就对不上。
+     */
+    fun previewInsert(
+        openQuantity: BigDecimal,
+        openAvgCost: BigDecimal,
+        openRealized: BigDecimal,
+        txs: List<Tx>,
+        insertIndex: Int,
+        draft: Tx,
+    ): Step {
+        val merged = txs.toMutableList()
+        val at = insertIndex.coerceIn(0, merged.size)
+        merged.add(at, draft)
+        val (_, steps) = replaySteps(openQuantity, openAvgCost, openRealized, merged)
+        return steps.getOrNull(at) ?: Step(BigDecimal.ZERO, BigDecimal.ZERO, openQuantity, openAvgCost)
+    }
+
+    /**
      * 某一笔流水「可以卖多少」：只重放它之前的流水（[beforeIndex] 不含自己）。
      *
      * 编辑一笔历史卖出时，可用数量不是当前持仓（那已经被这笔以及之后的流水扣过），

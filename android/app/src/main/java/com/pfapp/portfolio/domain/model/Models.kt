@@ -304,7 +304,10 @@ data class FamilyAssetItem(
     val maturityDate: LocalDate? = null,
     val daysToMaturity: Int? = null,
     val termDays: Int? = null,
+    /** 到期总收益（人民币口径，用于固收汇总） */
     val matureInterest: BigDecimal? = null,
+    /** 到期总收益（**原币种**口径，用于「到期转入现金」把本金与利息直接相加，跨币种不混算） */
+    val matureInterestNative: BigDecimal? = null,
     // 贵金属
     val metalKind: MetalKind? = null,
     val metalForm: MetalForm? = null,

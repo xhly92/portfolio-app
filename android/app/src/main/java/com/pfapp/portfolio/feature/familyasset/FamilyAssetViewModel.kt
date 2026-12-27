@@ -191,7 +191,8 @@ class FamilyAssetViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(saving = true) }
             try {
-                val interest = item.matureInterest ?: BigDecimal.ZERO
+                // 利息必须取「原币种」口径：matureInterest 是人民币折算值，直接和美元/港币本金相加会凭空放大
+                val interest = item.matureInterestNative ?: BigDecimal.ZERO
                 val total = item.amount.add(interest)
                 val note = buildString {
                     append(item.maturityDate?.toString() ?: "到期")

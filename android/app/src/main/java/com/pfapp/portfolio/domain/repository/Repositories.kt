@@ -111,7 +111,15 @@ interface LedgerRepository {
     suspend fun transactionsPage(portfolioId: String): TransactionsPage
 
     /** 记一笔（自动结算持仓数量 / 成本与已实现盈亏） */
-    suspend fun recordTransaction(portfolioId: String, symbolKey: String, draft: TransactionDraft)
+    /** [assetName] / [assetType] / [assetPrice]：搜出来的新标的顺手把名称、类型、参考价一起落库（已有记录不会被覆盖） */
+    suspend fun recordTransaction(
+        portfolioId: String,
+        symbolKey: String,
+        draft: TransactionDraft,
+        assetName: String? = null,
+        assetType: String? = null,
+        assetPrice: BigDecimal? = null,
+    )
 
     suspend fun updateTransaction(id: String, draft: TransactionDraft)
 

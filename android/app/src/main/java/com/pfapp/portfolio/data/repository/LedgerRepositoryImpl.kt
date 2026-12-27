@@ -42,7 +42,14 @@ class LedgerRepositoryImpl @Inject constructor(
         localStore.transactionsPage(portfolioId, fxRates())
     }
 
-    override suspend fun recordTransaction(portfolioId: String, symbolKey: String, draft: TransactionDraft) =
+    override suspend fun recordTransaction(
+        portfolioId: String,
+        symbolKey: String,
+        draft: TransactionDraft,
+        assetName: String?,
+        assetType: String?,
+        assetPrice: BigDecimal?,
+    ) =
         withContext(io) {
             localStore.addTransaction(
                 portfolioId = portfolioId,
@@ -55,6 +62,9 @@ class LedgerRepositoryImpl @Inject constructor(
                 fee = draft.fee,
                 note = draft.note,
                 fx = fxRates(),
+                assetName = assetName,
+                assetType = assetType,
+                assetPrice = assetPrice,
             )
             dataChangeBus.notifyChanged()
         }

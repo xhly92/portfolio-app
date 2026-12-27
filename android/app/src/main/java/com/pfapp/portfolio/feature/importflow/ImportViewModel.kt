@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.pfapp.portfolio.core.event.DataChangeBus
 import com.pfapp.portfolio.core.market.FxRates
 import com.pfapp.portfolio.core.settings.SettingsRepository
+import com.pfapp.portfolio.core.settings.SettingsStore
 import com.pfapp.portfolio.data.local.portfolio.ImportParser
 import com.pfapp.portfolio.data.local.portfolio.LocalStore
 import com.pfapp.portfolio.domain.model.PortfolioBrief
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.math.BigDecimal
 import javax.inject.Inject
 
 /** 导入意图：自动识别 / 只当持仓 / 只当流水 */
@@ -61,6 +63,7 @@ class ImportViewModel @Inject constructor(
     private val localStore: LocalStore,
     private val portfolioRepository: PortfolioRepository,
     private val settingsRepository: SettingsRepository,
+    private val settingsStore: SettingsStore,
     private val dataChangeBus: DataChangeBus,
 ) : ViewModel() {
 
@@ -142,7 +145,8 @@ class ImportViewModel @Inject constructor(
             var holdings = 0
             var txs = 0
             val failed = mutableListOf<String>()
-            val fx = FxRates.NONE
+            // 用本机记住的最新汇率结算：否则往人民币组合导美股/港股流水时，已实现盈亏要等下次打开流水页才折算对
+            val fx = latestFx()
             result.holdings.forEach { row ->
                 runCatching {
                     localStore.addHolding(
@@ -161,8 +165,8 @@ class ImportViewModel @Inject constructor(
                 }.onSuccess { holdings++ }
                     .onFailure { failed += "第 ${row.line} 行 ${row.symbolKey}：${it.message ?: "写入失败"}" }
             }
-            result.txs.forEach { row ->
-                // 流水按日期顺序写，保证同日多笔的顺序与文本一致
+            result.txs.sortedWith(compareBy({ it.tradeDate }, { it.line })).forEach { row ->
+                // 按「日期 + 原文行号」升序写：券商导出的 CSV 常是时间倒序，同日买卖的先后顺序不能乱
                 runCatching {
                     localStore.addTransaction(
                         portfolioId = portfolioId,
@@ -193,5 +197,14 @@ class ImportViewModel @Inject constructor(
             }
             if (failed.isNotEmpty()) _messages.trySend("有 ${failed.size} 行没写进去，见下方说明")
         }
+    }
+
+    /** 本机记住的最新汇率（与 PortfolioRepositoryImpl 同一口径）；取不到就用 NONE，由后续打开页面时再结算。 */
+    private suspend fun latestFx(): FxRates {
+        val usd = runCatching { settingsStore.lastFxUsdCny()?.toBigDecimalOrNull() }.getOrNull()
+            ?.takeIf { it.signum() > 0 } ?: BigDecimal.ZERO
+        val hkd = runCatching { settingsStore.lastFxHkdCny()?.toBigDecimalOrNull() }.getOrNull()
+            ?: BigDecimal.ZERO
+        return FxRates(usdCny = usd, hkdCny = hkd)
     }
 }

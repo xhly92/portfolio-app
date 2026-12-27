@@ -1055,3 +1055,27 @@ App 的「服务器地址」就是一个普通 URL（`normalizeBaseUrl` 支持 `
 - **到期转入现金是「改类目」不是「新增一条」**：`rollIntoCash` 把该条改成现金类目、金额 = 本金 + 到期利息、备注写清本金与利息，净资产不变、条目保留，可再编辑改回固收（不产生重复条目、不需要回滚逻辑）。
 - **贵金属三向联动写在 `onValueChange` 里**（`syncMetal`），不用 `LaunchedEffect` 反向推导：避免「程序改金额 → 触发重新计算 → 又改回单价」的抖动。
 
+
+## 24. v1.40.0 复核反馈闭环（as-built）
+
+**范围**：`docs/17` §9 —— 用户逐行复核后列出的 7 处 bug / 漏接线 + 5 条增强里挑的 2 条。后端零改动，全部落在 `android/`。
+
+**新增 / 改动文件**
+- `domain/model/Models.kt`：`FamilyAssetItem.matureInterestNative`（原币种到期利息，与折人民币的 `matureInterest` 并存）。
+- `data/local/portfolio/LocalCalc.kt`：`familySummary` 同步用 `raw.amount` 算 `matureInterestNative`。
+- `feature/familyasset/FamilyAssetViewModel.kt` / `FamilyAssetComponents.kt`：`rollIntoCash` 与到期确认弹窗改用原币种利息。
+- `feature/home/HomeScreen.kt`：`PerformanceEntryRow`（收益走势入口）+ 「按市值排序」改 `marketValueDisplay`。
+- `feature/performance/PerformanceScreen.kt` / `data/local/portfolio/LocalSnapshots.kt`：档位改周/月/季/年（`week/7 · month/30 · quarter/90 · year/365`）。
+- `data/local/portfolio/MaturityCalc.kt` / `data/backup/DailyGuardWorker.kt`：`notifyDue`（7/3/1/0/-1 天推通知）。
+- `feature/importflow/ImportViewModel.kt`：注入 `SettingsStore`、`latestFx()` 取代 `FxRates.NONE`、流水按 `tradeDate + line` 升序写。
+- `data/local/portfolio/ImportParser.kt`：`SymbolMode`（`STRICT` / `HK_MIN4` / `LENIENT`）+ 港股与 `CN:`/`US:`/`SH:`/`SZ:` 前缀归一化；流水解析先 STRICT 再 HK_MIN4。
+- `data/local/portfolio/LocalStore.kt`：`addTransaction` 增 `assetName`/`assetType`/`assetPrice`，内部 `mergeAssetMeta` 只补空字段。
+- `feature/transactions/TransactionSheet.kt` / `TransactionsViewModel.kt` / `TransactionsScreen.kt`、`feature/holdingdetail/*`：新标的元数据透传、改日期后按插入位置预检、CSV 导出入口。
+- `data/local/portfolio/LedgerCalc.kt`：`previewInsert`（插入式预览）。
+- `data/local/portfolio/StatementCsv.kt`（新）：CSV 对账单生成纯函数。
+
+**口径决策**
+- **固收利息必须带币种**：`matureInterest` 只用于展示汇总（折人民币），任何「写回金额」的地方一律用 `matureInterestNative`，否则跨币种会凭空放大利息。
+- **代码归一化分三档宽松度**：流水里的数字既可能是数量也可能是港股代码，所以 `STRICT`（只认强特征）→ `HK_MIN4`（裸数字 4–5 位）→ `LENIENT`（3 位也认，仅持仓表首列与手填入口）。以后再加市场，往 `SymbolMode` 里加分支，不要在调用点写特例。
+- **改日期 = 换位置**：编辑历史流水的日期变了，就当成「删掉旧的、在新位置插一条」，用 `previewInsert` 预览；`previewAt` 是替换语义，不能混用。
+- **CSV 对账单与备份文件分工**：`.json` / `.pfbackup` 是机器格式（重装恢复），`StatementCsv` 是给人看的平表（Excel 复盘/算税），两者互不复用、互不替代。

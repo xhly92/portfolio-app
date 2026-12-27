@@ -19,6 +19,9 @@ import java.time.LocalDate
  */
 object ImportParser {
 
+    /** 美股代码形态（与 `SmartBoxClient` 保持一致） */
+    private val TICKER = Regex("^[A-Z][A-Z.\\-]{0,9}$")
+
     enum class Mode { HOLDINGS, TRANSACTIONS }
 
     data class HoldingRow(
@@ -173,8 +176,17 @@ object ImportParser {
             }
             val side = SIDE_WORDS.getValue(body[sideIdx].uppercase())
             val symbolIdx = body.withIndex()
-                .firstOrNull { (i, cell) -> i != sideIdx && normalizeSymbol(cell) != null }
-                ?.index ?: -1
+                .firstOrNull { (i, cell) ->
+                    i != sideIdx && normalizeSymbol(cell, SymbolMode.STRICT) != null
+                }
+                ?.index
+                // 宽松兜底：允许 4–5 位裸港股代码（00700 / 0700），但 3 位的（如数量 100）不认
+                ?: body.withIndex()
+                    .firstOrNull { (i, cell) ->
+                        i != sideIdx && normalizeSymbol(cell, SymbolMode.HK_MIN4) != null
+                    }
+                    ?.index
+                ?: -1
             if (symbolIdx < 0) {
                 errors += ParseError(lineNo, raw, "找不到股票代码")
                 return@forEach
@@ -316,11 +328,53 @@ object ImportParser {
 
     fun isSymbolLike(text: String): Boolean = normalizeSymbol(text) != null
 
-    /** 把各种写法的代码规整成 `CN:600519` / `US:NVDA`。 */
-    fun normalizeSymbol(raw: String?): String? {
+    /**
+     * 裸数字当港股代码的宽松程度。券商导出的流水里「数量」「价格」也是数字，
+     * 所以解析流水时先按 [STRICT] 找强特征代码，找不到再退到 [HK_MIN4]（4–5 位才认），
+     * 避免把数量 `100` 认成 `HK:00100`。
+     */
+    enum class SymbolMode {
+        /** 只认带市场前缀 / `HKxxxx` / `xxxx.HK` / 6 位 A 股 / 字母美股 */
+        STRICT,
+
+        /** 额外接受 4–5 位裸港股代码（`00700`、`0700`） */
+        HK_MIN4,
+
+        /** 额外接受 3 位裸代码（`700` = `00700`），用于持仓表与手填，人肉输入时更常见 */
+        LENIENT,
+    }
+
+    /** 把各种写法的代码规整成 `CN:600519` / `US:NVDA` / `HK:00700`。 */
+    fun normalizeSymbol(raw: String?, mode: SymbolMode = SymbolMode.LENIENT): String? {
         var t = raw?.trim()?.uppercase() ?: return null
         if (t.isEmpty()) return null
-        t = t.removePrefix("\"").removeSuffix("\"")
+        t = t.removePrefix("\"").removeSuffix("\"").trim()
+        // 自带市场前缀的写法：CN:600519 / US:NVDA / HK:00700 / SH:600519
+        if (t.contains(':')) {
+            val market = t.substringBefore(':').trim()
+            val code = t.substringAfter(':').trim()
+            return when (market) {
+                "CN", "SH", "SZ" -> if (code.length == 6 && code.all { it.isDigit() }) "CN:$code" else null
+                "HK" -> if (code.length in 1..5 && code.all { it.isDigit() }) "HK:" + code.padStart(5, '0') else null
+                "US" -> if (TICKER.matches(code)) "US:$code" else null
+                else -> null
+            }
+        }
+        // hk00700 / HK.00700 / hk.700
+        if (t.startsWith("HK") && t.length in 6..9) {
+            val digits = t.drop(2).trimStart('.', ':', '-')
+            if (digits.length in 1..5 && digits.all { it.isDigit() }) {
+                return "HK:" + digits.padStart(5, '0')
+            }
+        }
+        // 后缀写法：00700.HK / 0700.HK
+        if (t.endsWith(".HK")) {
+            val digits = t.dropLast(3).let { it.removeSuffix(".") }
+            if (digits.length in 1..5 && digits.all { it.isDigit() }) {
+                return "HK:" + digits.padStart(5, '0')
+            }
+            return null
+        }
         // sh600519 / sz000001 / SH.600519
         if (t.length >= 8 && (t.startsWith("SH") || t.startsWith("SZ"))) {
             val digits = t.drop(2).trimStart('.', ':', '-')
@@ -329,8 +383,15 @@ object ImportParser {
             }
         }
         if (t.length == 6 && t.all { it.isDigit() }) return "CN:" + t
+        // 裸数字 = 港股（左补 0，与 SmartBox 手填兜底同口径），按 mode 控制从几位起认
+        val minShort = when (mode) {
+            SymbolMode.STRICT -> 6
+            SymbolMode.HK_MIN4 -> 4
+            SymbolMode.LENIENT -> 3
+        }
+        if (t.length in minShort..5 && t.all { it.isDigit() }) return "HK:" + t.padStart(5, '0')
         // 美股：字母（可含 . / -）
-        if (t.length in 1..10 && t.matches(Regex("^[A-Z][A-Z.\\-]{0,9}$")) && !t.all { it.isDigit() }) {
+        if (t.length in 1..10 && TICKER.matches(t) && !t.all { it.isDigit() }) {
             return "US:" + t
         }
         return null

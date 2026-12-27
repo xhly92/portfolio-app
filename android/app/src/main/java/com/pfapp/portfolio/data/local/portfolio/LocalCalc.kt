@@ -507,6 +507,10 @@ object LocalCalc {
             val matureInterest = if ((termDays ?: 0) > 0 && rate != null) {
                 q2(amountCny.multiply(rate, MC).divide(BigDecimal(100), MC).multiply(BigDecimal(termDays!!), MC).divide(BigDecimal(365), MC))
             } else null
+            // 同一口径的原币种利息：「到期转入现金」要拿它和原币种本金相加，不能把人民币利息当成美元
+            val matureInterestNative = if ((termDays ?: 0) > 0 && rate != null) {
+                q2(raw.amount.multiply(rate, MC).divide(BigDecimal(100), MC).multiply(BigDecimal(termDays!!), MC).divide(BigDecimal(365), MC))
+            } else null
             FamilyAssetItem(
                 id = raw.id,
                 category = category,
@@ -524,6 +528,7 @@ object LocalCalc {
                 daysToMaturity = maturity?.let { ChronoUnit.DAYS.between(input.today, it).toInt() },
                 termDays = termDays,
                 matureInterest = matureInterest,
+                matureInterestNative = matureInterestNative,
                 metalKind = raw.metalKind?.let { MetalKind.fromKey(it) },
                 metalForm = raw.metalForm?.let { MetalForm.fromKey(it) },
                 grams = raw.grams,

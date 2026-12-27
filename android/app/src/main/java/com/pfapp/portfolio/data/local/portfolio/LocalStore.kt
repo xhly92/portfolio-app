@@ -924,7 +924,11 @@ class LocalStore @Inject constructor(
             touchModified()
         }
 
-    /** 记一笔（新建）。返回流水 id。 */
+    /** 记一笔（新建）。返回流水 id。
+     *
+     * [assetName] / [assetType] / [assetPrice] 用于「这支标的还没入过库」的场景（在记一笔面板里搜出来直接买）：
+     * 顺手把名称、类型、参考价写进 `local_assets`，否则回首页在下次刷新行情前只会显示代码，ETF 还会落成默认 stock。
+     */
     suspend fun addTransaction(
         portfolioId: String,
         symbolKey: String,
@@ -936,13 +940,16 @@ class LocalStore @Inject constructor(
         fee: BigDecimal,
         note: String?,
         fx: FxRates,
+        assetName: String? = null,
+        assetType: String? = null,
+        assetPrice: BigDecimal? = null,
     ): String = withContext(io) {
         val id = java.util.UUID.randomUUID().toString()
         db.withTransaction {
             val now = LocalFormat.nowIso()
             ensurePortfolioOpening(portfolioId)
             ensureSymbolOpening(portfolioId, symbolKey)
-            val asset = dao.assetsByKeys(listOf(symbolKey)).firstOrNull()
+            val asset = mergeAssetMeta(symbolKey, assetName, assetType, assetPrice, now)
             dao.upsertTransactions(
                 listOf(
                     LocalTransactionEntity(
@@ -967,6 +974,52 @@ class LocalStore @Inject constructor(
         }
         touchModified()
         id
+    }
+
+    /**
+     * 记流水时顺带补/并标的元数据。
+     *
+     * - 库里没有：按传入的名称、类型、参考价新建一条（名称缺失就不建，交给行情刷新去补）；
+     * - 库里已有：只补**空字段**（名称为空或就是代码、类型为空、参考价为空），绝不覆盖已经有正式名称/行情价的记录。
+     */
+    private suspend fun mergeAssetMeta(
+        symbolKey: String,
+        assetName: String?,
+        assetType: String?,
+        assetPrice: BigDecimal?,
+        now: String,
+    ): LocalAssetEntity? {
+        val key = symbolKey.uppercase()
+        val old = dao.assetsByKeys(listOf(key)).firstOrNull()
+        val name = assetName?.trim()?.takeIf { it.isNotEmpty() }
+        val code = key.substringAfter(':')
+        if (old == null) {
+            if (name == null) return null
+            val row = LocalAssetEntity(
+                symbolKey = key,
+                market = key.substringBefore(':').uppercase(),
+                assetType = assetType?.takeIf { it.isNotBlank() } ?: "STOCK",
+                name = name,
+                currency = symbolCurrency(key, emptyMap()),
+                lastPrice = assetPrice?.let { LocalFormat.money(it.toPlainString()) },
+                priceTs = if (assetPrice != null) now else null,
+                priceSource = if (assetPrice != null) "manual" else null,
+                updatedAt = now,
+            )
+            dao.upsertAssets(listOf(row))
+            return row
+        }
+        val placeholderName = old.name.isBlank() || old.name.equals(code, ignoreCase = true)
+        val merged = old.copy(
+            name = if (name != null && placeholderName) name else old.name,
+            assetType = if (!assetType.isNullOrBlank() && old.assetType.isBlank()) assetType else old.assetType,
+            lastPrice = old.lastPrice ?: assetPrice?.let { LocalFormat.money(it.toPlainString()) },
+            priceTs = old.priceTs ?: if (old.lastPrice == null && assetPrice != null) now else null,
+            priceSource = old.priceSource ?: if (old.lastPrice == null && assetPrice != null) "manual" else null,
+            updatedAt = now,
+        )
+        if (merged != old) dao.upsertAssets(listOf(merged))
+        return merged
     }
 
     /** 改一笔：整份字段覆盖后重新结算该组合（改三个月前的错账也能精确回滚）。 */

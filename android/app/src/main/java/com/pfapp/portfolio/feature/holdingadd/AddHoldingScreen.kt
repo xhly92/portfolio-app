@@ -34,6 +34,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -187,6 +190,36 @@ fun AddHoldingScreen(
                             Text("请输入大于 0 的数字，最多 6 位小数")
                         }
                     },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                )
+                // 总金额：只按「数量 × 成本价」显示；改它就直接反算成本价（定投按固定金额买入时少按几次计算器）
+                val q = state.quantityValue
+                val c = state.avgCostValue
+                var totalInput by remember { mutableStateOf<String?>(null) }
+                val derivedTotal = if (q != null && c != null) {
+                    q.multiply(c).stripTrailingZeros().toPlainString()
+                } else {
+                    ""
+                }
+                Spacer(Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = totalInput ?: derivedTotal,
+                    onValueChange = { raw ->
+                        val text = sanitizeDecimalInput(raw)
+                        totalInput = text
+                        val total = text.toBigDecimalOrNull()
+                        if (total != null && q != null && q.signum() > 0) {
+                            vm.onAvgCostChange(
+                                total.divide(q, 6, java.math.RoundingMode.HALF_UP)
+                                    .stripTrailingZeros()
+                                    .toPlainString(),
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("持仓总金额（可选，填了自动反算成本价）") },
+                    singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(14.dp),
                 )

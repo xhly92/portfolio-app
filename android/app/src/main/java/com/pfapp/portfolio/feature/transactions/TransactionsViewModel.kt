@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.pfapp.portfolio.core.event.DataChangeBus
 import com.pfapp.portfolio.core.network.AppError
 import com.pfapp.portfolio.core.network.userMessage
+import com.pfapp.portfolio.data.local.portfolio.StatementCsv
 import com.pfapp.portfolio.domain.model.AssetOption
 import com.pfapp.portfolio.domain.model.TransactionDraft
 import com.pfapp.portfolio.domain.model.TransactionsPage
@@ -87,14 +88,31 @@ class TransactionsViewModel @Inject constructor(
         _uiState.update { it.copy(filter = side) }
     }
 
-    /** 记一笔 / 改一笔；成功后回调关闭面板，失败只提示不关闭（避免用户白填） */
-    fun save(symbolKey: String, draft: TransactionDraft, editingId: String?, onDone: () -> Unit) {
+    /** 记一笔 / 改一笔；成功后回调关闭面板，失败只提示不关闭（避免用户白填）。
+     * [meta] 是搜索到的新标的（名称 / 类型 / 参考价），只有新建且库里没有该标的时才会用到。 */
+    fun save(
+        symbolKey: String,
+        draft: TransactionDraft,
+        editingId: String?,
+        meta: AssetOption? = null,
+        onDone: () -> Unit,
+    ) {
         if (_uiState.value.busy) return
         viewModelScope.launch {
             _uiState.update { it.copy(busy = true) }
             try {
-                if (editingId == null) ledgerRepository.recordTransaction(portfolioId, symbolKey, draft)
-                else ledgerRepository.updateTransaction(editingId, draft)
+                if (editingId == null) {
+                    ledgerRepository.recordTransaction(
+                        portfolioId = portfolioId,
+                        symbolKey = symbolKey,
+                        draft = draft,
+                        assetName = meta?.name,
+                        assetType = meta?.assetType,
+                        assetPrice = meta?.lastPrice,
+                    )
+                } else {
+                    ledgerRepository.updateTransaction(editingId, draft)
+                }
                 _messages.trySend(if (editingId == null) "已记录这笔${draft.sideLabel()}" else "已更新这笔流水")
                 onDone()
                 reload(silent = true)
@@ -134,6 +152,18 @@ class TransactionsViewModel @Inject constructor(
                 _messages.trySend(e.message ?: "保存失败")
             }
         }
+    }
+
+    /** 导出 CSV 对账单用的内容（文件名 + 全文），由界面拿去走系统「另存为」。 */
+    data class Statement(val fileName: String, val content: String)
+
+    /** 当前组合的对账单：持仓段 + 未归档流水段，Excel 直接可开（明细见 [StatementCsv]）。 */
+    fun buildStatement(): Statement? {
+        val page = _uiState.value.page ?: return null
+        return Statement(
+            fileName = StatementCsv.fileName(page),
+            content = StatementCsv.build(page),
+        )
     }
 
     private fun TransactionDraft.sideLabel(): String = when (side) {

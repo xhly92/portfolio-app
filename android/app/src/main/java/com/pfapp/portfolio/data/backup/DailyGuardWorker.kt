@@ -108,11 +108,11 @@ class DailyGuardWorker(
         }
     }
 
-    /** 固收 / 定存到期提醒：7 天内到期或已到期未处理的条目推一条本地通知。 */
+    /** 固收 / 定存到期提醒：只在到期前 7 / 3 / 1 天、当天与过期第 1 天推通知（其余天数只在 App 内提醒卡展示）。 */
     private suspend fun remindMaturities(ep: GuardEntryPoint) {
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
         val items = ep.db().portfolioDao().familyItems()
-        val due = MaturityCalc.dueSoon(items, today)
+        val due = MaturityCalc.notifyDue(MaturityCalc.dueSoon(items, today))
         if (due.isEmpty()) return
         MaturityNotifier.notify(applicationContext, due)
     }
