@@ -155,7 +155,8 @@ class AddHoldingViewModel @Inject constructor(
         // 乐观更新：立即返回让 UI 刷新（首页会先按本地 overlay 立刻显示新持仓），
         // 真实 POST 请求交给 Repository 的应用级 IO 协程在后台执行，不阻塞界面。
         val merged = s.willMerge
-        portfolioRepository.addHolding(pid, asset, q, c)
+        // 「手填 600519」只是搜索结果里的提示文案，入库时要去掉前缀，等下一次取价再由行情名称覆盖
+        portfolioRepository.addHolding(pid, asset.copy(name = asset.name.removePrefix("手填 ")), q, c)
         _uiState.update { it.copy(submitting = false) }
         onSuccess(merged)
     }

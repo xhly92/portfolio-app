@@ -16,7 +16,7 @@ import kotlinx.serialization.Serializable
 object BackupSchema {
     const val FORMAT = "pfapp-backup"
     const val ENCRYPTED_FORMAT = "pfapp-backup-encrypted"
-    const val SCHEMA_VERSION = 1
+    const val SCHEMA_VERSION = 2
     const val SETTINGS_KEY_DISPLAY_CURRENCY = "display_currency"
     const val SETTINGS_KEY_THEME_MODE = "theme_mode"
 }
@@ -42,13 +42,17 @@ data class BackupData(
     @SerialName("family_asset_snapshots") val familyAssetSnapshots: List<BackupFamilyMonth> = emptyList(),
     @SerialName("family_net_worth_daily") val familyNetWorthDaily: List<BackupFamilyDay> = emptyList(),
     @SerialName("ai_reports") val aiReports: List<BackupAiReport> = emptyList(),
+    // schema v2：交易流水台账 + 期初（v1 备份里没有这两个字段，反序列化按空列表兼容）
+    val transactions: List<BackupTransaction> = emptyList(),
+    @SerialName("ledger_openings") val ledgerOpenings: List<BackupLedgerOpening> = emptyList(),
     val settings: BackupSettings = BackupSettings(),
 ) {
     fun isEmpty(): Boolean = portfolios.isEmpty() &&
         holdings.isEmpty() &&
         familyAssetItems.isEmpty() &&
         dailySnapshots.isEmpty() &&
-        aiReports.isEmpty()
+        aiReports.isEmpty() &&
+        transactions.isEmpty()
 }
 
 @Serializable
@@ -156,6 +160,34 @@ data class BackupAiReport(
     @SerialName("tokens_in") val tokensIn: Int = 0,
     @SerialName("tokens_out") val tokensOut: Int = 0,
     @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable
+data class BackupTransaction(
+    val id: String,
+    @SerialName("portfolio_id") val portfolioId: String,
+    @SerialName("symbol_key") val symbolKey: String,
+    val side: String,
+    @SerialName("trade_date") val tradeDate: String,
+    val quantity: String = "0.000000",
+    val price: String = "0.000000",
+    val amount: String = "0.000000",
+    val fee: String = "0.000000",
+    val currency: String = "CNY",
+    val note: String? = null,
+    val archived: Int = 0,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
+)
+
+@Serializable
+data class BackupLedgerOpening(
+    @SerialName("portfolio_id") val portfolioId: String,
+    @SerialName("symbol_key") val symbolKey: String,
+    @SerialName("open_quantity") val openQuantity: String = "0.000000",
+    @SerialName("open_avg_cost") val openAvgCost: String = "0.000000",
+    @SerialName("open_realized") val openRealized: String = "0.000000",
+    @SerialName("updated_at") val updatedAt: String? = null,
 )
 
 @Serializable

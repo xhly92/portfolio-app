@@ -229,14 +229,7 @@ fun InsightsSections(
                 }
             }
         }
-        if (error != null && insights == null) {
-            AppCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(error, fontSize = 13.sp, color = TextSecondary, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onRetry) { Text("重试", fontSize = 13.sp) }
-                }
-            }
-        }
+        // 拉不到洞察时整块留空：不弹错误条、不给「重试」（旧接口已下线，重试也无意义）
         val ins = insights
         if (ins != null) {
             WarningsCard(ins.warnings)

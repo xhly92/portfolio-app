@@ -45,6 +45,10 @@ class SettingsRepository @Inject constructor(
                         themeMode = stored.themeMode,
                         selectedPortfolioId = stored.selectedPortfolioId,
                         lastBackupAt = stored.lastBackupAt,
+                        lastDataModifiedAt = stored.lastDataModifiedAt,
+                        appLockEnabled = stored.appLockEnabled,
+                        appLockGraceSeconds = stored.appLockGraceSeconds,
+                        minimalMode = stored.minimalMode,
                     )
                 }
             }
@@ -76,5 +80,26 @@ class SettingsRepository @Inject constructor(
     suspend fun markBackedUp(at: Long = System.currentTimeMillis()) {
         _settings.update { it.copy(lastBackupAt = at) }
         settingsStore.setLastBackupAt(at)
+    }
+
+    suspend fun markDataModified(at: Long = System.currentTimeMillis()) {
+        _settings.update { it.copy(lastDataModifiedAt = at) }
+        settingsStore.setLastDataModifiedAt(at)
+    }
+
+    suspend fun setAppLockEnabled(enabled: Boolean) {
+        _settings.update { it.copy(appLockEnabled = enabled) }
+        settingsStore.setAppLockEnabled(enabled)
+    }
+
+    suspend fun setAppLockGraceSeconds(seconds: Int) {
+        val safe = seconds.coerceAtLeast(0)
+        _settings.update { it.copy(appLockGraceSeconds = safe) }
+        settingsStore.setAppLockGraceSeconds(safe)
+    }
+
+    suspend fun setMinimalMode(enabled: Boolean) {
+        _settings.update { it.copy(minimalMode = enabled) }
+        settingsStore.setMinimalMode(enabled)
     }
 }

@@ -1,10 +1,17 @@
 package com.pfapp.portfolio.data.local.portfolio
 
 import androidx.room.withTransaction
+import com.pfapp.portfolio.core.market.FxRates
+import com.pfapp.portfolio.core.settings.SettingsRepository
 import com.pfapp.portfolio.data.api.FamilyAssetSummaryOutDto
 import com.pfapp.portfolio.data.api.HoldingViewDto
 import com.pfapp.portfolio.data.api.OverviewOutDto
 import com.pfapp.portfolio.data.api.PortfolioSummaryOutDto
+import com.pfapp.portfolio.domain.model.ClosedPosition
+import com.pfapp.portfolio.domain.model.LedgerBook
+import com.pfapp.portfolio.domain.model.LedgerHolding
+import com.pfapp.portfolio.domain.model.TransactionRecord
+import com.pfapp.portfolio.domain.model.TransactionsPage
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
@@ -71,6 +78,23 @@ data class QuoteUpdate(
     val ts: String?,
 )
 
+/** 本机标的元数据的「读出来」结构（资产详情页 / 行业手改用，不依赖 Room 实体）。 */
+data class LocalAssetInfo(
+    val symbolKey: String,
+    val market: String,
+    val assetType: String,
+    val name: String,
+    val nameEn: String?,
+    val pinyin: String?,
+    val currency: String,
+    val sector: String?,
+    val sectorSource: String,
+    val lastPrice: BigDecimal?,
+    val prevClose: BigDecimal?,
+    val priceTs: String?,
+    val priceSource: String?,
+)
+
 /**
  * 本地个人数据仓库：服务端每次返回概览 / 组合详情 / 家庭资产后，把「用户自己录进去的东西」
  * 落一份到手机本地库，保证导出备份里有真数据；同时提供条数统计与整库清空。
@@ -78,9 +102,14 @@ data class QuoteUpdate(
 @Singleton
 class LocalStore @Inject constructor(
     private val db: PortfolioDatabase,
+    private val settingsRepository: SettingsRepository,
     @IoDispatcher private val io: CoroutineDispatcher,
 ) {
     private val dao get() = db.portfolioDao()
+
+    private suspend fun touchModified() {
+        runCatching { settingsRepository.markDataModified() }
+    }
 
     /**
      * 落一份 AI 诊断报告（本地化后服务端不落库，报告只存在手机上）。
@@ -89,6 +118,7 @@ class LocalStore @Inject constructor(
     suspend fun saveAiReport(row: LocalAiReportEntity) = withContext(io) {
         dao.clearAiReportsOfScope(row.scopeKey)
         dao.upsertAiReports(listOf(row))
+        touchModified()
     }
 
     /** 当前 scope 的最新一份本地报告（没有就返回 null）。 */
@@ -233,6 +263,8 @@ class LocalStore @Inject constructor(
 
     suspend fun clearAll() = withContext(io) {
         db.withTransaction {
+            dao.clearTransactions()
+            dao.clearOpenings()
             dao.clearHoldings()
             dao.clearDailySnapshots()
             dao.clearPortfolios()
@@ -263,30 +295,78 @@ class LocalStore @Inject constructor(
                     ),
                 ),
             )
+            touchModified()
             id
         }
 
+    /**
+     * 改组合（名称 / 基准币种 / 手填已实现盈亏），并保证台账联动不被旧期初覆盖：
+     *
+     * 1. **改基准币种**：`realized_pnl` 与 `__portfolio__` 期初按当前汇率换算（¥7000 → $1000，而不是 $7000）；
+     * 2. **手改已实现盈亏**：反过来算期初（`期初 = 用户填的数 − 各标的流水已实现`），
+     *    这样下一次 `settlePortfolio()` 算出来的合计仍然是用户填的那个数，不会被旧期初静默盖掉；
+     * 3. 改完立刻重算一次，界面看到的数字与「期初 + 流水」口径一致。
+     */
     suspend fun updatePortfolio(
         id: String,
         name: String?,
         baseCurrency: String?,
         realizedPnl: BigDecimal?,
+        fx: FxRates = FxRates.NONE,
     ) = withContext(io) {
-        val cur = dao.portfolio(id) ?: return@withContext
-        dao.upsertPortfolios(
-            listOf(
-                cur.copy(
-                    name = name?.trim()?.takeIf { it.isNotEmpty() } ?: cur.name,
-                    baseCurrency = baseCurrency ?: cur.baseCurrency,
-                    realizedPnl = realizedPnl?.let { LocalFormat.money(it.toPlainString()) } ?: cur.realizedPnl,
-                    updatedAt = LocalFormat.nowIso(),
+        db.withTransaction {
+            val cur = dao.portfolio(id) ?: return@withTransaction
+            val now = LocalFormat.nowIso()
+            val oldBase = cur.baseCurrency.ifBlank { "CNY" }
+            val newBase = baseCurrency?.trim()?.takeIf { it.isNotBlank() } ?: oldBase
+            val baseChanged = !oldBase.equals(newBase, ignoreCase = true)
+            var realized = realizedPnl ?: cur.realizedPnl.toBigDecimalOrNull() ?: BigDecimal.ZERO
+            if (baseChanged) realized = fx.convert(realized, oldBase, newBase)
+            realized = realized.setScale(6, RoundingMode.HALF_UP)
+
+            val opening = dao.opening(id, LedgerCalc.PORTFOLIO_OPENING)
+            if (opening != null) {
+                var openRealized = opening.openRealized.toBigDecimalOrNull() ?: BigDecimal.ZERO
+                if (baseChanged) openRealized = fx.convert(openRealized, oldBase, newBase)
+                if (realizedPnl != null) {
+                    // 反算期初：合计（期初 + 流水）= 用户这次填的数
+                    openRealized = realized.subtract(ledgerRealizedSum(id, newBase, fx), MC)
+                }
+                dao.upsertOpenings(
+                    listOf(
+                        opening.copy(
+                            openRealized = LocalFormat.money(openRealized.toPlainString()),
+                            updatedAt = now,
+                        ),
+                    ),
+                )
+            }
+
+            dao.upsertPortfolios(
+                listOf(
+                    cur.copy(
+                        name = name?.trim()?.takeIf { it.isNotEmpty() } ?: cur.name,
+                        baseCurrency = newBase,
+                        realizedPnl = LocalFormat.money(realized.toPlainString()),
+                        updatedAt = now,
+                    ),
                 ),
-            ),
-        )
+            )
+            // 只有动了币种或已实现盈亏才需要重算；纯改名不碰任何持仓 / 流水
+            if (realizedPnl != null || baseChanged) settleLocked(id, fx)
+        }
+        touchModified()
     }
 
-    /** 删除组合：外键 CASCADE 会带走它的持仓与快照 */
-    suspend fun deletePortfolio(id: String) = withContext(io) { dao.deletePortfolio(id) }
+    /** 删除组合：显式清流水与期初，再删组合（外键 CASCADE 同时生效，旧库也不会留孤儿行） */
+    suspend fun deletePortfolio(id: String) = withContext(io) {
+        db.withTransaction {
+            dao.deleteTransactionsOf(id)
+            dao.deleteOpeningsOf(id)
+            dao.deletePortfolio(id)
+        }
+        touchModified()
+    }
 
     /**
      * 加仓 / 新建持仓：同一标的存在时按「加权平均成本」合并（与后端 holding 唯一约束同义）。
@@ -303,6 +383,7 @@ class LocalStore @Inject constructor(
         prevClose: BigDecimal?,
         quantity: BigDecimal,
         avgCost: BigDecimal,
+        fx: FxRates = FxRates.NONE,
     ) = withContext(io) {
         val now = LocalFormat.nowIso()
         db.withTransaction {
@@ -352,7 +433,44 @@ class LocalStore @Inject constructor(
                     ),
                 ),
             )
+            // 台账联动：这个标的已经有流水时，本次「加仓」记成一笔买入（价格即用户填的成本价），
+            // 由结算统一重算数量与成本；还没有流水时，把合并后的持仓直接当作期初。
+            val hasLiveLedger = dao.transactionsOfSymbol(portfolioId, symbolKey).any { it.archived == 0 }
+            if (hasLiveLedger) {
+                ensurePortfolioOpening(portfolioId)
+                ensureSymbolOpening(portfolioId, symbolKey)
+                dao.upsertTransactions(
+                    listOf(
+                        LocalTransactionEntity(
+                            id = java.util.UUID.randomUUID().toString(),
+                            portfolioId = portfolioId,
+                            symbolKey = symbolKey,
+                            side = LedgerCalc.SIDE_BUY,
+                            tradeDate = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString(),
+                            quantity = LocalFormat.money(quantity.toPlainString()),
+                            price = LocalFormat.money(avgCost.toPlainString()),
+                            currency = asset?.currency?.takeIf { it.isNotBlank() } ?: currency,
+                            createdAt = now,
+                            updatedAt = now,
+                        ),
+                    ),
+                )
+                settlePortfolio(portfolioId, fx)
+            } else {
+                dao.upsertOpenings(
+                    listOf(
+                        LocalLedgerOpeningEntity(
+                            portfolioId = portfolioId,
+                            symbolKey = symbolKey,
+                            openQuantity = LocalFormat.money(newQty.toPlainString()),
+                            openAvgCost = LocalFormat.money(newCost.toPlainString()),
+                            updatedAt = now,
+                        ),
+                    ),
+                )
+            }
         }
+        touchModified()
     }
 
     /**
@@ -366,25 +484,43 @@ class LocalStore @Inject constructor(
     }
 
     /** 改持仓：只动数量与成本（不动标的元数据）；找不到这一行返回 false，让上层给出提示而不是假装成功 */
-    suspend fun updateHolding(holdingId: String, quantity: BigDecimal, avgCost: BigDecimal): Boolean = withContext(io) {
+    suspend fun updateHolding(
+        holdingId: String,
+        quantity: BigDecimal,
+        avgCost: BigDecimal,
+        fx: FxRates = FxRates.NONE,
+    ): Boolean = withContext(io) {
         val id = resolvedHoldingId(holdingId) ?: return@withContext false
         val cur = dao.holdingById(id) ?: return@withContext false
-        dao.upsertHoldings(
-            listOf(
-                cur.copy(
-                    quantity = LocalFormat.money(quantity.toPlainString()),
-                    avgCost = LocalFormat.money(avgCost.toPlainString()),
-                    updatedAt = LocalFormat.nowIso(),
+        db.withTransaction {
+            dao.upsertHoldings(
+                listOf(
+                    cur.copy(
+                        quantity = LocalFormat.money(quantity.toPlainString()),
+                        avgCost = LocalFormat.money(avgCost.toPlainString()),
+                        updatedAt = LocalFormat.nowIso(),
+                    ),
                 ),
-            ),
-        )
+            )
+            // 手改持仓 = 把该标的历史流水折进期初（归档），再以手改值作为新期初
+            foldSymbolIntoOpening(cur.portfolioId, cur.symbolKey, quantity, avgCost, fx)
+            settlePortfolio(cur.portfolioId, fx)
+        }
+        touchModified()
         true
     }
 
     /** 删持仓：支持 `symbolKey@portfolioId` 与 Room 主键两种 id；找不到返回 false */
-    suspend fun deleteHoldingById(holdingId: String): Boolean = withContext(io) {
+    suspend fun deleteHoldingById(holdingId: String, fx: FxRates = FxRates.NONE): Boolean = withContext(io) {
         val id = resolvedHoldingId(holdingId) ?: return@withContext false
-        dao.deleteHoldingById(id)
+        val cur = dao.holdingById(id) ?: return@withContext false
+        db.withTransaction {
+            // 删持仓 = 期初归零，并把累计已实现并入组合期初，保证已实现盈亏不断档
+            foldSymbolIntoOpening(cur.portfolioId, cur.symbolKey, BigDecimal.ZERO, BigDecimal.ZERO, fx)
+            dao.deleteHoldingById(id)
+            settlePortfolio(cur.portfolioId, fx)
+        }
+        touchModified()
         true
     }
 
@@ -430,15 +566,579 @@ class LocalStore @Inject constructor(
                 ),
             ),
         )
+        touchModified()
         targetId
     }
 
-    suspend fun deleteFamilyItem(id: String) = withContext(io) { dao.deleteFamilyItem(id) }
+    suspend fun deleteFamilyItem(id: String) = withContext(io) {
+        dao.deleteFamilyItem(id)
+        touchModified()
+    }
+
+    // ---------------- 交易流水台账（记账与收益） ----------------
+
+    private fun LocalTransactionEntity.toTx(): LedgerCalc.Tx = LedgerCalc.Tx(
+        side = side,
+        quantity = quantity.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+        price = price.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+        amount = amount.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+        fee = fee.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+    )
+
+    private fun symbolCurrency(symbolKey: String, assetMap: Map<String, LocalAssetEntity>): String =
+        assetMap[symbolKey.uppercase()]?.currency?.takeIf { it.isNotBlank() }
+            ?: when (symbolKey.substringBefore(':').uppercase()) {
+                "US" -> "USD"
+                "CN" -> "CNY"
+                "HK" -> "HKD"
+                else -> "CNY"
+            }
+
+    /** 某个标的按「期初 + 未归档流水」重放后的状态。 */
+    private data class SymbolSettle(
+        val symbolKey: String,
+        val state: LedgerCalc.State,
+    )
+
+    /**
+     * 结算范围 = 「有未归档流水的标的」∪「有期初的标的」（不含 `__portfolio__`）。
+     *
+     * 为什么要带期初那一半：删掉某标的**最后一笔**未归档流水后，`live` 里已经没有这个标的了，
+     * 只遍历 `live` 会让 `local_holdings` 永远停在删除前的数量 / 成本上（既不会回滚，也不会被清掉）。
+     * 带上期初后，没有流水时重放结果就等于期初，期初为 0 就把这条持仓删掉 —— 与手算一致。
+     */
+    private suspend fun replaySymbols(portfolioId: String): List<SymbolSettle> {
+        val liveBySymbol = dao.transactionsOf(portfolioId)
+            .filter { it.archived == 0 }
+            .groupBy { it.symbolKey }
+        val openingSymbols = dao.openings()
+            .filter { it.portfolioId == portfolioId && it.symbolKey != LedgerCalc.PORTFOLIO_OPENING }
+            .map { it.symbolKey }
+        val symbols = LinkedHashSet<String>()
+        symbols.addAll(liveBySymbol.keys)
+        symbols.addAll(openingSymbols)
+        return symbols.mapNotNull { symbolKey ->
+            ensureSymbolOpening(portfolioId, symbolKey)
+            val open = dao.opening(portfolioId, symbolKey) ?: return@mapNotNull null
+            val state = LedgerCalc.replay(
+                openQuantity = open.openQuantity.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                openAvgCost = open.openAvgCost.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                openRealized = BigDecimal.ZERO,
+                txs = liveBySymbol[symbolKey].orEmpty().map { it.toTx() },
+            )
+            SymbolSettle(symbolKey, state)
+        }
+    }
+
+    /** 各标的流水已实现（不含组合期初）折算到 [base] 的合计；手改已实现盈亏时靠它反算期初。 */
+    private suspend fun ledgerRealizedSum(portfolioId: String, base: String, fx: FxRates): BigDecimal {
+        val assetMap = dao.assets().associateBy { it.symbolKey.uppercase() }
+        return replaySymbols(portfolioId).fold(BigDecimal.ZERO) { acc, s ->
+            acc.add(fx.convert(s.state.realized, symbolCurrency(s.symbolKey, assetMap), base), MC)
+        }
+    }
+
+    /** 组合级期初已实现盈亏：第一次记账时把用户手填的那个数固化成期初，之后只改期初不再改结果。 */
+    private suspend fun ensurePortfolioOpening(portfolioId: String) {
+        if (dao.opening(portfolioId, LedgerCalc.PORTFOLIO_OPENING) != null) return
+        val cur = dao.portfolio(portfolioId) ?: return
+        dao.upsertOpenings(
+            listOf(
+                LocalLedgerOpeningEntity(
+                    portfolioId = portfolioId,
+                    symbolKey = LedgerCalc.PORTFOLIO_OPENING,
+                    openRealized = LocalFormat.money(cur.realizedPnl),
+                    updatedAt = LocalFormat.nowIso(),
+                ),
+            ),
+        )
+    }
+
+    /** 标的期初持仓：第一次给这个标的记账时，把当时的持仓数量 / 成本当作期初。 */
+    private suspend fun ensureSymbolOpening(portfolioId: String, symbolKey: String) {
+        if (dao.opening(portfolioId, symbolKey) != null) return
+        val h = dao.holding(portfolioId, symbolKey)
+        dao.upsertOpenings(
+            listOf(
+                LocalLedgerOpeningEntity(
+                    portfolioId = portfolioId,
+                    symbolKey = symbolKey,
+                    openQuantity = LocalFormat.money(h?.quantity ?: "0"),
+                    openAvgCost = LocalFormat.money(h?.avgCost ?: "0"),
+                    updatedAt = LocalFormat.nowIso(),
+                ),
+            ),
+        )
+    }
+
+    /**
+     * 结算一个组合：从期初 + 该组合全部未归档流水重放出每个标的的数量 / 成本，
+     * 物化回 `local_holdings`，并把「期初已实现 + 各标的流水已实现」写进 `local_portfolios.realized_pnl`。
+     * 幂等：没有流水时结果等于期初，不会改动任何现有数字。
+     */
+    suspend fun settlePortfolio(portfolioId: String, fx: FxRates = FxRates.NONE) = withContext(io) {
+        db.withTransaction { settleLocked(portfolioId, fx) }
+    }
+
+    /** [settlePortfolio] 的事务内版本（调用方已经在事务里时用，避免嵌套事务）。 */
+    private suspend fun settleLocked(portfolioId: String, fx: FxRates) {
+        ensurePortfolioOpening(portfolioId)
+        val portfolio = dao.portfolio(portfolioId) ?: return
+        val base = portfolio.baseCurrency.ifBlank { "CNY" }
+        val assetMap = dao.assets().associateBy { it.symbolKey.uppercase() }
+        val now = LocalFormat.nowIso()
+        var realizedBase = dao.opening(portfolioId, LedgerCalc.PORTFOLIO_OPENING)
+            ?.openRealized?.toBigDecimalOrNull() ?: BigDecimal.ZERO
+
+        replaySymbols(portfolioId).forEach { (symbolKey, state) ->
+            val existing = dao.holding(portfolioId, symbolKey)
+            if (state.quantity.signum() > 0) {
+                dao.upsertHoldings(
+                    listOf(
+                        LocalHoldingEntity(
+                            id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                            portfolioId = portfolioId,
+                            symbolKey = symbolKey,
+                            quantity = LocalFormat.money(state.quantity.toPlainString()),
+                            avgCost = LocalFormat.money(state.avgCost.toPlainString()),
+                            createdAt = existing?.createdAt ?: now,
+                            updatedAt = now,
+                        ),
+                    ),
+                )
+            } else if (existing != null) {
+                // 清仓（含「删掉最后一笔流水后回滚到期初 0」）：删掉物料化的持仓行，流水与期初都保留
+                dao.deleteHolding(portfolioId, symbolKey)
+            }
+            realizedBase = realizedBase.add(
+                fx.convert(
+                    state.realized,
+                    symbolCurrency(symbolKey, assetMap),
+                    base,
+                ),
+                MC,
+            )
+        }
+
+        if (realizedBase.compareTo(portfolio.realizedPnl.toBigDecimalOrNull() ?: BigDecimal.ZERO) != 0) {
+            dao.upsertPortfolios(
+                listOf(
+                    portfolio.copy(
+                        realizedPnl = LocalFormat.money(realizedBase.toPlainString()),
+                        updatedAt = now,
+                    ),
+                ),
+            )
+        }
+    }
+
+    /** 组合基准币种（已实现盈亏的累计口径）；找不到组合时按 CNY。 */
+    suspend fun baseCurrency(portfolioId: String): String = withContext(io) {
+        dao.portfolio(portfolioId)?.baseCurrency?.takeIf { it.isNotBlank() } ?: "CNY"
+    }
+
+    /** 流水页所需全部数据（汇总 + 明细 + 可记标的）。fx 用于把各标的已实现折算到组合基准币种。 */
+    suspend fun transactionsPage(portfolioId: String, fx: FxRates): TransactionsPage = withContext(io) {
+        settlePortfolio(portfolioId, fx)
+        db.withTransaction {
+            val portfolio = dao.portfolio(portfolioId)
+                ?: return@withTransaction TransactionsPage(portfolioId = portfolioId, portfolioName = "", baseCurrency = "CNY")
+            val base = portfolio.baseCurrency.ifBlank { "CNY" }
+            val assetMap = dao.assets().associateBy { it.symbolKey.uppercase() }
+            val openings = dao.openings().filter { it.portfolioId == portfolioId }
+                .associateBy { it.symbolKey }
+            val opening = openings[LedgerCalc.PORTFOLIO_OPENING]
+                ?.openRealized?.toBigDecimalOrNull() ?: BigDecimal.ZERO
+
+            var sum = BigDecimal.ZERO
+            val rows = mutableListOf<TransactionRecord>()
+            // 「记一笔」面板校验用的台账上下文：期初 + 未归档流水（升序，与结算顺序一致）
+            val books = LinkedHashMap<String, LedgerBook>()
+            // 已清仓标的：有流水、有期初，重放后数量归零（持仓行已被结算删掉）
+            val closed = mutableListOf<ClosedPosition>()
+            dao.transactionsOf(portfolioId).groupBy { it.symbolKey }.forEach { (symbolKey, list) ->
+                val symbol = symbolKey.substringAfter(':')
+                val asset = assetMap[symbolKey.uppercase()]
+                val currency = symbolCurrency(symbolKey, assetMap)
+                val open = openings[symbolKey]
+                val live = list.filter { it.archived == 0 }
+                val (state, steps) = LedgerCalc.replaySteps(
+                    openQuantity = open?.openQuantity?.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                    openAvgCost = open?.openAvgCost?.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                    openRealized = BigDecimal.ZERO,
+                    txs = live.map { it.toTx() },
+                )
+                if (live.isNotEmpty() && open != null) {
+                    sum = sum.add(fx.convert(state.realized, currency, base), MC)
+                }
+                if (live.isNotEmpty() && open != null && state.quantity.signum() == 0) {
+                    closed += ClosedPosition(
+                        symbolKey = symbolKey,
+                        symbol = symbol,
+                        name = asset?.name?.takeIf { it.isNotBlank() } ?: symbol,
+                        currency = currency,
+                        realizedBase = LocalCalc.convert(state.realized, currency, base, fx)
+                            .setScale(2, RoundingMode.HALF_UP),
+                        realizedNative = state.realized.setScale(2, RoundingMode.HALF_UP),
+                        tradeCount = live.size,
+                        firstDate = live.minOfOrNull { it.tradeDate },
+                        lastDate = live.maxOfOrNull { it.tradeDate },
+                    )
+                }
+                val liveRecords = live.mapIndexed { index, tx ->
+                    val step = steps.getOrNull(index)
+                    TransactionRecord(
+                        id = tx.id,
+                        symbolKey = symbolKey,
+                        symbol = symbol,
+                        name = asset?.name?.takeIf { it.isNotBlank() } ?: symbol,
+                        side = tx.side,
+                        tradeDate = tx.tradeDate,
+                        quantity = tx.quantity.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                        price = tx.price.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                        amount = tx.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                        fee = tx.fee.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                        currency = tx.currency.ifBlank { currency },
+                        note = tx.note,
+                        archived = false,
+                        realizedDelta = step?.realizedDelta ?: BigDecimal.ZERO,
+                        cashFlow = step?.cashFlow ?: BigDecimal.ZERO,
+                    )
+                }
+                rows += liveRecords
+                if (open != null) {
+                    books[symbolKey] = LedgerBook(
+                        symbolKey = symbolKey,
+                        openQuantity = open.openQuantity.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                        openAvgCost = open.openAvgCost.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                        txs = liveRecords,
+                    )
+                }
+                list.filter { it.archived == 1 }.forEach { tx ->
+                    rows += TransactionRecord(
+                        id = tx.id,
+                        symbolKey = symbolKey,
+                        symbol = symbol,
+                        name = asset?.name?.takeIf { it.isNotBlank() } ?: symbol,
+                        side = tx.side,
+                        tradeDate = tx.tradeDate,
+                        quantity = tx.quantity.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                        price = tx.price.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                        amount = tx.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                        fee = tx.fee.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                        currency = tx.currency.ifBlank { currency },
+                        note = tx.note,
+                        archived = true,
+                    )
+                }
+            }
+
+            val holdings = dao.holdingsOf(portfolioId).map { h ->
+                val asset = assetMap[h.symbolKey.uppercase()]
+                LedgerHolding(
+                    symbolKey = h.symbolKey,
+                    symbol = h.symbolKey.substringAfter(':'),
+                    name = asset?.name?.takeIf { it.isNotBlank() } ?: h.symbolKey.substringAfter(':'),
+                    quantity = h.quantity.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                    avgCost = h.avgCost.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                    currency = symbolCurrency(h.symbolKey, assetMap),
+                    lastPrice = asset?.lastPrice?.toBigDecimalOrNull(),
+                )
+            }
+
+            TransactionsPage(
+                portfolioId = portfolioId,
+                portfolioName = portfolio.name,
+                baseCurrency = base,
+                opening = opening,
+                ledgerSum = sum,
+                total = opening.add(sum),
+                rows = rows.sortedWith(
+                    compareByDescending<TransactionRecord> { it.tradeDate }.thenByDescending { it.id },
+                ),
+                holdings = holdings,
+                books = books,
+                // 补记历史：已清仓标的也能选；它们的数量是 0，只能记「买入（补建仓）」或分红 / 费用
+                candidates = holdings + closed.map { c ->
+                    LedgerHolding(
+                        symbolKey = c.symbolKey,
+                        symbol = c.symbol,
+                        name = c.name,
+                        quantity = BigDecimal.ZERO,
+                        avgCost = BigDecimal.ZERO,
+                        currency = c.currency,
+                        lastPrice = assetMap[c.symbolKey.uppercase()]?.lastPrice?.toBigDecimalOrNull(),
+                        closed = true,
+                    )
+                },
+                closed = closed.sortedByDescending { it.lastDate ?: "" },
+            )
+        }
+    }
+
+    /** 改「期初已实现盈亏」（启用流水之前的那种历史盈亏）。 */
+    suspend fun setPortfolioOpeningRealized(portfolioId: String, realized: BigDecimal, fx: FxRates) =
+        withContext(io) {
+            db.withTransaction {
+                ensurePortfolioOpening(portfolioId)
+                val open = dao.opening(portfolioId, LedgerCalc.PORTFOLIO_OPENING) ?: return@withTransaction
+                dao.upsertOpenings(
+                    listOf(
+                        open.copy(
+                            openRealized = LocalFormat.money(realized.toPlainString()),
+                            updatedAt = LocalFormat.nowIso(),
+                        ),
+                    ),
+                )
+                settleLocked(portfolioId, fx)
+            }
+            touchModified()
+        }
+
+    /** 记一笔（新建）。返回流水 id。 */
+    suspend fun addTransaction(
+        portfolioId: String,
+        symbolKey: String,
+        side: String,
+        tradeDate: String,
+        quantity: BigDecimal,
+        price: BigDecimal,
+        amount: BigDecimal,
+        fee: BigDecimal,
+        note: String?,
+        fx: FxRates,
+    ): String = withContext(io) {
+        val id = java.util.UUID.randomUUID().toString()
+        db.withTransaction {
+            val now = LocalFormat.nowIso()
+            ensurePortfolioOpening(portfolioId)
+            ensureSymbolOpening(portfolioId, symbolKey)
+            val asset = dao.assetsByKeys(listOf(symbolKey)).firstOrNull()
+            dao.upsertTransactions(
+                listOf(
+                    LocalTransactionEntity(
+                        id = id,
+                        portfolioId = portfolioId,
+                        symbolKey = symbolKey,
+                        side = side,
+                        tradeDate = tradeDate,
+                        quantity = LocalFormat.money(quantity.toPlainString()),
+                        price = LocalFormat.money(price.toPlainString()),
+                        amount = LocalFormat.money(amount.toPlainString()),
+                        fee = LocalFormat.money(fee.toPlainString()),
+                        currency = asset?.currency?.takeIf { it.isNotBlank() }
+                            ?: symbolCurrency(symbolKey, emptyMap()),
+                        note = note?.trim()?.takeIf { it.isNotEmpty() },
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                ),
+            )
+            settlePortfolio(portfolioId, fx)
+        }
+        touchModified()
+        id
+    }
+
+    /** 改一笔：整份字段覆盖后重新结算该组合（改三个月前的错账也能精确回滚）。 */
+    suspend fun updateTransaction(
+        id: String,
+        side: String,
+        tradeDate: String,
+        quantity: BigDecimal,
+        price: BigDecimal,
+        amount: BigDecimal,
+        fee: BigDecimal,
+        note: String?,
+        fx: FxRates,
+    ): Boolean = withContext(io) {
+        val cur = dao.transaction(id) ?: return@withContext false
+        if (cur.archived == 1) return@withContext false
+        db.withTransaction {
+            dao.upsertTransactions(
+                listOf(
+                    cur.copy(
+                        side = side,
+                        tradeDate = tradeDate,
+                        quantity = LocalFormat.money(quantity.toPlainString()),
+                        price = LocalFormat.money(price.toPlainString()),
+                        amount = LocalFormat.money(amount.toPlainString()),
+                        fee = LocalFormat.money(fee.toPlainString()),
+                        note = note?.trim()?.takeIf { it.isNotEmpty() },
+                        updatedAt = LocalFormat.nowIso(),
+                    ),
+                ),
+            )
+            settlePortfolio(cur.portfolioId, fx)
+        }
+        touchModified()
+        true
+    }
+
+    /** 删一笔：同样从期初重放，保证删完的状态与手算一致。 */
+    suspend fun deleteTransaction(id: String, fx: FxRates): Boolean = withContext(io) {
+        val cur = dao.transaction(id) ?: return@withContext false
+        db.withTransaction {
+            dao.deleteTransaction(id)
+            settlePortfolio(cur.portfolioId, fx)
+        }
+        touchModified()
+        true
+    }
+
+    /**
+     * 手动改 / 删持仓时，把该标的已有流水折进期初（归档，不再参与结算），
+     * 并把累计已实现并入组合期初，保证「手改之后数字不断档」。
+     */
+    private suspend fun foldSymbolIntoOpening(
+        portfolioId: String,
+        symbolKey: String,
+        newQuantity: BigDecimal,
+        newAvgCost: BigDecimal,
+        fx: FxRates,
+    ) {
+        ensurePortfolioOpening(portfolioId)
+        ensureSymbolOpening(portfolioId, symbolKey)
+        val open = dao.opening(portfolioId, symbolKey) ?: return
+        val live = dao.transactionsOfSymbol(portfolioId, symbolKey).filter { it.archived == 0 }
+        if (live.isNotEmpty()) {
+            val state = LedgerCalc.replay(
+                openQuantity = open.openQuantity.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                openAvgCost = open.openAvgCost.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                openRealized = BigDecimal.ZERO,
+                txs = live.map { it.toTx() },
+            )
+            val portfolio = dao.portfolio(portfolioId)
+            val base = portfolio?.baseCurrency?.ifBlank { "CNY" } ?: "CNY"
+            val assetMap = dao.assets().associateBy { it.symbolKey.uppercase() }
+            val po = dao.opening(portfolioId, LedgerCalc.PORTFOLIO_OPENING)
+            if (po != null) {
+                val add = fx.convert(state.realized, symbolCurrency(symbolKey, assetMap), base)
+                dao.upsertOpenings(
+                    listOf(
+                        po.copy(
+                            openRealized = LocalFormat.money(
+                                (po.openRealized.toBigDecimalOrNull() ?: BigDecimal.ZERO).add(add).toPlainString(),
+                            ),
+                            updatedAt = LocalFormat.nowIso(),
+                        ),
+                    ),
+                )
+            }
+            dao.archiveTransactionsOfSymbol(portfolioId, symbolKey)
+        }
+        dao.upsertOpenings(
+            listOf(
+                open.copy(
+                    openQuantity = LocalFormat.money(newQuantity.toPlainString()),
+                    openAvgCost = LocalFormat.money(newAvgCost.toPlainString()),
+                    updatedAt = LocalFormat.nowIso(),
+                ),
+            ),
+        )
+    }
 
     /** 本机有没有任何个人数据（用于判断是否已经接管事实源） */
     suspend fun hasLocalData(): Boolean = withContext(io) {
         dao.portfolios().isNotEmpty() || dao.familyItems().isNotEmpty()
     }
+
+    // ---------------- 标的元数据（本机读写：搜索 / 详情 / 手改行业） ----------------
+
+    suspend fun assets(): List<LocalAssetInfo> = withContext(io) {
+        dao.assets().map { it.toInfo() }
+    }
+
+    suspend fun assetInfo(symbolKey: String): LocalAssetInfo? = withContext(io) {
+        dao.assetsByKeys(listOf(symbolKey.uppercase())).firstOrNull()?.toInfo()
+    }
+
+    /**
+     * 本机标的目录里按代码 / 名称 / 拼音搜（与后端 `_local_search` 同义，大小写不敏感）。
+     * 本机目录不大（几百条），直接读全表过滤，避免为 Room 写一堆 LIKE 变体。
+     */
+    suspend fun searchLocalAssets(query: String, limit: Int = 20): List<LocalAssetInfo> = withContext(io) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return@withContext emptyList()
+        dao.assets().asSequence()
+            .filter { a ->
+                a.symbolKey.lowercase().substringAfter(':').contains(q) ||
+                    a.name.lowercase().contains(q) ||
+                    a.nameEn?.lowercase()?.contains(q) == true ||
+                    a.pinyin?.lowercase()?.contains(q) == true
+            }
+            .take(limit)
+            .map { it.toInfo() }
+            .toList()
+    }
+
+    /**
+     * 写一条标的元数据（新建持仓时初始化 / 手改行业）。
+     * [sectorSource] 传 `manual` 表示用户手改，之后随备份导出导入一起持久化。
+     */
+    suspend fun upsertAssetMeta(
+        symbolKey: String,
+        market: String,
+        assetType: String,
+        name: String,
+        pinyin: String? = null,
+        currency: String,
+        sector: String? = null,
+        sectorSource: String = "auto",
+        lastPrice: BigDecimal? = null,
+        prevClose: BigDecimal? = null,
+        priceTs: String? = null,
+        priceSource: String? = null,
+    ): LocalAssetInfo = withContext(io) {
+        val key = symbolKey.uppercase()
+        val old = dao.assetsByKeys(listOf(key)).firstOrNull()
+        val now = LocalFormat.nowIso()
+        val row = LocalAssetEntity(
+            symbolKey = key,
+            market = market.ifBlank { key.substringBefore(':') },
+            assetType = old?.assetType ?: assetType,
+            name = name.takeIf { it.isNotBlank() } ?: old?.name.orEmpty(),
+            nameEn = old?.nameEn,
+            pinyin = pinyin ?: old?.pinyin,
+            currency = currency.ifBlank { old?.currency ?: "CNY" },
+            sector = sector ?: old?.sector,
+            sectorSource = sectorSource,
+            lastPrice = lastPrice?.let { LocalFormat.money(it.toPlainString()) } ?: old?.lastPrice,
+            prevClose = prevClose?.let { LocalFormat.money(it.toPlainString()) } ?: old?.prevClose,
+            priceTs = priceTs ?: old?.priceTs,
+            priceSource = priceSource ?: old?.priceSource,
+            updatedAt = now,
+        )
+        dao.upsertAssets(listOf(row))
+        touchModified()
+        row.toInfo()
+    }
+
+    /** 手改行业：只动 `sector` / `sectorSource`，断了网也能改，改完随备份一起走。 */
+    suspend fun patchAssetSector(symbolKey: String, sector: String): LocalAssetInfo? = withContext(io) {
+        val key = symbolKey.uppercase()
+        val old = dao.assetsByKeys(listOf(key)).firstOrNull() ?: return@withContext null
+        val row = old.copy(sector = sector, sectorSource = "manual", updatedAt = LocalFormat.nowIso())
+        dao.upsertAssets(listOf(row))
+        touchModified()
+        row.toInfo()
+    }
+
+    private fun LocalAssetEntity.toInfo(): LocalAssetInfo = LocalAssetInfo(
+        symbolKey = symbolKey,
+        market = market,
+        assetType = assetType,
+        name = name,
+        nameEn = nameEn,
+        pinyin = pinyin,
+        currency = currency,
+        sector = sector,
+        sectorSource = sectorSource,
+        lastPrice = lastPrice?.toBigDecimalOrNull(),
+        prevClose = prevClose?.toBigDecimalOrNull(),
+        priceTs = priceTs,
+        priceSource = priceSource,
+    )
 
     private fun HoldingViewDto.toLocalHolding(portfolioId: String, now: String): LocalHoldingEntity? {
         if (symbolKey.isBlank()) return null

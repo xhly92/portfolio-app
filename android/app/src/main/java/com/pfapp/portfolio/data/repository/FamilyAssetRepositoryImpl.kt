@@ -12,6 +12,7 @@ import com.pfapp.portfolio.data.local.IoDispatcher
 import com.pfapp.portfolio.data.local.PayloadCache
 import com.pfapp.portfolio.core.settings.SettingsStore
 import com.pfapp.portfolio.core.market.DirectQuoteClient
+import com.pfapp.portfolio.core.market.FxRates
 import com.pfapp.portfolio.core.market.FxRefreshPolicy
 import com.pfapp.portfolio.data.local.portfolio.LocalReadModel
 import com.pfapp.portfolio.data.local.portfolio.LocalSnapshots
@@ -72,15 +73,19 @@ class FamilyAssetRepositoryImpl @Inject constructor(
         // 阶段 6：服务端已不再提供个人数据（/family-assets 404），本机一条都没有就是「空资产页」，
         // 由界面显示「开始盘点 / 添加条目」，不再向服务端要一次再报错。
         // allowEmpty = true：本机一条都没有也返回「空资产页」，不会回落服务端（阶段 6 后服务端已无个人数据）
-        val local = localReadModel.familySummary(localFx(), allowEmpty = true)!!
+        val local = localReadModel.familySummary(localFxRates(), allowEmpty = true)!!
         // 本机日采样：每天第一次读到资产页时补当天的家庭净资产点位（同日幂等覆盖）
-        runCatching { localSnapshots.sampleFamily(localFx()) }
+        runCatching { localSnapshots.sampleFamily(localFxRates()) }
         Cached(local, fromCache = !quotesOk, savedAt = localReadModel.latestSyncMillis())
     }
 
-    /** 上次已知的 USD/CNY：本地库条目里美元项目要折算成人民币才能进总资产 */
-    private suspend fun localFx(): BigDecimal =
-        runCatching { settingsStore.lastFxUsdCny()?.toBigDecimalOrNull() }.getOrNull() ?: BigDecimal.ZERO
+    /** 上次已知的汇率组（USD/CNY + HKD/CNY）：本地库条目里美元 / 港币项目要折算成人民币才能进总资产 */
+    private suspend fun localFxRates(): FxRates = FxRates(
+        usdCny = runCatching { settingsStore.lastFxUsdCny()?.toBigDecimalOrNull() }.getOrNull()
+            ?: BigDecimal.ZERO,
+        hkdCny = runCatching { settingsStore.lastFxHkdCny()?.toBigDecimalOrNull() }.getOrNull()
+            ?: BigDecimal.ZERO,
+    )
 
     /** 手机直连行情源刷新本地价格 + 汇率（投资分类市值要用）；失败不影响条目展示 */
     private suspend fun refreshQuotes(force: Boolean): Boolean {
@@ -102,9 +107,13 @@ class FamilyAssetRepositoryImpl @Inject constructor(
                 FxRefreshPolicy.shouldRefresh(settingsStore.lastFxAtMillis(), now)
             }.getOrDefault(true)
             if (fxDue) {
-                directQuoteClient.usdCny()?.takeIf { it.signum() > 0 }?.let { fx ->
-                    settingsStore.setLastFx(fx.stripTrailingZeros().toPlainString())
+                val rates = runCatching { directQuoteClient.fxRates() }.getOrNull()
+                if (rates != null && rates.hasUsd) {
+                    settingsStore.setLastFx(rates.usdCny.stripTrailingZeros().toPlainString())
                     ok = true
+                }
+                if (rates != null && rates.hasHkd) {
+                    settingsStore.setLastFxHkd(rates.hkdCny.stripTrailingZeros().toPlainString())
                 }
             }
         }
@@ -113,7 +122,7 @@ class FamilyAssetRepositoryImpl @Inject constructor(
     }
 
     override suspend fun cachedSummary(): FamilyAssetSummary? = withContext(io) {
-        localReadModel.familySummary(localFx())
+        localReadModel.familySummary(localFxRates())
             ?: cache.get(SUMMARY_KEY, FamilyAssetSummaryOutDto.serializer())?.first?.toDomain()
     }
 
@@ -178,7 +187,7 @@ class FamilyAssetRepositoryImpl @Inject constructor(
     }
 
     override suspend fun ensureTodayNetWorthPoint() = withContext(io) {
-        localSnapshots.sampleFamily(localFx())
+        localSnapshots.sampleFamily(localFxRates())
         Unit
     }
 

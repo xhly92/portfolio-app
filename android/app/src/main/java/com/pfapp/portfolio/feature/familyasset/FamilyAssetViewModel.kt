@@ -67,7 +67,7 @@ class FamilyAssetViewModel @Inject constructor(
             // 条目增删改（含其它页面触发的变更）后静默重拉
             dataChangeBus.events.collect {
                 val s = _uiState.value
-                if (s.initialized && !s.unconfigured && !s.loading) load(showLoading = false, silent = true)
+                if (s.initialized && !s.loading) load(showLoading = false, silent = true)
             }
         }
     }
@@ -77,14 +77,8 @@ class FamilyAssetViewModel @Inject constructor(
         lastSettings = s
         if (!s.loaded) return
         val relevantChanged = !prev.loaded || prev.baseUrl != s.baseUrl || prev.hasToken != s.hasToken
-        _uiState.update { it.copy(unconfigured = !s.configured) }
-        if (!s.configured) {
-            loadJob?.cancel()
-            _uiState.update {
-                it.copy(initialized = true, loading = false, summary = null, errorMessage = null, fromCache = false)
-            }
-            return
-        }
+        // 资产数据全部来自本机 Room，没配服务器也照样展示；服务端只在汇率/行情直连失败时才体现为「上次同步时间」
+        _uiState.update { it.copy(unconfigured = false) }
         if (relevantChanged) load(showLoading = true, silent = false)
     }
 
@@ -135,14 +129,14 @@ class FamilyAssetViewModel @Inject constructor(
     /** 页面重新可见（从明细/趋势页返回、切回 Tab）时静默拉一次 */
     fun onScreenShown() {
         val s = _uiState.value
-        if (s.initialized && !s.unconfigured && !s.loading && !s.refreshing) {
+        if (s.initialized && !s.loading && !s.refreshing) {
             load(showLoading = false, silent = true)
         }
     }
 
     fun refresh() {
         val s = _uiState.value
-        if (s.refreshing || s.loading || s.unconfigured) return
+        if (s.refreshing || s.loading) return
         viewModelScope.launch {
             _uiState.update { it.copy(refreshing = true) }
             try {

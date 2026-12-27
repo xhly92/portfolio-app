@@ -1,5 +1,6 @@
 package com.pfapp.portfolio.data.local.portfolio
 
+import com.pfapp.portfolio.core.market.FxRates
 import com.pfapp.portfolio.data.local.IoDispatcher
 import com.pfapp.portfolio.domain.model.FamilyAssetSummary
 import com.pfapp.portfolio.domain.model.PortfolioBrief
@@ -7,6 +8,8 @@ import com.pfapp.portfolio.domain.model.PortfolioSummary
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.YearMonth
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -26,15 +29,15 @@ class LocalReadModel @Inject constructor(
     private fun dec(text: String?): BigDecimal? =
         text?.takeIf { it.isNotBlank() }?.let { runCatching { BigDecimal(it.trim()) }.getOrNull() }
 
-    suspend fun briefs(displayCurrency: String, fxUsdCny: BigDecimal): List<PortfolioBrief> =
+    suspend fun briefs(displayCurrency: String, fx: FxRates): List<PortfolioBrief> =
         withContext(io) {
-            val input = snapshot(displayCurrency, fxUsdCny)
+            val input = snapshot(displayCurrency, fx)
             if (input.portfolios.isEmpty()) emptyList() else LocalCalc.briefs(input)
         }
 
-    suspend fun summary(portfolioId: String, displayCurrency: String, fxUsdCny: BigDecimal): PortfolioSummary? =
+    suspend fun summary(portfolioId: String, displayCurrency: String, fx: FxRates): PortfolioSummary? =
         withContext(io) {
-            val input = snapshot(displayCurrency, fxUsdCny)
+            val input = snapshot(displayCurrency, fx)
             LocalCalc.summary(input, portfolioId)
         }
 
@@ -42,8 +45,8 @@ class LocalReadModel @Inject constructor(
      * 家庭资产：没有任何条目和持仓时默认返回 null（让调用方走首次安装的服务端兜底）；
      * 本机已接管个人数据后传 `allowEmpty = true`，条目被删空也照样返回空资产页，不会把服务端旧数据拉回来。
      */
-    suspend fun familySummary(fxUsdCny: BigDecimal, allowEmpty: Boolean = false): FamilyAssetSummary? = withContext(io) {
-        val input = snapshot("CNY", fxUsdCny)
+    suspend fun familySummary(fx: FxRates, allowEmpty: Boolean = false): FamilyAssetSummary? = withContext(io) {
+        val input = snapshot("CNY", fx)
         if (!allowEmpty && input.familyItems.isEmpty() && input.holdings.isEmpty()) return@withContext null
         LocalCalc.familySummary(input)
     }
@@ -77,12 +80,13 @@ class LocalReadModel @Inject constructor(
     }
 
     /** 原始计算输入：AI 脱敏 payload 需要全量结构（组合/持仓/资产元信息/家庭条目）。 */
-    suspend fun calcInput(displayCurrency: String, fxUsdCny: BigDecimal): LocalCalcInput =
-        withContext(io) { snapshot(displayCurrency, fxUsdCny) }
+    suspend fun calcInput(displayCurrency: String, fx: FxRates): LocalCalcInput =
+        withContext(io) { snapshot(displayCurrency, fx) }
 
-    /** 组合名（AI 报告的标题用）；传 null 表示「全部资产」。 */
+    /** 组合名（AI 报告的标题用）；传 null 表示「全部资产」，[LocalCalc.ALL_PORTFOLIO_ID] 表示「全部组合」。 */
     suspend fun portfolioName(portfolioId: String?): String = withContext(io) {
         if (portfolioId == null) "全部资产"
+        else if (portfolioId == LocalCalc.ALL_PORTFOLIO_ID) LocalCalc.ALL_PORTFOLIO_NAME
         else dao.portfolios().firstOrNull { it.id == portfolioId }?.name ?: "全部资产"
     }
 
@@ -96,7 +100,7 @@ class LocalReadModel @Inject constructor(
         stamps.maxOfOrNull { LocalCalc.toMillis(it) } ?: 0L
     }
 
-    private suspend fun snapshot(displayCurrency: String, fxUsdCny: BigDecimal): LocalCalcInput {
+    private suspend fun snapshot(displayCurrency: String, fx: FxRates): LocalCalcInput {
         val portfolios = dao.portfolios().map {
             CalcPortfolio(
                 id = it.id,
@@ -153,7 +157,21 @@ class LocalReadModel @Inject constructor(
             assets = assets,
             familyItems = familyItems,
             displayCurrency = displayCurrency,
-            fxUsdCny = fxUsdCny,
+            fx = fx,
+            prevMonthNetWorthCny = previousMonthNetWorth(),
         )
+    }
+
+    /**
+     * 上一个月的净资产（CNY）：优先取「刚刚过去的那个月」的快照；
+     * 那个月没采到点（新装 / 中途才开始用）就退到更早的最近一个月，都没有返回 null（界面不显示环比）。
+     */
+    private suspend fun previousMonthNetWorth(): BigDecimal? {
+        val current = YearMonth.from(LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))).toString()
+        return dao.familyMonths()
+            .filter { it.month < current }
+            .maxByOrNull { it.month }
+            ?.netWorth
+            ?.toBigDecimalOrNull()
     }
 }

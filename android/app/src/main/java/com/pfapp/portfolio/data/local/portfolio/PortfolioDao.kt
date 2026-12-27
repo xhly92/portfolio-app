@@ -113,6 +113,55 @@ interface PortfolioDao {
     @Query("DELETE FROM local_family_net_worth_daily")
     suspend fun clearFamilyDays()
 
+    // ---------------- 交易流水 ----------------
+    @Query("SELECT * FROM local_transactions ORDER BY tradeDate, createdAt, id")
+    suspend fun transactions(): List<LocalTransactionEntity>
+
+    @Query("SELECT * FROM local_transactions WHERE portfolioId = :portfolioId ORDER BY tradeDate, createdAt, id")
+    suspend fun transactionsOf(portfolioId: String): List<LocalTransactionEntity>
+
+    @Query("SELECT * FROM local_transactions WHERE id = :id")
+    suspend fun transaction(id: String): LocalTransactionEntity?
+
+    @Query("SELECT * FROM local_transactions WHERE portfolioId = :portfolioId AND symbolKey = :symbolKey ORDER BY tradeDate, createdAt, id")
+    suspend fun transactionsOfSymbol(portfolioId: String, symbolKey: String): List<LocalTransactionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTransactions(items: List<LocalTransactionEntity>)
+
+    @Query("DELETE FROM local_transactions WHERE id = :id")
+    suspend fun deleteTransaction(id: String)
+
+    @Query("UPDATE local_transactions SET archived = 1 WHERE portfolioId = :portfolioId AND symbolKey = :symbolKey")
+    suspend fun archiveTransactionsOfSymbol(portfolioId: String, symbolKey: String)
+
+    @Query("DELETE FROM local_transactions")
+    suspend fun clearTransactions()
+
+    /** 删组合时显式清理（外键 CASCADE 是第一道保险，这里再兜一层，防止旧库没迁上来时留孤儿行） */
+    @Query("DELETE FROM local_transactions WHERE portfolioId = :portfolioId")
+    suspend fun deleteTransactionsOf(portfolioId: String)
+
+    // ---------------- 台账期初 ----------------
+    @Query("SELECT * FROM local_ledger_openings")
+    suspend fun openings(): List<LocalLedgerOpeningEntity>
+
+    @Query("SELECT * FROM local_ledger_openings WHERE portfolioId = :portfolioId AND symbolKey = :symbolKey LIMIT 1")
+    suspend fun opening(portfolioId: String, symbolKey: String): LocalLedgerOpeningEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOpenings(items: List<LocalLedgerOpeningEntity>)
+
+    @Query("DELETE FROM local_ledger_openings WHERE portfolioId = :portfolioId AND symbolKey = :symbolKey")
+    suspend fun deleteOpening(portfolioId: String, symbolKey: String)
+
+    @Query("DELETE FROM local_ledger_openings")
+    suspend fun clearOpenings()
+
+    /** 删组合时显式清理期初（与外键 CASCADE 同义，兜底旧库） */
+    @Query("DELETE FROM local_ledger_openings WHERE portfolioId = :portfolioId")
+    suspend fun deleteOpeningsOf(portfolioId: String)
+
     // ---------------- AI 报告 ----------------
     @Query("SELECT * FROM local_ai_reports ORDER BY createdAt DESC")
     suspend fun aiReports(): List<LocalAiReportEntity>

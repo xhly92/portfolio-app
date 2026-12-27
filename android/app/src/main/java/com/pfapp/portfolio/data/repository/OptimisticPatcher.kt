@@ -1,5 +1,6 @@
 package com.pfapp.portfolio.data.repository
 
+import com.pfapp.portfolio.core.market.FxRates
 import com.pfapp.portfolio.domain.model.AssetOption
 import com.pfapp.portfolio.domain.model.HoldingBasic
 import com.pfapp.portfolio.domain.model.Overview
@@ -54,12 +55,8 @@ object OptimisticPatcher {
     private fun div(a: BigDecimal, b: BigDecimal): BigDecimal =
         if (b.signum() == 0) ZERO else a.divide(b, MathContext(34, RoundingMode.HALF_UP))
 
-    private fun convert(amount: BigDecimal, from: String, to: String, fxUsdCny: BigDecimal): BigDecimal {
-        if (from == to) return amount
-        if (from == "USD" && to == "CNY") return amount * fxUsdCny
-        if (from == "CNY" && to == "USD") return div(amount, fxUsdCny)
-        return amount
-    }
+    private fun convert(amount: BigDecimal, from: String, to: String, fx: FxRates): BigDecimal =
+        fx.convert(amount, from, to)
 
     /** 按最新数量/成本重算单只持仓的展示字段（与后端 compute_summary 口径一致） */
     fun patchHolding(
@@ -67,7 +64,7 @@ object OptimisticPatcher {
         quantity: BigDecimal,
         avgCost: BigDecimal,
         displayCurrency: String,
-        fxUsdCny: BigDecimal,
+        fx: FxRates,
     ): HoldingBasic {
         val last = h.lastPrice
         val prev = h.prevClose ?: ZERO
@@ -75,12 +72,12 @@ object OptimisticPatcher {
         val cost = quantity * avgCost
         val pnl = mv - cost
         val pnlPct = if (cost.signum() > 0) div(pnl * HUNDRED, cost) else ZERO
-        val mvDisplay = convert(mv, h.currency, displayCurrency, fxUsdCny)
-        val pnlDisplay = convert(pnl, h.currency, displayCurrency, fxUsdCny)
+        val mvDisplay = convert(mv, h.currency, displayCurrency, fx)
+        val pnlDisplay = convert(pnl, h.currency, displayCurrency, fx)
         val todayChange = if (prev.signum() > 0) last - prev else ZERO
         val todayPnl = if (prev.signum() > 0) quantity * todayChange else ZERO
         val todayPnlPct = if (prev.signum() > 0) div(todayChange * HUNDRED, prev) else ZERO
-        val todayDisplay = convert(todayPnl, h.currency, displayCurrency, fxUsdCny)
+        val todayDisplay = convert(todayPnl, h.currency, displayCurrency, fx)
         return h.copy(
             quantity = quantity.q4(),
             avgCost = avgCost.q4(),
@@ -130,7 +127,7 @@ object OptimisticPatcher {
         base: List<HoldingBasic>,
         ops: List<HoldingOp>,
         displayCurrency: String,
-        fxUsdCny: BigDecimal,
+        fx: FxRates,
     ): List<HoldingBasic> {
         var list = base
         for (op in ops) {
@@ -143,7 +140,7 @@ object OptimisticPatcher {
                         val newCost = if (newQty.signum() > 0) {
                             div(old.quantity * old.avgCost + op.quantity * op.avgCost, newQty)
                         } else op.avgCost
-                        val patched = patchHolding(old, newQty, newCost, displayCurrency, fxUsdCny)
+                        val patched = patchHolding(old, newQty, newCost, displayCurrency, fx)
                         list.toMutableList().also { it[idx] = patched }
                     } else {
                         val created = patchHolding(
@@ -151,7 +148,7 @@ object OptimisticPatcher {
                             op.quantity,
                             op.avgCost,
                             displayCurrency,
-                            fxUsdCny,
+                            fx,
                         )
                         list + created
                     }
@@ -163,7 +160,7 @@ object OptimisticPatcher {
                     }
                     if (idx >= 0) {
                         val old = list[idx]
-                        val patched = patchHolding(old, op.newQuantity, op.newAvgCost, displayCurrency, fxUsdCny)
+                        val patched = patchHolding(old, op.newQuantity, op.newAvgCost, displayCurrency, fx)
                         list = list.toMutableList().also { it[idx] = patched }
                     }
                 }
@@ -175,7 +172,7 @@ object OptimisticPatcher {
     private fun recompute(
         holdings: List<HoldingBasic>,
         displayCurrency: String,
-        fxUsdCny: BigDecimal,
+        fx: FxRates,
         existingToday: List<TodayPnl>,
         realizedPnl: BigDecimal,
     ): Pair<List<HoldingBasic>, Pair<OptimisticTotals, List<TodayPnl>>> {
@@ -187,21 +184,21 @@ object OptimisticPatcher {
         val marketCcy = LinkedHashMap<String, String>()
 
         for (h in holdings) {
-            val mvDisplay = convert(h.marketValue, h.currency, displayCurrency, fxUsdCny)
+            val mvDisplay = convert(h.marketValue, h.currency, displayCurrency, fx)
             holdingsValue += mvDisplay
-            totalCost += convert(h.quantity * h.avgCost, h.currency, displayCurrency, fxUsdCny)
+            totalCost += convert(h.quantity * h.avgCost, h.currency, displayCurrency, fx)
             val prev = h.prevClose ?: ZERO
-            prevValueDisplay += convert(h.quantity * prev, h.currency, displayCurrency, fxUsdCny)
+            prevValueDisplay += convert(h.quantity * prev, h.currency, displayCurrency, fx)
             marketAmount[h.market] = (marketAmount[h.market] ?: ZERO) + (h.todayPnl ?: ZERO)
             marketPrev[h.market] = (marketPrev[h.market] ?: ZERO) + h.quantity * prev
             marketCcy[h.market] = h.currency
         }
 
         val withWeights = holdings.map { h ->
-            val mvDisplay = convert(h.marketValue, h.currency, displayCurrency, fxUsdCny)
+            val mvDisplay = convert(h.marketValue, h.currency, displayCurrency, fx)
             // 持仓权重仍按持仓市值合计计算，不受已实现盈亏影响
             val weight = if (holdingsValue.signum() > 0) div(mvDisplay * HUNDRED, holdingsValue) else ZERO
-            val todayDisplay = convert(h.todayPnl ?: ZERO, h.currency, displayCurrency, fxUsdCny)
+            val todayDisplay = convert(h.todayPnl ?: ZERO, h.currency, displayCurrency, fx)
             val contribution = if (prevValueDisplay.signum() > 0) div(todayDisplay * HUNDRED, prevValueDisplay) else ZERO
             h.copy(weight = weight.q2(), todayContributionPct = contribution.q2())
         }.sortedByDescending { it.marketValueDisplay }
@@ -231,7 +228,7 @@ object OptimisticPatcher {
                 label = label,
                 currency = ccy,
                 amount = amount.q2(),
-                amountDisplay = convert(amount, ccy, displayCurrency, fxUsdCny).q2(),
+                amountDisplay = convert(amount, ccy, displayCurrency, fx).q2(),
                 pct = pct.q2(),
             )
         }
@@ -243,7 +240,7 @@ object OptimisticPatcher {
         val relevant = ops.filter { it.portfolioId == summary.portfolio.id }
         if (relevant.isEmpty()) return summary
         val display = summary.displayCurrency
-        val fx = summary.fx.usdCny
+        val fx = FxRates(summary.fx.usdCny, summary.fx.hkdCny)
         val patched = applyOps(summary.holdings, relevant, display, fx)
         val (holdings, rest) = recompute(patched, display, fx, summary.todayPnl, summary.realizedPnl)
         val (totals, today) = rest
@@ -262,7 +259,7 @@ object OptimisticPatcher {
     fun patchOverview(overview: Overview, ops: List<HoldingOp>): Overview {
         if (ops.isEmpty()) return overview
         val display = overview.displayCurrency
-        val fx = overview.fx.usdCny
+        val fx = FxRates(overview.fx.usdCny, overview.fx.hkdCny)
         var list = overview.holdings
         for (op in ops) {
             when (op) {

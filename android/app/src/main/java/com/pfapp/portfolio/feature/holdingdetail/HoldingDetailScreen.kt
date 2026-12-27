@@ -1,6 +1,9 @@
 package com.pfapp.portfolio.feature.holdingdetail
 
 import com.pfapp.portfolio.core.ui.components.AppSnackbarHost
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -53,12 +57,15 @@ import com.pfapp.portfolio.core.ui.components.PnLText
 import com.pfapp.portfolio.core.ui.components.SectionTitle
 import com.pfapp.portfolio.core.ui.components.StaleTag
 import com.pfapp.portfolio.core.ui.theme.ChipDark
+import com.pfapp.portfolio.core.ui.theme.ChipLightBg
 import com.pfapp.portfolio.core.ui.theme.ErrorRed
 import com.pfapp.portfolio.core.ui.theme.LocalPnlColors
 import com.pfapp.portfolio.core.ui.theme.PageBg
 import com.pfapp.portfolio.core.ui.theme.TextPrimary
 import com.pfapp.portfolio.core.ui.theme.TextSecondary
 import com.pfapp.portfolio.core.ui.theme.OnChipDark
+import com.pfapp.portfolio.data.local.portfolio.LedgerCalc
+import com.pfapp.portfolio.feature.transactions.TransactionSheet
 import com.pfapp.portfolio.domain.model.AssetDetail
 import com.pfapp.portfolio.domain.model.HoldingBasic
 
@@ -68,6 +75,7 @@ fun HoldingDetailScreen(
     onChanged: () -> Unit,
     onDeleted: () -> Unit,
     onOpenArticle: (url: String, title: String?) -> Unit,
+    onOpenTransactions: (portfolioId: String, symbolKey: String) -> Unit = { _, _ -> },
     vm: HoldingDetailViewModel = hiltViewModel(),
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -92,6 +100,28 @@ fun HoldingDetailScreen(
             val holding = state.holding
             when {
                 state.loading -> Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                state.soldOut -> Column(
+                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("已清仓", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "这笔持仓已全部卖出，账目与已实现盈亏在流水页「已清仓」里还能查。",
+                        fontSize = 12.5.sp,
+                        color = TextSecondary,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(onClick = onBack, shape = RoundedCornerShape(50)) { Text("返回") }
+                        Button(
+                            onClick = { onOpenTransactions(state.portfolioId, "") },
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = OnChipDark),
+                        ) { Text("看流水") }
+                    }
+                }
                 state.errorMessage != null || holding == null -> Column(
                     modifier = Modifier.fillMaxWidth().padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -103,6 +133,34 @@ fun HoldingDetailScreen(
                 else -> {
                     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         HoldingHeroCard(holding = holding, displayCurrency = state.displayCurrency)
+
+                        // 记一笔：本页直接开面板，并按点的那颗胶囊预选 买入 / 卖出 / 分红
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            LedgerChip("＋ 买入", Modifier.weight(1f)) {
+                                vm.openLedger(LedgerCalc.SIDE_BUY)
+                            }
+                            LedgerChip("－ 卖出", Modifier.weight(1f)) {
+                                vm.openLedger(LedgerCalc.SIDE_SELL)
+                            }
+                            LedgerChip("＋ 分红", Modifier.weight(1f)) {
+                                vm.openLedger(LedgerCalc.SIDE_DIVIDEND)
+                            }
+                        }
+                        Text(
+                            text = "该标的流水 ›",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClickLabel = "查看该标的流水") {
+                                    onOpenTransactions(state.portfolioId, holding.symbolKey)
+                                }
+                                .padding(vertical = 2.dp, horizontal = 2.dp),
+                        )
 
                         AppCard {
                             Column {
@@ -173,14 +231,16 @@ fun HoldingDetailScreen(
                             }
                         }
 
-                        // ---- 风险提示 / 机构评级 / 分红 / 相关新闻 ----
-                        InsightsSections(
-                            insights = state.insights,
-                            loading = state.insightsLoading,
-                            error = state.insightsError,
-                            onRetry = { vm.loadInsights() },
-                            onOpenUrl = onOpenArticle,
-                        )
+                        // ---- 风险提示 / 机构评级 / 分红 / 相关新闻（极简记账模式整块隐藏）----
+                        if (!state.minimalMode) {
+                            InsightsSections(
+                                insights = state.insights,
+                                loading = state.insightsLoading,
+                                error = state.insightsError,
+                                onRetry = { vm.loadInsights() },
+                                onOpenUrl = onOpenArticle,
+                            )
+                        }
 
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Button(
@@ -209,6 +269,24 @@ fun HoldingDetailScreen(
     }
 
     val holding = state.holding
+    // 快捷记一笔：面板直接开在本页，标的锁定为当前持仓，side 由点的那颗胶囊决定
+    val ledgerSide = state.ledgerSide
+    val ledgerPage = state.ledgerPage
+    if (ledgerSide != null && ledgerPage != null && holding != null) {
+        TransactionSheet(
+            candidates = ledgerPage.candidates.takeIf { it.isNotEmpty() } ?: ledgerPage.holdings,
+            presetSymbolKey = holding.symbolKey,
+            presetSide = ledgerSide,
+            editing = null,
+            submitting = state.ledgerBusy,
+            onDismiss = { vm.closeLedger() },
+            onSubmit = { symbolKey, draft, editingId ->
+                vm.saveTransaction(symbolKey, draft, editingId) { onChanged() }
+            },
+            books = ledgerPage.books,
+            onSearch = vm::searchSymbols,
+        )
+    }
     if (showEdit && holding != null) {
         EditHoldingDialog(
             holding = holding,
@@ -374,4 +452,20 @@ private fun SectorDialog(
         confirmButton = { TextButton(onClick = { if (valid) onConfirm(text) }, enabled = valid) { Text("保存") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
+}
+
+/** Hero 卡下方的记账入口胶囊：与首页/流水页同一套浅底玻璃观感 */
+@Composable
+private fun LedgerChip(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(50))
+            .background(ChipLightBg)
+            .border(0.5.dp, TextPrimary.copy(alpha = 0.10f), RoundedCornerShape(50))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+    }
 }

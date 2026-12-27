@@ -18,7 +18,9 @@ import com.pfapp.portfolio.data.local.portfolio.LocalFamilyAssetItemEntity
 import com.pfapp.portfolio.data.local.portfolio.LocalFamilyMonthSnapshotEntity
 import com.pfapp.portfolio.data.local.portfolio.LocalFamilyNetWorthDailyEntity
 import com.pfapp.portfolio.data.local.portfolio.LocalHoldingEntity
+import com.pfapp.portfolio.data.local.portfolio.LocalLedgerOpeningEntity
 import com.pfapp.portfolio.data.local.portfolio.LocalPortfolioEntity
+import com.pfapp.portfolio.data.local.portfolio.LocalTransactionEntity
 import com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -81,8 +83,14 @@ class BackupRepository @Inject constructor(
         return "portfolio-backup-$stamp.$ext"
     }
 
-    /** 导出到用户选定的位置（SAF）。password 为空 = 明文 JSON；非空 = AES-GCM 加密 .pfbackup。 */
-    suspend fun exportTo(uri: Uri, password: String?): ExportResult = withContext(io) {
+    fun autoBackupFileName(encrypted: Boolean, now: Instant = Instant.now()): String {
+        val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm").withZone(ZoneId.systemDefault()).format(now)
+        val ext = if (encrypted) "pfbackup" else "json"
+        return "portfolio-auto-$stamp.$ext"
+    }
+
+    /** 生成备份字节流（不直接写文件），供手动 SAF 导出、自动目录备份、WebDAV 上传复用。 */
+    suspend fun buildBackupBytes(password: String?): Pair<ByteArray, LocalDataCounts> = withContext(io) {
         val data = readLocalData()
         val exportedAt = LocalFormat.nowIso()
         val file = BackupSerializer.withChecksum(
@@ -99,7 +107,12 @@ class BackupRepository @Inject constructor(
         } else {
             BackupCrypto.encrypt(plain, password.toCharArray(), exportedAt)
         }
-        val bytes = text.toByteArray(Charsets.UTF_8)
+        text.toByteArray(Charsets.UTF_8) to data.toCounts()
+    }
+
+    /** 导出到用户选定的位置（SAF）。password 为空 = 明文 JSON；非空 = AES-GCM 加密 .pfbackup。 */
+    suspend fun exportTo(uri: Uri, password: String?): ExportResult = withContext(io) {
+        val (bytes, counts) = buildBackupBytes(password)
         val stream = context.contentResolver.openOutputStream(uri)
             ?: throw BackupException("无法写入所选位置，请换一个目录重试", BackupException.Code.IO)
         stream.use { it.write(bytes) }
@@ -107,7 +120,7 @@ class BackupRepository @Inject constructor(
         ExportResult(
             encrypted = !password.isNullOrEmpty(),
             bytes = bytes.size,
-            counts = data.toCounts(),
+            counts = counts,
         )
     }
 
@@ -188,6 +201,8 @@ class BackupRepository @Inject constructor(
         db.withTransaction {
             if (mode == ImportMode.OVERWRITE) {
                 dao.clearHoldings()
+                dao.clearTransactions()
+                dao.clearOpenings()
                 dao.clearDailySnapshots()
                 dao.clearPortfolios()
                 dao.clearAssets()
@@ -261,6 +276,43 @@ class BackupRepository @Inject constructor(
             )
         }
         if (holdings.isNotEmpty()) dao.upsertHoldings(holdings)
+
+        // 3.5) 交易流水台账 + 期初（schema v2；v1 备份里没有，按空处理）
+        val transactions = data.transactions
+            .filter { it.portfolioId in portfolioIds }
+            .map {
+                LocalTransactionEntity(
+                    id = it.id,
+                    portfolioId = it.portfolioId,
+                    symbolKey = it.symbolKey,
+                    side = it.side,
+                    tradeDate = it.tradeDate,
+                    quantity = LocalFormat.money(it.quantity),
+                    price = LocalFormat.money(it.price),
+                    amount = LocalFormat.money(it.amount),
+                    fee = LocalFormat.money(it.fee),
+                    currency = it.currency,
+                    note = it.note,
+                    archived = it.archived,
+                    createdAt = it.createdAt,
+                    updatedAt = it.updatedAt,
+                )
+            }
+        if (transactions.isNotEmpty()) dao.upsertTransactions(transactions)
+
+        val openings = data.ledgerOpenings
+            .filter { it.portfolioId in portfolioIds }
+            .map {
+                LocalLedgerOpeningEntity(
+                    portfolioId = it.portfolioId,
+                    symbolKey = it.symbolKey,
+                    openQuantity = LocalFormat.money(it.openQuantity),
+                    openAvgCost = LocalFormat.money(it.openAvgCost),
+                    openRealized = LocalFormat.money(it.openRealized),
+                    updatedAt = it.updatedAt,
+                )
+            }
+        if (openings.isNotEmpty()) dao.upsertOpenings(openings)
 
         // 4) 组合日快照
         val snapshots = data.dailySnapshots
@@ -445,6 +497,34 @@ class BackupRepository @Inject constructor(
                     tokensIn = it.tokensIn,
                     tokensOut = it.tokensOut,
                     createdAt = it.createdAt,
+                )
+            },
+            transactions = dao.transactions().map {
+                BackupTransaction(
+                    id = it.id,
+                    portfolioId = it.portfolioId,
+                    symbolKey = it.symbolKey,
+                    side = it.side,
+                    tradeDate = it.tradeDate,
+                    quantity = LocalFormat.money(it.quantity),
+                    price = LocalFormat.money(it.price),
+                    amount = LocalFormat.money(it.amount),
+                    fee = LocalFormat.money(it.fee),
+                    currency = it.currency,
+                    note = it.note,
+                    archived = it.archived,
+                    createdAt = it.createdAt,
+                    updatedAt = it.updatedAt,
+                )
+            },
+            ledgerOpenings = dao.openings().map {
+                BackupLedgerOpening(
+                    portfolioId = it.portfolioId,
+                    symbolKey = it.symbolKey,
+                    openQuantity = LocalFormat.money(it.openQuantity),
+                    openAvgCost = LocalFormat.money(it.openAvgCost),
+                    openRealized = LocalFormat.money(it.openRealized),
+                    updatedAt = it.updatedAt,
                 )
             },
         )

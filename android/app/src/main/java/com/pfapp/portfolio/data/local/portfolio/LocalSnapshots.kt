@@ -1,5 +1,6 @@
 package com.pfapp.portfolio.data.local.portfolio
 
+import com.pfapp.portfolio.core.market.FxRates
 import com.pfapp.portfolio.data.local.IoDispatcher
 import com.pfapp.portfolio.domain.model.FamilyAssetCategory
 import com.pfapp.portfolio.domain.model.FamilyAssetSnapshot
@@ -48,13 +49,13 @@ class LocalSnapshots @Inject constructor(
     // ---------------- 采样 ----------------
 
     /** 所有组合写一条当日净值快照（幂等：同日覆盖）。返回写入条数。 */
-    suspend fun samplePortfolios(fxUsdCny: BigDecimal, date: String = today()): Int = withContext(io) {
+    suspend fun samplePortfolios(fx: FxRates, date: String = today()): Int = withContext(io) {
         val nowMs = System.currentTimeMillis()
         if (date == today() && nowMs - lastPortfolioSampleAt < SAMPLE_INTERVAL_MS) return@withContext 0
         val portfolios = dao.portfolios()
         if (portfolios.isEmpty()) return@withContext 0
-        val cny = readModel.briefs("CNY", fxUsdCny).associateBy { it.id }
-        val usd = readModel.briefs("USD", fxUsdCny).associateBy { it.id }
+        val cny = readModel.briefs("CNY", fx).associateBy { it.id }
+        val usd = readModel.briefs("USD", fx).associateBy { it.id }
         val now = LocalFormat.nowIso()
         val rows = portfolios.mapNotNull { p ->
             val c = cny[p.id] ?: return@mapNotNull null
@@ -66,7 +67,7 @@ class LocalSnapshots @Inject constructor(
                 totalValueUsd = money(u.totalValue),
                 totalCostCny = money(c.totalCost),
                 totalCostUsd = money(u.totalCost),
-                fxRateUsdCny = money(fxUsdCny),
+                fxRateUsdCny = money(fx.usdCny),
                 createdAt = now,
             )
         }
@@ -78,10 +79,10 @@ class LocalSnapshots @Inject constructor(
     }
 
     /** 家庭净资产写一条当日点位 + 更新当月月度快照（幂等）。 */
-    suspend fun sampleFamily(fxUsdCny: BigDecimal, date: String = today()): Boolean = withContext(io) {
+    suspend fun sampleFamily(fx: FxRates, date: String = today()): Boolean = withContext(io) {
         val nowMs = System.currentTimeMillis()
         if (date == today() && nowMs - lastFamilySampleAt < SAMPLE_INTERVAL_MS) return@withContext false
-        val summary = readModel.familySummary(fxUsdCny, allowEmpty = true) ?: return@withContext false
+        val summary = readModel.familySummary(fx, allowEmpty = true) ?: return@withContext false
         val now = LocalFormat.nowIso()
         fun category(key: String): String? =
             summary.categories.firstOrNull { it.key == key }?.value?.let { money(it) }

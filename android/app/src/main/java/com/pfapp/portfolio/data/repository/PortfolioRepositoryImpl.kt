@@ -24,9 +24,11 @@ import com.pfapp.portfolio.data.local.IoDispatcher
 import com.pfapp.portfolio.data.local.PayloadCache
 import com.pfapp.portfolio.core.settings.SettingsStore
 import com.pfapp.portfolio.core.market.DirectQuoteClient
+import com.pfapp.portfolio.core.market.FxRates
 import com.pfapp.portfolio.core.market.FxRefreshPolicy
 import com.pfapp.portfolio.data.local.portfolio.AiPayloadBuilder
 import com.pfapp.portfolio.data.local.portfolio.LocalAiReportEntity
+import com.pfapp.portfolio.data.local.portfolio.LocalCalc
 import com.pfapp.portfolio.data.local.portfolio.LocalFormat
 import com.pfapp.portfolio.data.local.portfolio.LocalReadModel
 import com.pfapp.portfolio.data.local.portfolio.LocalSnapshots
@@ -148,7 +150,7 @@ class PortfolioRepositoryImpl @Inject constructor(
         )
     }
 
-    /** 记住最后已知汇率：断网时本地库要靠它把美元资产折成人民币（只写一次，避免每 30s 轮询都落盘） */
+    /** 记住最后已知汇率：断网时本地库要靠它把美元 / 港币资产折成人民币（只写一次，避免每 30s 轮询都落盘） */
     private suspend fun rememberFx(currency: String, usdCny: String) {
         val value = usdCny.toBigDecimalOrNull() ?: return
         if (value.signum() <= 0) return
@@ -157,16 +159,22 @@ class PortfolioRepositoryImpl @Inject constructor(
         runCatching { settingsStore.setLastFx(text) }
     }
 
-    /** 离线兜底用的汇率：优先接口缓存，其次上次记住的值；都没有就是 0（不换算，也不放大数字） */
-    private suspend fun localFx(currency: String): BigDecimal {
-        cachedFx(currency)?.usdCny?.takeIf { it.signum() > 0 }?.let { return it }
-        return runCatching { settingsStore.lastFxUsdCny()?.toBigDecimalOrNull() }.getOrNull() ?: BigDecimal.ZERO
-    }
+    /** 「全部组合」是虚拟聚合视角：取价范围要变成「所有持仓」，其余组合按自身 id 取。 */
+    private fun syncScopeId(portfolioId: String): String? =
+        if (portfolioId == LocalCalc.ALL_PORTFOLIO_ID) null else portfolioId
+
+    /** 本机换算用的汇率组（USD/CNY + HKD/CNY）：都来自 SettingsStore，不额外打接口 */
+    private suspend fun localFxRates(): FxRates = FxRates(
+        usdCny = runCatching { settingsStore.lastFxUsdCny()?.toBigDecimalOrNull() }.getOrNull()
+            ?: BigDecimal.ZERO,
+        hkdCny = runCatching { settingsStore.lastFxHkdCny()?.toBigDecimalOrNull() }.getOrNull()
+            ?: BigDecimal.ZERO,
+    )
 
     override suspend fun overview(currency: String): Cached<Overview> = withContext(io) {
         val key = Keys.overview(currency)
         val ops = pendingOps.toList()
-        val localBriefs = localReadModel.briefs(currency, localFx(currency))
+        val localBriefs = localReadModel.briefs(currency, localFxRates())
         val owned = runCatching { settingsStore.localDataOwned() }.getOrDefault(false)
         // 本机已接管个人数据（或本地已有数据）：概览只由本地库 + 直连行情拼，不再问服务端要组合/持仓
         if (owned || localBriefs.isNotEmpty()) {
@@ -205,7 +213,7 @@ class PortfolioRepositoryImpl @Inject constructor(
                 )
             }
             // 离线且没有接口缓存：用本地库的组合清单拼一个只够「管理页 / 选组合」用的概览
-            val localBriefs = localReadModel.briefs(currency, localFx(currency))
+            val localBriefs = localReadModel.briefs(currency, localFxRates())
             if (localBriefs.isEmpty()) {
                 // 阶段 6：服务端已不提供个人数据（404）。全新安装「没有组合」是正常状态，
                 // 交给首页空状态（可新建组合 / 导入备份），不要再弹「加载失败」。
@@ -228,7 +236,7 @@ class PortfolioRepositoryImpl @Inject constructor(
         val fx = cachedFxValue(currency)
         return Overview(
             displayCurrency = currency,
-            fx = Fx(fx, "", "local"),
+            fx = Fx(fx, "", "local", runCatching { settingsStore.lastFxHkdCny()?.toBigDecimalOrNull() }.getOrNull() ?: BigDecimal.ZERO),
             marketStatus = emptyList(),
             totalValue = sum,
             totalCost = cost,
@@ -257,12 +265,12 @@ class PortfolioRepositoryImpl @Inject constructor(
      */
     override suspend fun summary(portfolioId: String, currency: String): Cached<PortfolioSummary> = withContext(io) {
         val ops = pendingOps.filter { it.portfolioId == portfolioId }
-        val syncOk = syncPortfolioSnapshot(portfolioId, currency, force = false)
-        val local = localReadModel.summary(portfolioId, currency, localFx(currency))
+        val syncOk = syncPortfolioSnapshot(syncScopeId(portfolioId), currency, force = false)
+        val local = localReadModel.summary(portfolioId, currency, localFxRates())
         if (local != null) {
             markOwned()
             // 本机日采样：每天第一次读到首页数据时补一条当天净值点位（同日幂等覆盖）
-            runCatching { localSnapshots.samplePortfolios(localFx(currency)) }
+            runCatching { localSnapshots.samplePortfolios(localFxRates()) }
             return@withContext Cached(
                 OptimisticPatcher.patchSummary(local, ops),
                 fromCache = !syncOk,
@@ -270,7 +278,13 @@ class PortfolioRepositoryImpl @Inject constructor(
             )
         }
         // 本机还没有这个组合：只有当本机从未接管过个人数据（全新安装 / 还没导入备份）时才去服务端兜一次
-        if (runCatching { settingsStore.localDataOwned() }.getOrDefault(false)) throw AppError.NotFound("组合不存在")
+        if (portfolioId == LocalCalc.ALL_PORTFOLIO_ID ||
+            runCatching { settingsStore.localDataOwned() }.getOrDefault(false)
+        ) {
+            throw AppError.NotFound(
+                if (portfolioId == LocalCalc.ALL_PORTFOLIO_ID) "还没有组合" else "组合不存在",
+            )
+        }
         try {
             val dto = call { api.summary(portfolioId, currency) }
             val savedAt = System.currentTimeMillis()
@@ -297,7 +311,8 @@ class PortfolioRepositoryImpl @Inject constructor(
      * 个人数据（组合/持仓/成本）本机说了算，这里不再从服务端镜像。
      */
     private suspend fun syncPortfolioSnapshot(
-        portfolioId: String,
+        /** null = 全部组合（「全部」视角取所有持仓标的的价） */
+        portfolioId: String?,
         currency: String,
         force: Boolean,
         forceFx: Boolean = false,
@@ -320,11 +335,15 @@ class PortfolioRepositoryImpl @Inject constructor(
             FxRefreshPolicy.shouldRefresh(settingsStore.lastFxAtMillis(), now)
         }.getOrDefault(true)
         if (fxDue) {
-            runCatching { directQuoteClient.usdCny() }.getOrNull()?.let { fx ->
-                if (fx.signum() > 0) {
-                    runCatching { settingsStore.setLastFx(fx.stripTrailingZeros().toPlainString()) }
-                    ok = true
+            val rates = runCatching { directQuoteClient.fxRates() }.getOrNull()
+            if (rates != null && (rates.hasUsd || rates.hasHkd)) {
+                if (rates.hasUsd) {
+                    runCatching { settingsStore.setLastFx(rates.usdCny.stripTrailingZeros().toPlainString()) }
                 }
+                if (rates.hasHkd) {
+                    runCatching { settingsStore.setLastFxHkd(rates.hkdCny.stripTrailingZeros().toPlainString()) }
+                }
+                ok = true
             }
         }
         lastSyncOk = ok
@@ -345,13 +364,17 @@ class PortfolioRepositoryImpl @Inject constructor(
     override suspend fun refreshSummary(portfolioId: String, currency: String): PortfolioSummary = withContext(io) {
         val ops = pendingOps.filter { it.portfolioId == portfolioId }
         // 下拉刷新 / 立即刷新：手机直连行情源取最新价 + 汇率，再镜像一次服务端刚写入的持仓，最后用本地数据出数
-        syncPortfolioSnapshot(portfolioId, currency, force = true)
+        syncPortfolioSnapshot(syncScopeId(portfolioId), currency, force = true)
         lastSyncAt = System.currentTimeMillis()
-        val local = localReadModel.summary(portfolioId, currency, localFx(currency))
-            ?: return@withContext OptimisticPatcher.patchSummary(
-                call { api.summary(portfolioId, currency) }.toDomain(),
-                ops,
-            )
+        val local = localReadModel.summary(portfolioId, currency, localFxRates())
+            ?: run {
+                // 「全部组合」没有服务端兜底：真的一个组合都没有时直接报「还没有组合」
+                if (portfolioId == LocalCalc.ALL_PORTFOLIO_ID) throw AppError.NotFound("还没有组合")
+                return@withContext OptimisticPatcher.patchSummary(
+                    call { api.summary(portfolioId, currency) }.toDomain(),
+                    ops,
+                )
+            }
         OptimisticPatcher.patchSummary(local, ops)
     }
 
@@ -362,7 +385,7 @@ class PortfolioRepositoryImpl @Inject constructor(
 
     override suspend fun createSnapshot(portfolioId: String): SnapshotPoint = withContext(io) {
         // 手动「立即采样」：写今天的点位（CNY/USD 两列都写），再把这条读回来
-        localSnapshots.samplePortfolios(localFx("USD"))
+        localSnapshots.samplePortfolios(localFxRates())
         localSnapshots.portfolioSnapshots(portfolioId, 1, "USD").lastOrNull()
             ?: SnapshotPoint(
                 date = localSnapshots.today(),
@@ -390,7 +413,8 @@ class PortfolioRepositoryImpl @Inject constructor(
     }
 
     override suspend fun updatePortfolio(id: String, name: String?, baseCurrency: String?, realizedPnl: BigDecimal?) = withContext(io) {
-        localStore.updatePortfolio(id, name, baseCurrency, realizedPnl)
+        // 改币种 / 手改已实现盈亏要连带换算期初，所以把当前汇率一起交给本地库
+        localStore.updatePortfolio(id, name, baseCurrency, realizedPnl, localFxRates())
         cache.deleteByPrefix("summary:$id:")
         cache.deleteByPrefix("overview:")
         cache.deleteByPrefix("portfolios:")
@@ -421,6 +445,7 @@ class PortfolioRepositoryImpl @Inject constructor(
                     prevClose = asset.prevClose,
                     quantity = quantity,
                     avgCost = avgCost,
+                    fx = localFxRates(),
                 )
                 runCatching { settingsStore.markLocalDataOwned() }
                 invalidateHoldingCaches(portfolioId)
@@ -442,7 +467,12 @@ class PortfolioRepositoryImpl @Inject constructor(
     ) {
         syncScope.launch {
             try {
-                val ok = localStore.updateHolding(holdingId, newQuantity, newAvgCost)
+                val ok = localStore.updateHolding(
+                    holdingId,
+                    newQuantity,
+                    newAvgCost,
+                    fx = localFxRates(),
+                )
                 invalidateHoldingCaches(portfolioId)
                 if (!ok) dataChangeBus.notifyMessage("这条持仓已经不存在了，下拉刷新后可重试")
                 dataChangeBus.notifyChanged()
@@ -482,7 +512,10 @@ class PortfolioRepositoryImpl @Inject constructor(
 
     override suspend fun deleteHolding(portfolioId: String, holdingId: String) {
         withContext(io) {
-            val ok = localStore.deleteHoldingById(holdingId)
+            val ok = localStore.deleteHoldingById(
+                holdingId,
+                fx = localFxRates(),
+            )
             cache.deleteByPrefix("summary:$portfolioId:")
             cache.deleteByPrefix("overview:")
             cache.deleteByPrefix("portfolios:")
@@ -494,14 +527,14 @@ class PortfolioRepositoryImpl @Inject constructor(
 
     override suspend fun cachedSummary(portfolioId: String, currency: String): PortfolioSummary? = withContext(io) {
         val base = cache.get(Keys.summary(portfolioId, currency), PortfolioSummaryOutDto.serializer())?.first?.toDomain()
-            ?: localReadModel.summary(portfolioId, currency, localFx(currency))
+            ?: localReadModel.summary(portfolioId, currency, localFxRates())
             ?: return@withContext null
         OptimisticPatcher.patchSummary(base, pendingOps.filter { it.portfolioId == portfolioId })
     }
 
     /** 组合筛选条同样读本地库（写操作会让本地镜像立即更新，不需要再回源接口） */
     override suspend fun portfolios(currency: String): List<PortfolioBrief>? = withContext(io) {
-        localReadModel.briefs(currency, localFx(currency)).takeIf { it.isNotEmpty() }
+        localReadModel.briefs(currency, localFxRates()).takeIf { it.isNotEmpty() }
             ?: cache.get(Keys.portfolios(currency), PortfolioListOutDto.serializer())?.first?.items?.map { it.toDomain() }
     }
 
@@ -510,9 +543,9 @@ class PortfolioRepositoryImpl @Inject constructor(
             ?: cache.get(Keys.overview(currency), OverviewOutDto.serializer())?.first?.fx?.toDomain()
             // 本地化之后汇率由手机直连行情源取得，只落在 SettingsStore；资产页那颗「USD/CNY」靠它显示
             ?: runCatching {
-                settingsStore.lastFxUsdCny()?.toBigDecimalOrNull()
-                    ?.takeIf { it.signum() > 0 }
-                    ?.let { Fx(usdCny = it, date = "", source = "direct") }
+                val usd = settingsStore.lastFxUsdCny()?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
+                val hkd = settingsStore.lastFxHkdCny()?.toBigDecimalOrNull() ?: BigDecimal.ZERO
+                usd?.let { Fx(usdCny = it, date = "", source = "direct", hkdCny = hkd) }
             }.getOrNull()
     }
 
@@ -618,7 +651,7 @@ class PortfolioRepositoryImpl @Inject constructor(
 
     override suspend fun generateAiDiagnosis(portfolioId: String?, force: Boolean): AiDiagnosisState =
         withContext(io) {
-            val fx = localFx("CNY")
+            val fx = localFxRates()
             val built = aiPayloadBuilder.build(portfolioId, fx)
                 ?: throw AppError.Validation("这个范围里还没有持仓，先添加持仓再做 AI 体检")
 

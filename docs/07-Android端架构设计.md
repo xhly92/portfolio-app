@@ -714,6 +714,7 @@ App 的「服务器地址」就是一个普通 URL（`normalizeBaseUrl` 支持 `
 8. 筛选条「全部资产」走 `overview`（`holdings[].id` 为 null，只读）；单组合走 `summary`（可编辑）。不要把两者字段混用。
 9. 401 → `AuthEventBus` → 设置页 + 一次 Snackbar；不要弹全局阻塞弹窗。
 10. 改任何接口/字段前先看 `docs/openapi.json` 与 `docs/05-接口契约.md` §6 的契约变更规则；后端若加字段，客户端的 `ignoreUnknownKeys = true` 不会崩，但新字段要出现在 UI 必须同步更新 `Dtos.kt` 与 `DtoMappers.kt`。
+11. （v1.36.16 新增，记账）**台账是唯一事实源，持仓是物化结果**：数量/成本/已实现只能由 `LedgerCalc.replay(期初 + 流水)` 推导后写回 `local_holdings` / `local_portfolios.realized_pnl`，任何页面不得单独改这三个数；手改持仓必须走 `LocalStore.foldSymbolIntoOpening`（流水归档 + 期初改写 + 已实现并入组合期初），否则下次结算会把用户的手改覆盖掉。
 
 ## 15. 与后端契约/原方案的差异备忘
 
@@ -973,3 +974,67 @@ App 的「服务器地址」就是一个普通 URL（`normalizeBaseUrl` 支持 `
 3. 会话 30 天，服务端在剩余不足 15 天时滑动续期；单账号最多 5 个会话，超出踢最旧。
 
 **验证**：`gradlew.bat :app:testDebugUnitTest :app:assembleDebug` → BUILD SUCCESSFUL，versionCode 63 / versionName 1.29.0，产物 `dist/app-debug.apk`（13.8 MB）。真机交互链路（发码 → 收码 → 登录 → 重启仍登录 → 退出 → 再登录）尚未在设备上跑过，本机 `adb devices` 无设备。
+
+---
+
+## 21. v1.37.0 第 1 步：P0 算账修复 + 去后端依赖（as-built，2026-12-27）
+
+对应 `docs/17-持仓与记账核心优化待办.md` §1 的 8 项 P0 与 §2 的 3 项 P1。**改动全在客户端，后端零改动**；`:app:testDebugUnitTest` 112 例全绿、`:app:assembleDebug` 成功，versionCode 110 / versionName 1.37.0。
+
+### 21.1 新增「汇率组」抽象（P0-5，其余多项的地基）
+
+| 文件 | 说明 |
+| :--- | :--- |
+| `core/market/FxRates.kt` | `data class FxRates(usdCny, hkdCny)`，CNY 恒为 1；`convert(amount, from, to)` 三币种换算，USD↔HKD 经 CNY 中转；缺哪条汇率就原样返回，不猜 |
+| `core/market/DirectQuoteClient.kt` | 新增 `hkdCny()`（腾讯 `whHKDCNY` → Frankfurter `base=HKD` 兜底）、`fxRates()`；Frankfurter 地址改为模板 `base=%s` |
+| `core/settings/SettingsStore.kt` | 新增 `LAST_FX_HKD` / `lastFxHkdCny()` / `setLastFxHkd()`，与 `LAST_FX` 同样每天只刷一次 |
+
+口径：所有原先传 `fxUsdCny: BigDecimal` 的地方统一改传 `fx: FxRates`（LocalCalc / LedgerCalc / LocalStore / LocalReadModel / LocalSnapshots / AiPayloadBuilder / OptimisticPatcher / 4 个 Repository / HomeViewModel / HoldingDetailViewModel / DailyGuardWorker）。域模型 `Fx` 增 `hkdCny`，带默认值，DTO 与后端契约不动。
+
+### 21.2 算账口径修正（P0-1 / P0-2 / P0-3 / P0-7 / P0-8）
+
+- **结算范围（P0-1）**：`LocalStore.settlePortfolio(id, fx)` 内部改走 `replaySymbols(portfolioId)`，范围 = 未归档流水涉及的标的 ∪ 有期初记录的标的（排除 `__portfolio__`）。删掉某标的最后一笔未归档流水后能回滚到期初；期初为 0 时直接删掉物料化持仓行。
+- **已实现盈亏联动（P0-2）**：手改 `realizedPnl` 时反算 `__portfolio__` 期初 = 新值 − 流水已实现合计（新增私有 `ledgerRealizedSum`），再结算，保证「期初 + 流水」合计等于用户填的数，下次结算不会覆盖。
+- **改基准币种（P0-7）**：`updatePortfolio` 改币种时用 `FxRates` 换算 `realizedPnl` 与 `__portfolio__` 期初（`¥7000 → $1000` 而不是 `$7000`）；纯改名不动台账。
+- **今日盈亏（P0-3）**：`LocalCalc.Row` 增 `prevValueDisplay / prevValueNative`；`todayPnl[].pct` 与 `summary.prevValueDisplay` 改为 ÷ 昨收市值（与后端 `prev_value_display` 一致），不再用成本或倒推；`HoldingBasic.todayContributionPct` 从恒 `null` 改为「今日盈亏 ÷ 组合昨收总市值 × 100」，持仓详情页「对组合贡献」恢复显示。
+- **家庭资产月环比（P0-8）**：`LocalCalcInput` 增 `prevMonthNetWorthCny`；`familySummary` 输出 `monthDelta / monthDeltaPct / monthLabel`；`LocalReadModel.previousMonthNetWorth()` 取本机 `family_months` 中「当前月之前最近一条」（当前月按 `Asia/Shanghai`）。首月无上期快照仍为 null，不占位。
+
+### 21.3 存储层与迁移（P0-4）
+
+- `LocalTransactionEntity` / `LocalLedgerOpeningEntity` 补 `ForeignKey(portfolioId → local_portfolios.id, onDelete = CASCADE)` 与 `portfolioId` 索引；DAO 增 `deleteTransactionsOf / deleteOpeningsOf`；`deletePortfolio` 先显式清流水与期初再删组合（双保险）。
+- Room **version 2 → 3**，新增 `MIGRATION_2_3`：建新表 → 搬数据（过滤 `portfolioId` 已不存在的孤儿行）→ drop 旧表 → rename → 建索引；`DiModules` 同时注册 `MIGRATION_1_2`（此前只在清库时生效，升级路径会崩）。
+- 已在内存 SQLite 上跑通迁移：v2 建表灌数据（含孤儿流水/期初）→ 迁移后孤儿被过滤、其余字段完整；打开外键后删组合级联清空两表、写孤儿被拒；列名/类型/非空/主键顺序/索引名与 `app/schemas/.../3.json` 逐项一致。
+
+### 21.4 记账体验（P0-6）
+
+- `LedgerCalc` 增纯函数 `previewAt(open, txs, index, draft)`（把草稿放回原位整体重放，精确预览这笔改动后的股数/均价/已实现）与 `availableQuantity(open, txs, beforeIndex)`（只重放这笔之前）。
+- `TransactionModels.LedgerBook` + `TransactionsPage.books`（`LocalStore.transactionsPage` 对每个有期初的标的组装）；`TransactionSheet` 的超仓校验改用「这笔之前可卖数量」，文案改为「这笔之前可卖 / 当前可卖 X 股，卖出数量超了，请检查」。
+
+### 21.5 去后端依赖（P1-1 / P1-2 / P1-3）
+
+- **标的搜索（P1-1）**：新增 `core/market/SmartBoxClient.kt` 直连 `smartbox.gtimg.cn`（GB18030 解码 + `\uXXXX` 还原，纯函数 `parse()` 便于测试），规则对齐后端 `search_service.py`：只保留 A 股 `GP-A / ETF / LOF`、美股 `GP`（去掉 `.OQ/.N` 等后缀取主干）、港股 `hk`（左补 0 到 5 位、币种 HKD），过滤指数与债券。排序 rank：代码精确 0 / 代码前缀 1 / 拼音 2 / 名称前缀 3 / 名称包含 4。
+- **手填兜底（P1-1）**：`manualCandidate()` —— 显式 `CN:/US:/HK:` 前缀优先，否则 6 位数字→CN、3–5 位数字→HK、字母→US；名称显示「手填 600519」，入库时去掉前缀等行情名称覆盖。断网或冷门标的也能直接记账。
+- **详情与行业（P1-2）**：`AssetRepositoryImpl.detail` 读本机 `local_assets`（无记录时直连取一次价落库），`patchSector` 写本机并标 `sectorSource = "manual"` —— 断网可改、随备份导出导入持久化、本地计算立刻能读到。**仅 `insights`（资讯）仍走服务端**。
+- **去配置门禁（P1-3）**：`HomeViewModel.unconfigured` 恒 false，删除 `!s.configured` 的清空/拦截与 `primeFromLocalCache / refresh / pollOnce / onScreenShown` 里的判断；`loadFeed` 改为「未配置就静默跳过」（不弹错误，本机缓存照旧）。`HomeScreen` 删 `UnconfiguredGuide` 分支与组合函数；`FamilyAssetViewModel / Screen` 同理。
+
+### 21.6 测试
+
+新增 `core/market/SmartBoxClientTest`（6 例）；`LocalCalcTest` 增 5 例（今日涨跌幅分母=昨收市值、无昨收时为 null、月环比 7600 / 70.37% / `2026-12`、无上月快照为 null、港股 HKD 0.9 折算）；`LedgerCalcTest` 增 3 例（USD→HKD 经 CNY 中转、`availableQuantity`、`previewAt` 改历史卖出）。合计 112 例，0 失败。
+
+### 21.7 遗留
+
+- 真机 UI 手测未做；`LocalStore` 里依赖 Room 的行为（结算范围、期初反算、books 组装）目前只有编译期 + 纯函数级验证，缺仪器化测试。
+- 港股 `assetType` 判定（`GP` / `ETF` / `GP-H` → 股票 / ETF / 港股）是启发式，未与后端逐项对齐。
+- `docs/17` §3 / §4 的第 2、3 步（快捷记账闭环、全部组合聚合、SPLIT、收益曲线口径等）仍未开工。
+
+## 22. v1.38.0 第 2 步：记账闭环 + 减法（as-built，2026-12-27）
+
+全部改动在 `android/`，后端零改动。详细清单见 `docs/17-持仓与记账核心优化待办.md` §7，这里只记架构层面的新增约定。
+
+- **记账入口不再跳页**：`HoldingDetailScreen` 直接托管 `feature/transactions/TransactionSheet`（`HoldingDetailViewModel` 注入 `LedgerRepository`，`openLedger(side)` / `saveTransaction()`），页面只保留「该标的流水 ›」作为查看入口。`Routes.transactions(pid, symbolKey, side)` 多了 `side`，从别处跳流水也能开面板。
+- **`AssetRepository.search` 成为面板内搜索的唯二依赖**：`TransactionSheet` 用 `onSearch: (suspend (String) -> List<AssetOption>)?` 回调 + 300ms 防抖，不在 UI 层直连任何网络；ViewModel 侧统一 `assetRepository.search(q, limit = 8)`。
+- **「全部组合」是虚拟只读视角**：`LocalCalc.ALL_PORTFOLIO_ID = "__all__"`，`summary(input, id)` 内部转 `summaryAll()` 并按 `symbolKey` 合并重复持仓；聚合行 `HoldingBasic.id = null`（照 §14-invariant 8 的「全部资产」口径），因此点击只能进标的详情。`PortfolioRepositoryImpl.syncScopeId()` 把 `__all__` 映射成「所有持仓取价」，且不走服务端兜底。
+- **选中态不落盘**：`HomeUiState.allSelected` 只在进程内有效，设置里只存真实组合 id；切「全部组合」不写 DataStore，避免删组合后残留指向虚拟 id。
+- **Tab 容器改成 route 驱动**：`AppNavHost` 的 Tab 保活从「按下标」改为「按 route」（`visitedTabs: SnapshotStateMap<String, Boolean>`），这样「极简记账模式」动态增减 AI Tab 时不会错位、也不丢已加载页面；正停在被隐藏的 Tab 上会自动回到「组合」。
+- **极简记账模式的数据含义**：只是一个展示与请求开关（`AppSettings.minimalMode`），不改任何计算口径；关掉 AI Tab 时首页的 AI 体检入口卡一起隐藏，避免死入口。
+

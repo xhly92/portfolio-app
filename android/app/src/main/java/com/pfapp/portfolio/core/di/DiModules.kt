@@ -153,6 +153,9 @@ object DatabaseModule {
             context,
             com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase::class.java,
             "portfolio_user.db",
+        ).addMigrations(
+            com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase.MIGRATION_1_2,
+            com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase.MIGRATION_2_3,
         ).build()
 }
 
@@ -174,5 +177,11 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindFamilyAssetRepository(impl: FamilyAssetRepositoryImpl): FamilyAssetRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindLedgerRepository(
+        impl: com.pfapp.portfolio.data.repository.LedgerRepositoryImpl,
+    ): com.pfapp.portfolio.domain.repository.LedgerRepository
 
 }

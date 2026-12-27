@@ -1,5 +1,6 @@
 package com.pfapp.portfolio.data.local.portfolio
 
+import com.pfapp.portfolio.core.market.FxRates
 import com.pfapp.portfolio.domain.model.Allocation
 import com.pfapp.portfolio.domain.model.AllocationSlice
 import com.pfapp.portfolio.domain.model.FamilyAssetCategory
@@ -79,9 +80,11 @@ data class LocalCalcInput(
     val assets: List<CalcAsset>,
     val familyItems: List<CalcFamilyItem> = emptyList(),
     val displayCurrency: String = "USD",
-    /** 最后一次已知的 USD/CNY；<=0 表示没有，此时不做跨币种换算 */
-    val fxUsdCny: BigDecimal = BigDecimal.ZERO,
+    /** 最后一次已知的汇率组（USD/CNY、HKD/CNY）；缺哪条该币种就不做跨币种换算 */
+    val fx: FxRates = FxRates.NONE,
     val today: LocalDate = LocalDate.now(),
+    /** 上个月最后一天的净资产（CNY），用于「较上月」环比；没有历史快照时为 null */
+    val prevMonthNetWorthCny: BigDecimal? = null,
 )
 
 /**
@@ -93,6 +96,15 @@ data class LocalCalcInput(
  * 3. 拿不到价格时用成本价兜底并把 `stale` 标成 true，绝不编造行情。
  */
 object LocalCalc {
+
+    /**
+     * 「全部组合」聚合视角的虚拟组合 id（不落库）：
+     * 首页组合切换条选它时，[summary] 会把所有组合的持仓按标的合并成一份汇总。
+     */
+    const val ALL_PORTFOLIO_ID = "__all__"
+    const val ALL_PORTFOLIO_NAME = "全部组合"
+
+    val isAllPortfolio: (String?) -> Boolean = { it == ALL_PORTFOLIO_ID }
 
     private val MC = MathContext(34, RoundingMode.HALF_UP)
 
@@ -136,18 +148,12 @@ object LocalCalc {
         return weighted.divide(total, 6, RoundingMode.HALF_UP)
     }
 
-    /** 币种换算：只支持 USD ↔ CNY（与后端 `to_cny` 一致）；没有汇率时原样返回，不做猜测。 */
-    fun convert(amount: BigDecimal, from: String, to: String, fxUsdCny: BigDecimal): BigDecimal {
-        val f = from.uppercase()
-        val t = to.uppercase()
-        if (f == t || amount.signum() == 0) return amount
-        if (fxUsdCny.signum() <= 0) return amount
-        return when {
-            f == "USD" && t == "CNY" -> amount.multiply(fxUsdCny, MC)
-            f == "CNY" && t == "USD" -> amount.divideSafe(fxUsdCny)
-            else -> amount
-        }
-    }
+    /**
+     * 币种换算（委托 [FxRates]）：CNY 恒为 1，USD / HKD 各自按已知汇率经 CNY 中转；
+     * 缺哪条汇率就原样返回，不做猜测。
+     */
+    fun convert(amount: BigDecimal, from: String, to: String, fx: FxRates): BigDecimal =
+        fx.convert(amount, from, to)
 
     fun currencyOf(symbolKey: String, asset: CalcAsset?): String {
         asset?.currency?.takeIf { it.isNotBlank() }?.let { return it.uppercase() }
@@ -177,23 +183,27 @@ object LocalCalc {
         val marketValueNative: BigDecimal,
         val valueDisplay: BigDecimal,
         val costDisplay: BigDecimal,
+        /** 昨收市值（展示币种）：`数量 × 昨收`；没有昨收时为 0（与后端 prev_close=0 同义） */
+        val prevValueDisplay: BigDecimal,
     ) {
         val pnlNative: BigDecimal get() = marketValueNative.subtract(quantity.multiply(avgCost, MC), MC)
         val pnlDisplay: BigDecimal get() = valueDisplay.subtract(costDisplay, MC)
         val todayNative: BigDecimal?
             get() = prevClose?.let { marketValueNative.subtract(quantity.multiply(it, MC), MC) }
+        val prevValueNative: BigDecimal get() = quantity.multiply(prevClose ?: BigDecimal.ZERO, MC)
     }
 
     private fun rowsOf(
         holdings: List<CalcHolding>,
         assetMap: Map<String, CalcAsset>,
         display: String,
-        fx: BigDecimal,
+        fx: FxRates,
     ): List<Row> = holdings.map { h ->
         val asset = assetMap[h.symbolKey.uppercase()]
         val currency = currencyOf(h.symbolKey, asset)
         val price = asset?.lastPrice ?: h.avgCost
         val valueNative = h.quantity.multiply(price, MC)
+        val prevClose = asset?.prevClose?.takeIf { it.signum() > 0 }
         val market = asset?.market?.takeIf { it.isNotBlank() } ?: h.symbolKey.substringBefore(':')
         Row(
             symbolKey = h.symbolKey,
@@ -206,12 +216,14 @@ object LocalCalc {
             quantity = h.quantity,
             avgCost = h.avgCost,
             price = price,
-            prevClose = asset?.prevClose,
+            prevClose = prevClose,
             priceTs = asset?.priceTs,
             stale = asset?.lastPrice == null,
             marketValueNative = valueNative,
             valueDisplay = convert(valueNative, currency, display, fx),
             costDisplay = convert(h.quantity.multiply(h.avgCost, MC), currency, display, fx),
+            // 没有昨收（首次同步 / 停牌）时按 0 计，与后端 prev_close 默认 0 的口径一致
+            prevValueDisplay = convert(h.quantity.multiply(prevClose ?: BigDecimal.ZERO, MC), currency, display, fx),
         )
     }
 
@@ -257,10 +269,10 @@ object LocalCalc {
         val assetMap = input.assets.associateBy { it.symbolKey.uppercase() }
         val display = input.displayCurrency
         return input.portfolios.map { pf ->
-            val rows = rowsOf(input.holdings.filter { it.portfolioId == pf.id }, assetMap, display, input.fxUsdCny)
+            val rows = rowsOf(input.holdings.filter { it.portfolioId == pf.id }, assetMap, display, input.fx)
             val value = q2(rows.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.valueDisplay, MC) })
             val cost = q2(rows.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.costDisplay, MC) })
-            val realized = convert(pf.realizedPnl, pf.baseCurrency, display, input.fxUsdCny)
+            val realized = convert(pf.realizedPnl, pf.baseCurrency, display, input.fx)
             // 口径与后端一致：(市值 + 已实现盈亏) - 持仓成本
             val pnl = value.add(realized, MC).subtract(cost, MC)
             PortfolioBrief(
@@ -284,21 +296,104 @@ object LocalCalc {
     // ---------------- 单组合汇总（首页主体） ----------------
 
     fun summary(input: LocalCalcInput, portfolioId: String): PortfolioSummary? {
+        if (portfolioId == ALL_PORTFOLIO_ID) return summaryAll(input)
         val pf = input.portfolios.firstOrNull { it.id == portfolioId } ?: return null
         val assetMap = input.assets.associateBy { it.symbolKey.uppercase() }
         val display = input.displayCurrency
-        val fx = input.fxUsdCny
+        val fx = input.fx
         val rows = rowsOf(input.holdings.filter { it.portfolioId == portfolioId }, assetMap, display, fx)
+        val realized = convert(pf.realizedPnl, pf.baseCurrency, display, fx)
 
+        return buildSummary(
+            portfolio = PortfolioInfo(
+                id = pf.id,
+                name = pf.name,
+                baseCurrency = pf.baseCurrency,
+                createdAt = runCatching { pf.createdAt?.let { Instant.parse(it.replace("+00:00", "Z")) } }.getOrNull(),
+                realizedPnl = q2(realized),
+            ),
+            rows = rows,
+            realized = realized,
+            display = display,
+            fx = fx,
+            holdingIdOf = { symbolKey -> "$symbolKey@${pf.id}" },
+        )
+    }
+
+    /**
+     * 「全部组合」聚合：把各组合的持仓按标的合并成一行（数量相加、成本加权），
+     * 已实现盈亏按各组合基准币种折算后相加。
+     *
+     * 合并行的 `id` 为 null —— 它不属于任何单个组合，首页点进去只能看标的详情，不能改持仓
+     * （与「全部资产」只读视图的口径一致）。
+     */
+    fun summaryAll(input: LocalCalcInput): PortfolioSummary? {
+        if (input.portfolios.isEmpty()) return null
+        val assetMap = input.assets.associateBy { it.symbolKey.uppercase() }
+        val display = input.displayCurrency
+        val fx = input.fx
+        val rows = mergeRows(
+            input.portfolios.flatMap { pf ->
+                rowsOf(input.holdings.filter { it.portfolioId == pf.id }, assetMap, display, fx)
+            },
+        )
+        val realized = input.portfolios.fold(BigDecimal.ZERO) { acc, pf ->
+            acc.add(convert(pf.realizedPnl, pf.baseCurrency, display, fx), MC)
+        }
+        return buildSummary(
+            portfolio = PortfolioInfo(
+                id = ALL_PORTFOLIO_ID,
+                name = ALL_PORTFOLIO_NAME,
+                baseCurrency = display,
+                createdAt = null,
+                realizedPnl = q2(realized),
+            ),
+            rows = rows,
+            realized = realized,
+            display = display,
+            fx = fx,
+            holdingIdOf = { null },
+        )
+    }
+
+    /** 跨组合重复持仓合并：数量相加、成本按数量加权；报价取市值最大的那条（同一标的价格来源相同） */
+    private fun mergeRows(rows: List<Row>): List<Row> = rows.groupBy { it.symbolKey }.values.map { group ->
+        if (group.size == 1) return@map group.first()
+        val quantity = group.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.quantity, MC) }
+        val costNative = group.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.quantity.multiply(r.avgCost, MC), MC) }
+        val avgCost = if (quantity.signum() == 0) BigDecimal.ZERO
+        else costNative.divide(quantity, 6, RoundingMode.HALF_UP)
+        val lead = group.maxByOrNull { it.marketValueNative } ?: group.first()
+        lead.copy(
+            quantity = quantity,
+            avgCost = avgCost,
+            stale = group.all { it.stale },
+            marketValueNative = group.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.marketValueNative, MC) },
+            valueDisplay = group.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.valueDisplay, MC) },
+            costDisplay = group.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.costDisplay, MC) },
+            prevValueDisplay = group.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.prevValueDisplay, MC) },
+        )
+    }
+
+    /** 单组合 / 全部组合共用的汇总拼装（口径只在这里维护一份） */
+    private fun buildSummary(
+        portfolio: PortfolioInfo,
+        rows: List<Row>,
+        realized: BigDecimal,
+        display: String,
+        fx: FxRates,
+        holdingIdOf: (String) -> String?,
+    ): PortfolioSummary {
         val totalValue = q2(rows.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.valueDisplay, MC) })
         val totalCost = q2(rows.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.costDisplay, MC) })
-        val realized = convert(pf.realizedPnl, pf.baseCurrency, display, fx)
         // 口径与后端一致：(市值 + 已实现盈亏) - 持仓成本
         val totalPnl = q2(totalValue.add(realized, MC).subtract(totalCost, MC))
+        // 组合昨收总市值：今日盈亏 / 单只贡献率的分母（与后端 prev_value_display 同口径）
+        val prevValueDisplay = q2(rows.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.prevValueDisplay, MC) })
 
         val holdings = rows.map { r ->
             HoldingBasic(
-                id = "${r.symbolKey}@${pf.id}",
+                id = holdingIdOf(r.symbolKey),
                 symbolKey = r.symbolKey,
                 symbol = r.symbol,
                 market = r.market,
@@ -325,11 +420,15 @@ object LocalCalc {
                 },
                 todayChange = r.prevClose?.let { q2(r.price.subtract(it, MC)) },
                 todayPnlDisplay = r.todayNative?.let { q2(convert(it, r.currency, display, fx)) },
-                todayContributionPct = null,
+                // 单只贡献率（百分点）= 该持仓今日盈亏展示值 ÷ 组合昨收总市值 × 100
+                todayContributionPct = r.todayNative?.let {
+                    q2(convert(it, r.currency, display, fx)).pctOf(prevValueDisplay)
+                },
             )
         }.sortedByDescending { it.marketValueDisplay }
 
         // 今日盈亏按市场聚合（币种用该市场本币，展示金额换算成展示币种）
+        // 涨跌幅分母是「该市场昨收市值」，不是持仓成本：盈利翻倍后当日涨 1% 仍是 1%。
         val todayPnl = rows.filter { it.todayNative != null }
             .groupBy { it.market }
             .map { (market, group) ->
@@ -337,14 +436,14 @@ object LocalCalc {
                 val amountDisplay = group.fold(BigDecimal.ZERO) { acc, r ->
                     acc.add(convert(r.todayNative ?: BigDecimal.ZERO, r.currency, display, fx), MC)
                 }
-                val costDisplay = group.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.costDisplay, MC) }
+                val marketPrevValue = group.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.prevValueDisplay, MC) }
                 TodayPnl(
                     market = market,
                     label = MARKET_LABELS[market] ?: market,
                     currency = group.first().currency,
                     amount = q2(amount),
                     amountDisplay = q2(amountDisplay),
-                    pct = q2(amountDisplay).pctOf(costDisplay),
+                    pct = q2(amountDisplay).pctOf(marketPrevValue),
                 )
             }
 
@@ -356,15 +455,9 @@ object LocalCalc {
         )
 
         return PortfolioSummary(
-            portfolio = PortfolioInfo(
-                id = pf.id,
-                name = pf.name,
-                baseCurrency = pf.baseCurrency,
-                createdAt = runCatching { pf.createdAt?.let { Instant.parse(it.replace("+00:00", "Z")) } }.getOrNull(),
-                realizedPnl = q2(realized),
-            ),
+            portfolio = portfolio,
             displayCurrency = display,
-            fx = Fx(usdCny = fx, date = "", source = "local"),
+            fx = Fx(usdCny = fx.usdCny, date = "", source = "local", hkdCny = fx.hkdCny),
             marketStatus = marketStatus(holdings.map { it.market }.toSet()),
             totalValue = totalValue,
             totalCost = totalCost,
@@ -375,10 +468,8 @@ object LocalCalc {
             allocation = allocation,
             holdings = holdings,
             generatedAt = null,
-            prevValueDisplay = totalValue.subtract(
-                todayPnl.fold(BigDecimal.ZERO) { acc, t -> acc.add(t.amountDisplay, MC) },
-                MC,
-            ).let { q2(it) },
+            // 组合昨收总市值：与「今日盈亏 ÷ 昨收市值」同分母，界面不再用「当前市值 − 今日盈亏」倒推
+            prevValueDisplay = prevValueDisplay,
             realizedPnl = q2(realized),
         )
     }
@@ -387,7 +478,7 @@ object LocalCalc {
 
     fun familySummary(input: LocalCalcInput): FamilyAssetSummary {
         val display = input.displayCurrency
-        val fx = input.fxUsdCny
+        val fx = input.fx
         val cny = "CNY"
 
         val assetMap = input.assets.associateBy { it.symbolKey.uppercase() }
@@ -483,14 +574,19 @@ object LocalCalc {
             .filter { it >= input.today }
             .minOrNull()
 
+        // 较上月：与后端 build_summary 同口径——本月净资产 − 上月最后一天的净资产快照
+        val prevNet = input.prevMonthNetWorthCny
+        val monthDelta = prevNet?.let { q2(netWorth.subtract(it, MC)) }
+        val monthDeltaPct = if (monthDelta != null && prevNet.signum() > 0) monthDelta.pctOf(prevNet) else null
+
         return FamilyAssetSummary(
             currency = cny,
             totalAssets = totalAssets,
             totalLiabilities = totalLiabilities,
             netWorth = netWorth,
             debtRatio = debtRatio,
-            monthDelta = null,
-            monthDeltaPct = null,
+            monthDelta = monthDelta,
+            monthDeltaPct = monthDeltaPct,
             monthLabel = YearMonth.from(input.today).toString(),
             updatedAt = items.mapNotNull { it.updatedAt }.maxOrNull(),
             investmentValue = investmentValue,

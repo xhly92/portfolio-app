@@ -24,6 +24,12 @@ data class StoredSettings(
     val selectedPortfolioId: String? = null,
     /** 上次成功导出备份的时间戳（毫秒） */
     val lastBackupAt: Long? = null,
+    /** 最近一次本机个人数据变更的时间戳（毫秒） */
+    val lastDataModifiedAt: Long? = null,
+    val appLockEnabled: Boolean = false,
+    val appLockGraceSeconds: Int = 30,
+    /** 极简记账模式：首页不展示持仓动态 / AI 入口，持仓详情不展示资讯洞察，底栏去掉 AI */
+    val minimalMode: Boolean = false,
 )
 
 @Singleton
@@ -35,8 +41,15 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val SELECTED_PORTFOLIO_ID = stringPreferencesKey("selected_portfolio_id")
         val LAST_BACKUP_AT = longPreferencesKey("last_backup_at")
+        val LAST_DATA_MODIFIED_AT = longPreferencesKey("last_data_modified_at")
+        val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+        val APP_LOCK_GRACE_SECONDS = androidx.datastore.preferences.core.intPreferencesKey("app_lock_grace_seconds")
+        /** 极简记账模式开关 */
+        val MINIMAL_MODE = booleanPreferencesKey("minimal_mode")
     /** 最后一次已知的 USD/CNY：离线时本地库要按它把美元资产折成人民币 */
     val LAST_FX = stringPreferencesKey("last_fx_usd_cny")
+    /** 最后一次已知的 HKD/CNY：港股按它折算（缺这条时港股不参与跨币种换算） */
+    val LAST_FX_HKD = stringPreferencesKey("last_fx_hkd_cny")
     /** 上次成功取到汇率的时间戳（毫秒）：汇率每天只刷一次，靠它判断今天是否已经刷过 */
     val LAST_FX_AT = longPreferencesKey("last_fx_at")
     /** 本机是否已经是个人数据的唯一事实源（一旦写过/导入过本地数据就置 true，之后不再从服务端拉个人数据） */
@@ -50,6 +63,10 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
             themeMode = p[Keys.THEME_MODE] ?: "system",
             selectedPortfolioId = p[Keys.SELECTED_PORTFOLIO_ID]?.ifBlank { null },
             lastBackupAt = p[Keys.LAST_BACKUP_AT],
+            lastDataModifiedAt = p[Keys.LAST_DATA_MODIFIED_AT],
+            appLockEnabled = p[Keys.APP_LOCK_ENABLED] ?: false,
+            appLockGraceSeconds = p[Keys.APP_LOCK_GRACE_SECONDS] ?: 30,
+            minimalMode = p[Keys.MINIMAL_MODE] ?: false,
         )
     }
 
@@ -69,7 +86,29 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         context.dataStore.edit { it[Keys.LAST_BACKUP_AT] = value }
     }
 
+    suspend fun lastBackupAt(): Long? = context.dataStore.data.map { it[Keys.LAST_BACKUP_AT] }.first()
+
+    suspend fun setLastDataModifiedAt(value: Long = System.currentTimeMillis()) {
+        context.dataStore.edit { it[Keys.LAST_DATA_MODIFIED_AT] = value }
+    }
+
+    suspend fun lastDataModifiedAt(): Long? = context.dataStore.data.map { it[Keys.LAST_DATA_MODIFIED_AT] }.first()
+
+    suspend fun setAppLockEnabled(value: Boolean) {
+        context.dataStore.edit { it[Keys.APP_LOCK_ENABLED] = value }
+    }
+
+    suspend fun setAppLockGraceSeconds(seconds: Int) {
+        context.dataStore.edit { it[Keys.APP_LOCK_GRACE_SECONDS] = seconds }
+    }
+
+    suspend fun setMinimalMode(value: Boolean) {
+        context.dataStore.edit { it[Keys.MINIMAL_MODE] = value }
+    }
+
     suspend fun lastFxUsdCny(): String? = context.dataStore.data.map { it[Keys.LAST_FX] }.first()
+
+    suspend fun lastFxHkdCny(): String? = context.dataStore.data.map { it[Keys.LAST_FX_HKD] }.first()
 
     /** 上次成功取到汇率的时间（毫秒）；0 表示从未取过 */
     suspend fun lastFxAtMillis(): Long = context.dataStore.data.map { it[Keys.LAST_FX_AT] ?: 0L }.first()
@@ -80,6 +119,11 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
             it[Keys.LAST_FX] = value
             it[Keys.LAST_FX_AT] = fetchedAt
         }
+    }
+
+    /** 记下 HKD/CNY（只写值，不碰时间戳：刷新节流看的是 USD/CNY 那次） */
+    suspend fun setLastFxHkd(value: String) {
+        context.dataStore.edit { it[Keys.LAST_FX_HKD] = value }
     }
 
     /** 本机个人数据是否是唯一事实源：只从「不是」翻成「是」，不再回退 */

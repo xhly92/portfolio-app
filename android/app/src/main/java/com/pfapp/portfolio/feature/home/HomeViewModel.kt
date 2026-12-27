@@ -6,6 +6,7 @@ import com.pfapp.portfolio.core.event.DataChangeBus
 import com.pfapp.portfolio.core.network.AppError
 import com.pfapp.portfolio.core.network.userMessage
 import com.pfapp.portfolio.core.settings.SettingsRepository
+import com.pfapp.portfolio.data.local.portfolio.LocalCalc
 import com.pfapp.portfolio.domain.model.Allocation
 import com.pfapp.portfolio.domain.model.AppSettings
 import com.pfapp.portfolio.domain.model.FeedItem
@@ -55,6 +56,10 @@ data class HomeUiState(
     val feedLoadedAt: Long = 0L,
     // 已实现盈亏乐观更新覆盖值（展示币种）；保存成功后用服务端最新数据替换并清空
     val realizedPnlOverride: BigDecimal? = null,
+    /** 选中「全部组合」聚合视角（只在本次进程内有效，不落盘，避免删组合后残留指向虚拟 id） */
+    val allSelected: Boolean = false,
+    /** 极简记账模式：隐藏持仓动态 / AI 入口，只留账本 */
+    val minimalMode: Boolean = false,
 ) {
     val hasContent: Boolean get() = overview != null || summary != null
     val holdings: List<HoldingBasic> get() = overview?.holdings ?: summary?.holdings ?: emptyList()
@@ -64,12 +69,23 @@ data class HomeUiState(
     val totalPnlPct: BigDecimal get() = overview?.totalPnlPct ?: summary?.totalPnlPct ?: BigDecimal.ZERO
     val realizedPnl: BigDecimal get() = realizedPnlOverride ?: overview?.realizedPnl ?: summary?.realizedPnl ?: BigDecimal.ZERO
     val fx: Fx? get() = overview?.fx ?: summary?.fx
-    val selectedName: String? get() = summary?.portfolio?.name
+    val selectedName: String? get() =
+        if (allSelected) LocalCalc.ALL_PORTFOLIO_NAME else summary?.portfolio?.name
+
+    /** 组合切换条里至少要两个组合，才值得给「全部组合」入口 */
+    val canShowAll: Boolean get() = portfolios.size > 1
+
     /**
-     * 首页只管理单个组合（没有「全部资产」聚合视图）：
+     * 首页只管一个视角：选中「全部组合」时是跨组合聚合（只读），否则是单个组合；
      * 设置里没选过（首次安装 / 选中组合被删）时，落到列表里第一个组合。
      */
-    val effectivePortfolioId: String? get() = selectedPortfolioId ?: portfolios.firstOrNull()?.id
+    val effectivePortfolioId: String? get() = when {
+        allSelected && portfolios.isNotEmpty() -> LocalCalc.ALL_PORTFOLIO_ID
+        else -> selectedPortfolioId ?: portfolios.firstOrNull()?.id
+    }
+
+    /** 动态流的作用域：全部组合传 null（服务端按「全部」聚合），否则按组合 id */
+    val feedScopeId: String? get() = if (allSelected) null else effectivePortfolioId
 }
 
 @HiltViewModel
@@ -118,7 +134,6 @@ class HomeViewModel @Inject constructor(
     private suspend fun primeFromLocalCache() {
         // 等 DataStore 首帧读完，拿到用户上次选中的组合与展示币种
         val s = runCatching { settingsRepository.settings.first { it.loaded } }.getOrNull() ?: return
-        if (!s.configured) return
         val cachedChips = runCatching { portfolioRepository.portfolios(s.currency) }.getOrNull()
         val pid = s.selectedPortfolioId ?: cachedChips?.firstOrNull()?.id ?: return
         val cachedSummary = runCatching { portfolioRepository.cachedSummary(pid, s.currency) }.getOrNull()
@@ -153,24 +168,22 @@ class HomeViewModel @Inject constructor(
             prev.currency != s.currency ||
             prev.hasToken != s.hasToken ||
             prev.selectedPortfolioId != s.selectedPortfolioId
+        val minimalTurnedOn = !prev.minimalMode && s.minimalMode
         _uiState.update {
             it.copy(
-                unconfigured = !s.configured,
+                // 本地化之后首页只读本机库：没配服务器也照样出数字，所以这里恒为 false
+                // （服务端只在「持仓动态」这种非核心模块里用到，那里单独判断）
+                unconfigured = false,
                 displayCurrency = s.currency,
                 selectedPortfolioId = s.selectedPortfolioId,
+                minimalMode = s.minimalMode,
                 realizedPnlOverride = if (prev.selectedPortfolioId != s.selectedPortfolioId) null else it.realizedPnlOverride,
             )
         }
-        if (!s.configured) {
-            loadJob?.cancel()
+        if (minimalTurnedOn) {
+            // 极简模式：连动态流一起停掉，不再为非核心模块打网络
             feedJob?.cancel()
-            _uiState.update {
-                it.copy(
-                    initialized = true, loading = false, overview = null, summary = null, errorMessage = null,
-                    feedItems = emptyList(), feedLoading = false, feedError = null, feedLoadedAt = 0L,
-                )
-            }
-            return
+            _uiState.update { it.copy(feedItems = emptyList(), feedLoading = false, feedError = null, feedLoadedAt = 0L) }
         }
         if (relevantChanged) {
             // 切换组合 / 切换展示币种：旧动态流不再适用，清空后随主数据拉取自动重拉
@@ -203,14 +216,16 @@ class HomeViewModel @Inject constructor(
             if (showLoading) _uiState.update { it.copy(loading = true, errorMessage = null) }
             val currency = s.displayCurrency
             try {
-                // 首页只按「单个组合」取数：先拿组合 chips，再取「选中组合 ?: 第一个组合」的汇总
+                // 首页只按「单个视角」取数：先拿组合 chips，再取「选中组合 ?: 全部组合 / 第一个组合」的汇总
                 val chips = resolveChips(currency) ?: _uiState.value.portfolios
-                val targetId = s.selectedPortfolioId ?: chips.firstOrNull()?.id
+                // 只剩一个组合时「全部组合」没有意义，自动回落到单组合视角
+                if (chips.size <= 1 && _uiState.value.allSelected) _uiState.update { it.copy(allSelected = false) }
+                val targetId = s.effectivePortfolioId ?: chips.firstOrNull()?.id
                 if (targetId == null) {
                     // 一个组合都还没有：交给页面显示「新建组合」引导
                     _uiState.update {
                         it.copy(
-                            initialized = true, loading = false, unconfigured = false, errorMessage = null,
+                            initialized = true, loading = false, errorMessage = null,
                             syncInterrupted = false, marketOpen = false,
                             overview = null, summary = null, portfolios = emptyList(),
                         )
@@ -221,7 +236,7 @@ class HomeViewModel @Inject constructor(
                 pollFailures = 0
                 _uiState.update {
                     it.copy(
-                        initialized = true, loading = false, unconfigured = false, errorMessage = null,
+                        initialized = true, loading = false, errorMessage = null,
                         syncInterrupted = false,
                         overview = null, summary = res.data, portfolios = chips,
                         fromCache = res.fromCache, cacheSavedAt = res.savedAt, marketOpen = res.data.marketOpen,
@@ -245,7 +260,7 @@ class HomeViewModel @Inject constructor(
     /** 页面重新可见时调用（从详情页返回、切回 Tab）：静默拉一次最新数据 */
     fun onScreenShown() {
         val s = _uiState.value
-        if (s.initialized && !s.unconfigured && !s.loading && !s.refreshing) {
+        if (s.initialized && !s.loading && !s.refreshing) {
             load(showLoading = false, silent = true)
             // 5 分钟节流：回首页时若动态流还很新就不再请求
             loadFeed(force = false)
@@ -258,8 +273,22 @@ class HomeViewModel @Inject constructor(
      */
     fun loadFeed(force: Boolean) {
         val s = _uiState.value
-        if (s.unconfigured || !s.initialized) return
-        val pid = s.effectivePortfolioId ?: return
+        if (!s.initialized) return
+        // 极简记账模式：首页不展示动态，也完全不请求（省流量、省电、少一堆与记账无关的接口）
+        if (s.minimalMode) {
+            if (s.feedItems.isNotEmpty() || s.feedLoading || s.feedError != null) {
+                _uiState.update { it.copy(feedItems = emptyList(), feedLoading = false, feedError = null) }
+            }
+            return
+        }
+        // 持仓动态是**唯一**还需要服务端的模块（无状态接口去抓新闻 / 社区 / 评级）：
+        // 没配服务器时静默跳过，本机缓存照旧展示，不弹错误、不摆重试区。
+        if (!lastSettings.configured) {
+            _uiState.update { it.copy(feedLoading = false, feedError = null) }
+            return
+        }
+        // 「全部组合」用 null 作用域（服务端按全部持仓聚合）；单组合用自己的 id
+        val pid = s.feedScopeId ?: return
         if (s.summary == null && !force) return
         if (force) {
             feedJob?.cancel()
@@ -314,9 +343,17 @@ class HomeViewModel @Inject constructor(
     }
 
     fun selectPortfolio(id: String) {
-        if (id == _uiState.value.selectedPortfolioId) return
-        _uiState.update { it.copy(realizedPnlOverride = null) }
-        viewModelScope.launch { settingsRepository.setSelectedPortfolioId(id) }
+        val s = _uiState.value
+        val all = id == LocalCalc.ALL_PORTFOLIO_ID
+        if (all && s.allSelected) return
+        if (!all && !s.allSelected && id == s.selectedPortfolioId) return
+        _uiState.update { it.copy(realizedPnlOverride = null, allSelected = all) }
+        // 「全部组合」是虚拟聚合视角，不写进设置（删组合后不会残留指向不存在的 id）
+        if (!all) viewModelScope.launch { settingsRepository.setSelectedPortfolioId(id) }
+        // 立即按新视角重拉（保留秒开的内容，不整页转圈）
+        feedJob?.cancel()
+        _uiState.update { it.copy(feedItems = emptyList(), feedLoading = false, feedError = null, feedLoadedAt = 0L) }
+        load(showLoading = false, silent = true)
     }
 
     /**
@@ -325,11 +362,16 @@ class HomeViewModel @Inject constructor(
      */
     fun saveRealizedPnl(displayValue: BigDecimal) {
         val s = _uiState.value
+        if (s.allSelected) {
+            _messages.trySend("「全部组合」是各组合的合计，请切到具体组合里改已实现盈亏")
+            return
+        }
         val pid = s.effectivePortfolioId ?: return
         val summary = s.summary ?: return
         val display = s.displayCurrency
         val base = summary.portfolio.baseCurrency
-        val fx = s.fx?.usdCny ?: BigDecimal.ONE
+        // 没有汇率时按 1:1（宁可不换算，也不能乘 0 把金额抹平）
+        val fx = s.fx?.usdCny?.takeIf { it.signum() > 0 } ?: BigDecimal.ONE
         val baseValue = when {
             display == base -> displayValue
             display == "USD" && base == "CNY" -> displayValue * fx
@@ -395,7 +437,7 @@ class HomeViewModel @Inject constructor(
 
     fun refresh() {
         val s = _uiState.value
-        if (s.refreshing || s.loading || s.unconfigured) return
+        if (s.refreshing || s.loading) return
         val pid = s.effectivePortfolioId
         if (pid == null) {
             _messages.trySend("还没有组合，先新建一个组合")
@@ -427,7 +469,7 @@ class HomeViewModel @Inject constructor(
     /** 前台轮询触发：仅盘中、有内容、空闲时静默拉取一次（只调 GET，不调 refresh） */
     fun pollOnce() {
         val s = _uiState.value
-        if (s.unconfigured || s.loading || s.refreshing || !s.marketOpen || s.errorMessage != null) return
+        if (s.loading || s.refreshing || !s.marketOpen || s.errorMessage != null) return
         load(showLoading = false, silent = true)
     }
 

@@ -21,7 +21,7 @@ import javax.inject.Singleton
  *
  * 数据源（与后端 `providers/tencent.py` 同一套，方便和旧数据对齐）：
  * - 股票：`https://qt.gtimg.cn/q=usNVDA,sh600519,hk00700`（GBK，一次请求可批量）
- * - 汇率：`https://qt.gtimg.cn/q=whUSDCNY`，失败再退到 `https://api.frankfurter.dev/v1/latest`
+ * - 汇率：`https://qt.gtimg.cn/q=whUSDCNY` / `whHKDCNY`，失败再退到 `https://api.frankfurter.dev/v1/latest`
  *
  * 解析口径（腾讯）：
  * - A 股：`[1]` 名称、`[3]` 现价、`[4]` 昨收、`[30]` 时间 `yyyyMMddHHmmss`（北京时间）
@@ -66,11 +66,27 @@ class DirectQuoteClient @Inject constructor(
 
     /** USD/CNY：先腾讯外汇，失败再用 Frankfurter（ECB 参考价，兜底用）。 */
     suspend fun usdCny(): BigDecimal? = withContext(Dispatchers.IO) {
-        runCatching {
-            val text = getText(QUOTE_URL + "whUSDCNY")
-            parseFx(text)
-        }.getOrNull()?.takeIf { it.signum() > 0 } ?: runCatching { frankfurterFx() }.getOrNull()
+        tencentFx("USDCNY") ?: runCatching { frankfurterFx("USD") }.getOrNull()
     }
+
+    /** HKD/CNY：同样先腾讯外汇，失败再用 Frankfurter；港股要折成 CNY/USD 时全靠这条。 */
+    suspend fun hkdCny(): BigDecimal? = withContext(Dispatchers.IO) {
+        tencentFx("HKDCNY") ?: runCatching { frankfurterFx("HKD") }.getOrNull()
+    }
+
+    /**
+     * 一次取齐换算要用的汇率组。两条各自独立取，哪条失败就留空（该币种退回原值，不猜）。
+     */
+    suspend fun fxRates(): FxRates = withContext(Dispatchers.IO) {
+        FxRates(
+            usdCny = usdCny() ?: BigDecimal.ZERO,
+            hkdCny = hkdCny() ?: BigDecimal.ZERO,
+        )
+    }
+
+    private fun tencentFx(pair: String): BigDecimal? = runCatching {
+        parseFx(getText(QUOTE_URL + "wh$pair"))
+    }.getOrNull()?.takeIf { it.signum() > 0 }
 
     // ---------------- 内部实现 ----------------
 
@@ -129,8 +145,11 @@ class DirectQuoteClient @Inject constructor(
         return value.split("~").getOrNull(3)?.toBigDecimalOrNull()
     }
 
-    private fun frankfurterFx(): BigDecimal? {
-        val request = Request.Builder().url(FRANKFURTER_URL).header("User-Agent", USER_AGENT).build()
+    private fun frankfurterFx(base: String): BigDecimal? {
+        val request = Request.Builder()
+            .url(FRANKFURTER_URL_TEMPLATE.format(base))
+            .header("User-Agent", USER_AGENT)
+            .build()
         http.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) return null
             val body = resp.body?.string() ?: return null
@@ -175,7 +194,8 @@ class DirectQuoteClient @Inject constructor(
 
     private companion object {
         const val QUOTE_URL = "https://qt.gtimg.cn/q="
-        const val FRANKFURTER_URL = "https://api.frankfurter.dev/v1/latest?base=USD&symbols=CNY"
+        /** 兜底汇率：%s 填基准币种（USD / HKD），目标币固定 CNY */
+        const val FRANKFURTER_URL_TEMPLATE = "https://api.frankfurter.dev/v1/latest?base=%s&symbols=CNY"
         const val MAX_PER_REQUEST = 50
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) PFApp/1.34"
         val CN_PREFIX = Regex("^(XD|XR|DR)")

@@ -4,10 +4,14 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 
+/**
+ * 汇率展示模型。[usdCny] 是对外展示的 USD/CNY；[hkdCny] 只给港股折算用（服务端不下发，恒为本机直连值）。
+ */
 data class Fx(
     val usdCny: BigDecimal,
     val date: String,
     val source: String,
+    val hkdCny: BigDecimal = BigDecimal.ZERO,
 )
 
 data class MarketStatus(
@@ -211,6 +215,14 @@ data class AppSettings(
     val selectedPortfolioId: String? = null,
     /** 上次成功导出备份的时间（毫秒）；null = 从未备份 */
     val lastBackupAt: Long? = null,
+    /** 最近一次本机个人数据变更的时间（毫秒）；null = 尚未记录 */
+    val lastDataModifiedAt: Long? = null,
+    /** 是否开启应用锁（指纹 / 面容 / 系统锁屏凭证） */
+    val appLockEnabled: Boolean = false,
+    /** 退到后台多久后自动上锁（秒）：0=立即，30=30秒，300=5分钟 */
+    val appLockGraceSeconds: Int = 30,
+    /** 极简记账模式：首页不展示持仓动态 / AI 入口，持仓详情不展示资讯洞察，底栏去掉 AI */
+    val minimalMode: Boolean = false,
 ) {
     val configured: Boolean get() = baseUrl.isNotBlank() && hasToken
 }

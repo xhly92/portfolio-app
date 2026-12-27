@@ -5,13 +5,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pfapp.portfolio.core.event.DataChangeBus
 import com.pfapp.portfolio.core.format.MoneyFormatter
+import com.pfapp.portfolio.core.lock.AppLockManager
 import com.pfapp.portfolio.core.network.AppError
 import com.pfapp.portfolio.core.network.userMessage
 import com.pfapp.portfolio.core.settings.SettingsRepository
+import com.pfapp.portfolio.data.backup.AutoBackupConfig
+import com.pfapp.portfolio.data.backup.AutoBackupConfigStore
+import com.pfapp.portfolio.data.backup.AutoBackupManager
 import com.pfapp.portfolio.data.backup.BackupException
 import com.pfapp.portfolio.data.backup.BackupPreview
+import com.pfapp.portfolio.data.backup.BackupReminderPolicy
 import com.pfapp.portfolio.data.backup.BackupRepository
 import com.pfapp.portfolio.data.backup.ImportMode
+import com.pfapp.portfolio.data.backup.RemoteBackupFile
+import com.pfapp.portfolio.data.backup.WebDavClient
 import com.pfapp.portfolio.data.local.portfolio.LocalDataCounts
 import com.pfapp.portfolio.domain.model.AppSettings
 import com.pfapp.portfolio.domain.repository.MarketRepository
@@ -37,6 +44,9 @@ data class SettingsUiState(
     val currency: String = "USD",
     val redUpGreenDown: Boolean = true,
     val themeMode: String = "system",
+    val appLockEnabled: Boolean = false,
+    val appLockGraceSeconds: Int = 30,
+    val minimalMode: Boolean = false,
     val testing: Boolean = false,
     val testOk: Boolean? = null,
     val testMessage: String? = null,
@@ -46,6 +56,8 @@ data class SettingsUiState(
     // ---------- 数据与备份 ----------
     val localCounts: LocalDataCounts = LocalDataCounts(),
     val lastBackupAt: Long? = null,
+    val lastDataModifiedAt: Long? = null,
+    val backupReminder: BackupReminderPolicy.Status = BackupReminderPolicy.Status(false),
     val backupBusy: Boolean = false,
     val showExportDialog: Boolean = false,
     /** 导入：加密文件需要先输密码 */
@@ -53,6 +65,14 @@ data class SettingsUiState(
     val importPasswordError: String? = null,
     /** 导入预检结果（确认覆盖/合并前展示） */
     val importPreview: BackupPreview? = null,
+    // ---------- 自动备份 / WebDAV ----------
+    val autoBackup: AutoBackupConfig = AutoBackupConfig(),
+    val autoBackupBusy: Boolean = false,
+    val webDavTesting: Boolean = false,
+    val webDavTestOk: Boolean? = null,
+    val webDavTestMessage: String? = null,
+    val webDavFiles: List<RemoteBackupFile>? = null,
+    val webDavListBusy: Boolean = false,
 )
 
 @HiltViewModel
@@ -61,6 +81,10 @@ class SettingsViewModel @Inject constructor(
     private val portfolioRepository: PortfolioRepository,
     private val marketRepository: MarketRepository,
     private val backupRepository: BackupRepository,
+    private val autoBackupConfigStore: AutoBackupConfigStore,
+    private val autoBackupManager: AutoBackupManager,
+    private val webDavClient: WebDavClient,
+    private val appLockManager: AppLockManager,
     private val dataChangeBus: DataChangeBus,
 ) : ViewModel() {
 
@@ -75,13 +99,30 @@ class SettingsViewModel @Inject constructor(
 
     private var pendingExportPassword: String? = null
     private var pendingImportUri: Uri? = null
+    private var pendingWebDavFile: String? = null
 
     init {
         viewModelScope.launch {
             settingsRepository.settings.collect { s -> onSettings(s) }
         }
+        viewModelScope.launch {
+            autoBackupConfigStore.config.collect { cfg ->
+                _uiState.update { it.copy(autoBackup = cfg) }
+            }
+        }
         refreshLocalCounts()
     }
+
+    private fun computeReminder(
+        counts: LocalDataCounts,
+        lastBackupAt: Long?,
+        lastModifiedAt: Long?,
+    ): BackupReminderPolicy.Status = BackupReminderPolicy.evaluate(
+        hasData = !counts.isEmpty,
+        lastBackupAt = lastBackupAt,
+        lastDataModifiedAt = lastModifiedAt,
+        nowMs = System.currentTimeMillis(),
+    )
 
     private fun onSettings(s: AppSettings) {
         if (!s.loaded) return
@@ -93,7 +134,12 @@ class SettingsViewModel @Inject constructor(
                 currency = s.currency,
                 redUpGreenDown = s.redUpGreenDown,
                 themeMode = s.themeMode,
+                appLockEnabled = s.appLockEnabled,
+                appLockGraceSeconds = s.appLockGraceSeconds,
+                minimalMode = s.minimalMode,
                 lastBackupAt = s.lastBackupAt,
+                lastDataModifiedAt = s.lastDataModifiedAt,
+                backupReminder = computeReminder(st.localCounts, s.lastBackupAt, s.lastDataModifiedAt),
             )
         }
     }
@@ -108,6 +154,46 @@ class SettingsViewModel @Inject constructor(
 
     fun onThemeModeChange(v: String) {
         viewModelScope.launch { settingsRepository.setThemeMode(v) }
+    }
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            if (enabled) appLockManager.markUnlocked()
+            settingsRepository.setAppLockEnabled(enabled)
+            _messages.trySend(if (enabled) "已开启应用锁" else "已关闭应用锁")
+        }
+    }
+
+    fun onAppLockGraceChange(seconds: Int) {
+        viewModelScope.launch { settingsRepository.setAppLockGraceSeconds(seconds) }
+    }
+
+    /** 极简记账模式：只留账本（隐藏动态资讯 / AI 入口），随时可关 */
+    fun setMinimalMode(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setMinimalMode(enabled)
+            _messages.trySend(if (enabled) "已开启极简记账模式" else "已关闭极简记账模式")
+        }
+    }
+
+    /** 供 UI 在开启应用锁前验证系统生物识别/锁屏密码可用性并拉起验证 */
+    fun canUseAppLock(): Boolean = appLockManager.canAuthenticate()
+
+    fun promptAppLockVerification(
+        activity: androidx.fragment.app.FragmentActivity,
+        enabling: Boolean,
+    ) {
+        appLockManager.prompt(
+            activity = activity,
+            title = if (enabling) "开启应用锁" else "关闭应用锁",
+            subtitle = "请先验证指纹、面容或系统锁屏密码",
+            onSuccess = { setAppLockEnabled(enabling) },
+            onError = { msg -> _messages.trySend(msg) },
+        )
+    }
+
+    fun showMessage(msg: String) {
+        _messages.trySend(msg)
     }
 
     /** 连接配置已内置在安装包里，这里只做一次健康自检（无需用户填写任何东西） */
@@ -178,7 +264,12 @@ class SettingsViewModel @Inject constructor(
     fun refreshLocalCounts() {
         viewModelScope.launch {
             val counts = runCatching { backupRepository.localCounts() }.getOrNull() ?: return@launch
-            _uiState.update { it.copy(localCounts = counts) }
+            _uiState.update {
+                it.copy(
+                    localCounts = counts,
+                    backupReminder = computeReminder(counts, it.lastBackupAt, it.lastDataModifiedAt),
+                )
+            }
         }
     }
 
@@ -234,6 +325,7 @@ class SettingsViewModel @Inject constructor(
     /** 选择备份文件后进入预检（加密文件会先要求输密码） */
     fun onImportUri(uri: Uri?) {
         if (uri == null) return
+        pendingWebDavFile = null
         pendingImportUri = uri
         viewModelScope.launch {
             _uiState.update { it.copy(backupBusy = true) }
@@ -257,7 +349,9 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun submitImportPassword(password: String) {
-        val uri = pendingImportUri ?: return
+        val uri = pendingImportUri
+        val webDavFile = pendingWebDavFile
+        if (uri == null && webDavFile == null) return
         if (password.isBlank()) {
             _uiState.update { it.copy(importPasswordError = "请输入导出时设置的密码") }
             return
@@ -265,7 +359,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(backupBusy = true, importPasswordError = null) }
             try {
-                val preview = backupRepository.readFromUri(uri, password)
+                val preview = if (webDavFile != null) {
+                    autoBackupManager.downloadWebDavPreview(webDavFile, password)
+                } else {
+                    backupRepository.readFromUri(uri!!, password)
+                }
                 _uiState.update { it.copy(backupBusy = false, importPreview = preview, importNeedsPassword = false) }
             } catch (e: BackupException) {
                 _uiState.update {
@@ -283,6 +381,145 @@ class SettingsViewModel @Inject constructor(
     fun dismissImportPassword() {
         _uiState.update { it.copy(importNeedsPassword = false, importPasswordError = null) }
         pendingImportUri = null
+        pendingWebDavFile = null
+    }
+
+    // ------------------------------------------------------------------ 自动备份 / WebDAV
+
+    fun setAutoBackupEnabled(enabled: Boolean) {
+        val ok = autoBackupConfigStore.update { it.copy(enabled = enabled) }
+        if (!ok) _messages.trySend("当前设备安全存储不可用，无法保存自动备份配置")
+    }
+
+    fun onAutoBackupFolderPicked(uri: Uri?) {
+        if (uri == null) return
+        runCatching { autoBackupManager.saveSafFolder(uri) }
+            .onSuccess { label -> _messages.trySend("已设置自动备份目录：$label") }
+            .onFailure { _messages.trySend("目录授权失败：${it.message ?: "请换一个文件夹重试"}") }
+    }
+
+    fun clearAutoBackupFolder() {
+        autoBackupManager.clearSafFolder()
+        _messages.trySend("已清除本机自动备份目录")
+    }
+
+    fun saveAutoBackupConfig(
+        encryptionPassword: String,
+        webDavUrl: String,
+        webDavUsername: String,
+        webDavPassword: String,
+        webDavRemoteDir: String,
+    ) {
+        val trimmedUrl = webDavUrl.trim()
+        if (trimmedUrl.isNotEmpty() && WebDavClient.normalizeBaseUrl(trimmedUrl) == null) {
+            _messages.trySend("WebDAV 地址需以 http:// 或 https:// 开头")
+            return
+        }
+        val ok = autoBackupConfigStore.update {
+            it.copy(
+                encryptionPassword = encryptionPassword,
+                webDavUrl = trimmedUrl,
+                webDavUsername = webDavUsername.trim(),
+                webDavPassword = webDavPassword,
+                webDavRemoteDir = webDavRemoteDir.trim().ifBlank { AutoBackupConfig.DEFAULT_WEBDAV_DIR },
+            )
+        }
+        if (!ok) {
+            _messages.trySend("当前设备安全存储不可用，无法保存凭证")
+        } else {
+            val warn = if (trimmedUrl.startsWith("http://", ignoreCase = true)) "（提示：明文 HTTP，建议改用 HTTPS）" else ""
+            _messages.trySend("自动备份配置已加密保存$warn")
+        }
+    }
+
+    fun testWebDav(url: String, username: String, password: String, remoteDir: String) {
+        if (_uiState.value.webDavTesting) return
+        val probe = AutoBackupConfig(
+            webDavUrl = url.trim(),
+            webDavUsername = username.trim(),
+            webDavPassword = password,
+            webDavRemoteDir = remoteDir.trim().ifBlank { AutoBackupConfig.DEFAULT_WEBDAV_DIR },
+        )
+        if (!probe.hasWebDavTarget) {
+            _uiState.update { it.copy(webDavTestOk = false, webDavTestMessage = "请填写完整的 WebDAV 地址、用户名和应用密码") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(webDavTesting = true, webDavTestOk = null, webDavTestMessage = null) }
+            try {
+                val msg = webDavClient.testConnection(probe)
+                _uiState.update { it.copy(webDavTesting = false, webDavTestOk = true, webDavTestMessage = msg) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        webDavTesting = false,
+                        webDavTestOk = false,
+                        webDavTestMessage = e.message ?: "连接失败",
+                    )
+                }
+            }
+        }
+    }
+
+    fun runAutoBackupNow() {
+        if (_uiState.value.autoBackupBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(autoBackupBusy = true) }
+            val result = autoBackupManager.runAutoBackup(force = true)
+            _uiState.update { it.copy(autoBackupBusy = false) }
+            _messages.trySend(result.summary)
+            refreshLocalCounts()
+        }
+    }
+
+    fun openWebDavRestoreList() {
+        if (_uiState.value.webDavListBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(webDavListBusy = true) }
+            try {
+                val files = autoBackupManager.listWebDavBackups()
+                _uiState.update { it.copy(webDavListBusy = false, webDavFiles = files) }
+                if (files.isEmpty()) _messages.trySend("WebDAV 目录下暂无备份文件")
+            } catch (e: Exception) {
+                _uiState.update { it.copy(webDavListBusy = false) }
+                _messages.trySend(e.message ?: "获取 WebDAV 列表失败")
+            }
+        }
+    }
+
+    fun dismissWebDavRestoreList() {
+        _uiState.update { it.copy(webDavFiles = null) }
+    }
+
+    fun selectWebDavFile(file: RemoteBackupFile) {
+        pendingImportUri = null
+        pendingWebDavFile = file.name
+        val savedPw = autoBackupConfigStore.current().encryptionPassword.ifBlank { null }
+        viewModelScope.launch {
+            _uiState.update { it.copy(backupBusy = true, webDavFiles = null) }
+            try {
+                val preview = autoBackupManager.downloadWebDavPreview(file.name, savedPw)
+                _uiState.update {
+                    it.copy(backupBusy = false, importPreview = preview, importNeedsPassword = false, importPasswordError = null)
+                }
+            } catch (e: BackupException) {
+                if (e.code == BackupException.Code.PASSWORD_REQUIRED || e.code == BackupException.Code.DECRYPT_FAILED) {
+                    _uiState.update {
+                        it.copy(
+                            backupBusy = false,
+                            importNeedsPassword = true,
+                            importPasswordError = if (savedPw != null) "已存密码解密失败，请手动输入" else null,
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(backupBusy = false) }
+                    _messages.trySend(e.message ?: "下载备份失败")
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(backupBusy = false) }
+                _messages.trySend("下载备份失败：${e.message ?: "网络异常"}")
+            }
+        }
     }
 
     fun dismissImportPreview() {

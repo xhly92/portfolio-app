@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pfapp.portfolio.core.ui.components.Banner
-import com.pfapp.portfolio.core.ui.components.EmptyState
 import com.pfapp.portfolio.core.ui.components.ErrorFull
 import com.pfapp.portfolio.core.ui.components.GlassCapsule
 import com.pfapp.portfolio.core.ui.components.GlassHeaderScaffold
@@ -85,14 +84,6 @@ fun FamilyAssetScreen(
             when {
                 !state.initialized -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
-                }
-                state.unconfigured -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    EmptyState(
-                        title = "服务未连接",
-                        subtitle = "安装包里没有内置服务配置，请重新安装应用",
-                        actionText = "去设置",
-                        onAction = onOpenSettings,
-                    )
                 }
                 else -> {
                     val listState = rememberLazyListState()

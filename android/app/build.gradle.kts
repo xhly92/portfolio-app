@@ -32,8 +32,8 @@ android {
         applicationId = "com.pfapp.portfolio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 107
-        versionName = "1.36.15"
+        versionCode = 111
+        versionName = "1.38.0"
 
         // 内置服务地址与访问凭证（打在 BuildConfig 里，运行时无需配置）
         buildConfigField(
@@ -101,6 +101,8 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.security.crypto)
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.biometric)
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

@@ -130,6 +130,7 @@ import com.pfapp.portfolio.core.ui.theme.TextSecondary
 import com.pfapp.portfolio.core.ui.theme.TextTertiary
 import com.pfapp.portfolio.core.ui.theme.UpRed
 import com.pfapp.portfolio.core.ui.theme.WarningYellow
+import com.pfapp.portfolio.data.local.portfolio.LocalCalc
 import com.pfapp.portfolio.domain.model.AiDiagnosisState
 import com.pfapp.portfolio.domain.model.FeedItem
 import com.pfapp.portfolio.domain.model.Health
@@ -155,6 +156,7 @@ fun HomeScreen(
     onOpenArticle: (url: String, title: String) -> Unit,
     onOpenAiDiagnosis: () -> Unit,
     onOpenPerformance: (portfolioId: String?) -> Unit,
+    onOpenTransactions: (portfolioId: String) -> Unit,
     dataChanged: Boolean,
     toastMessage: String?,
     onEventsConsumed: () -> Unit,
@@ -166,7 +168,10 @@ fun HomeScreen(
     // 回到首页时静默拉一次，AI 那边刚生成完的报告能立刻反映到卡片上
     val aiVm: AiDiagnosisViewModel = hiltViewModel()
     val aiState by aiVm.uiState.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { aiVm.onScreenShown() }
+    // 极简记账模式不展示 AI 入口，也就不在进页面时多拉一次诊断状态
+    LaunchedEffect(state.minimalMode) {
+        if (!state.minimalMode) aiVm.onScreenShown()
+    }
     // 每次回到前台/切回本页都静默拉一次服务端 AI 体检状态，保证首页卡片和 AI 诊断页永远是同一份数据
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -212,6 +217,11 @@ fun HomeScreen(
     val onAddClick: () -> Unit = {
         val sel = state.effectivePortfolioId
         when {
+            // 「全部组合」是聚合视角，加仓必须落到某个具体组合：只有一个就直接进，多个就让人选
+            sel == LocalCalc.ALL_PORTFOLIO_ID -> {
+                val only = state.portfolios.singleOrNull()
+                if (only != null) onOpenAddHolding(only.id) else showPicker = true
+            }
             sel != null -> onOpenAddHolding(sel)
             state.portfolios.isEmpty() -> onOpenManagePortfolios(null)
             else -> showPicker = true
@@ -229,7 +239,6 @@ fun HomeScreen(
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
                 !state.initialized -> HomeLoadingPlaceholder()
-                state.unconfigured -> UnconfiguredGuide(onOpenSettings = onOpenSettings)
                 else -> {
                     val listState = rememberLazyListState()
                     GlassScrollTracker(listState)
@@ -281,8 +290,15 @@ fun HomeScreen(
                                     onOpenArticle = onOpenArticle,
                                     onOpenAiDiagnosis = onOpenAiDiagnosis,
                                     aiCheck = aiState.state,
-                                    onOpenPerformance = { onOpenPerformance(state.effectivePortfolioId) },
+                                    // 「全部组合」的收益曲线走「所有组合按日加总」（portfolioId = null）
+                                    onOpenPerformance = {
+                                        onOpenPerformance(
+                                            state.effectivePortfolioId
+                                                ?.takeIf { it != LocalCalc.ALL_PORTFOLIO_ID },
+                                        )
+                                    },
                                     onEditRealized = { showRealizedDialog = true },
+                                    onOpenTransactions = onOpenTransactions,
                                     onRetryFeed = { vm.loadFeed(force = true) },
                                     onOpenSettings = onOpenSettings,
                                     listState = listState,
@@ -335,18 +351,6 @@ fun HomeScreen(
     }
 }
 
-@Composable
-private fun UnconfiguredGuide(onOpenSettings: () -> Unit) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        EmptyState(
-            title = "服务未连接",
-            subtitle = "安装包里没有内置服务配置，请重新安装应用",
-            actionText = "去设置",
-            onAction = onOpenSettings,
-        )
-    }
-}
-
 /**
  * 顶部栏（Obsidian Glass）：页面标题 26sp Bold + 右侧 38dp 圆形「＋」按钮。
  * 汇率不再挂在标题栏（已移到「家庭资产」页的净资产卡里，作为一行不带底色的说明文字）。
@@ -384,6 +388,7 @@ private fun HomeContent(
     aiCheck: AiDiagnosisState?,
     onOpenPerformance: () -> Unit,
     onEditRealized: () -> Unit,
+    onOpenTransactions: (portfolioId: String) -> Unit,
     onRetryFeed: () -> Unit,
     onOpenSettings: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
@@ -437,7 +442,8 @@ private fun HomeContent(
     val visibleRiskWarnings = if (feedFilter == FEED_FILTER_WARNING) healthWarnings else healthWarnings.filter { riskKey(it) !in ignoredRiskKeys }
     val showRiskBanners = visibleRiskWarnings.isNotEmpty() && (feedFilter == FEED_FILTER_ALL || feedFilter == FEED_FILTER_WARNING)
     // 已有内容后后台刷新失败/刷新中都不隐藏旧列表；只有首次加载（无内容）才显示加载/失败态
-    val showFeed = feedItems.isNotEmpty() || state.feedLoading || state.feedError != null
+    // 极简记账模式：整块「持仓动态」都不出现（也不会有请求）
+    val showFeed = !state.minimalMode && (feedItems.isNotEmpty() || state.feedLoading || state.feedError != null)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().glassContentHazeSource(),
@@ -454,12 +460,13 @@ private fun HomeContent(
                 todayPnl = state.todayPnl,
                 portfolios = state.portfolios,
                 selectedPortfolioId = state.effectivePortfolioId,
+                allSelected = state.allSelected,
                 onSelectPortfolio = onSelectPortfolio,
                 onManagePortfolios = onManagePortfolios,
                 empty = empty,
             )
         }
-        if (!empty) {
+        if (!empty && !state.minimalMode) {
             item(key = "health_entry") {
                 HealthEntryCard(aiCheck = aiCheck, onClick = onOpenAiDiagnosis)
             }
@@ -502,7 +509,9 @@ private fun HomeContent(
                     RealizedPnlSection(
                         realizedPnl = state.realizedPnl,
                         displayCurrency = state.displayCurrency,
-                        onEdit = onEditRealized,
+                        onOpenLedger = state.effectivePortfolioId
+                            ?.takeIf { it != LocalCalc.ALL_PORTFOLIO_ID }
+                            ?.let { pid -> { onOpenTransactions(pid) } },
                     )
                 }
             }
@@ -547,7 +556,9 @@ private fun HomeContent(
                     RealizedPnlSection(
                         realizedPnl = state.realizedPnl,
                         displayCurrency = state.displayCurrency,
-                        onEdit = onEditRealized,
+                        onOpenLedger = state.effectivePortfolioId
+                            ?.takeIf { it != LocalCalc.ALL_PORTFOLIO_ID }
+                            ?.let { pid -> { onOpenTransactions(pid) } },
                     )
                 }
             }
@@ -941,14 +952,22 @@ private fun SummaryHeroCard(
     todayPnl: List<TodayPnl>,
     portfolios: List<PortfolioBrief>,
     selectedPortfolioId: String?,
+    /** 是否处于「全部组合」聚合视角（标题与勾选态都按它走） */
+    allSelected: Boolean = false,
     onSelectPortfolio: (String) -> Unit,
     onManagePortfolios: () -> Unit,
     empty: Boolean,
 ) {
     val pnlColors = LocalPnlColors.current
-    val selectedName = portfolios.firstOrNull { it.id == selectedPortfolioId }?.name
-        ?: portfolios.firstOrNull()?.name
-        ?: "我的组合"
+    val selectedName = if (allSelected) {
+        LocalCalc.ALL_PORTFOLIO_NAME
+    } else {
+        portfolios.firstOrNull { it.id == selectedPortfolioId }?.name
+            ?: portfolios.firstOrNull()?.name
+            ?: "我的组合"
+    }
+    // 有两个以上组合时才给「全部组合」入口；只有一个组合时它和单组合没有区别
+    val showAllEntry = portfolios.size > 1
     val switchable = portfolios.size > 1
     var menuOpen by remember { mutableStateOf(false) }
 
@@ -991,8 +1010,37 @@ private fun SummaryHeroCard(
                     }
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (showAllEntry) {
+                        // 「全部组合」是跨组合合计视角（只读）：放第一位，与单组合同一套选中样式
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = LocalCalc.ALL_PORTFOLIO_NAME,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (allSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (allSelected) TextPrimary else TextSecondary,
+                                )
+                            },
+                            trailingIcon = if (allSelected) {
+                                {
+                                    Icon(
+                                        imageVector = GlassIcons.Check,
+                                        contentDescription = null,
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                menuOpen = false
+                                if (!allSelected) onSelectPortfolio(LocalCalc.ALL_PORTFOLIO_ID)
+                            },
+                        )
+                    }
                     portfolios.forEach { p ->
-                        val active = p.id == selectedPortfolioId
+                        val active = !allSelected && p.id == selectedPortfolioId
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -1259,7 +1307,12 @@ private fun feedEmptyText(filter: Int): String = when (filter) {
  * 口径说明收进 ⓘ 点击展开的深色玻璃 tooltip（不占默认高度）。
  */
 @Composable
-private fun RealizedPnlSection(realizedPnl: BigDecimal, displayCurrency: String, onEdit: () -> Unit) {
+private fun RealizedPnlSection(
+    realizedPnl: BigDecimal,
+    displayCurrency: String,
+    /** 「流水 ›」入口；「全部组合」聚合视角没有单一账本，传 null 就不显示入口 */
+    onOpenLedger: (() -> Unit)?,
+) {
     val pnlColors = LocalPnlColors.current
     var showTip by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
@@ -1295,17 +1348,19 @@ private fun RealizedPnlSection(realizedPnl: BigDecimal, displayCurrency: String,
                     maxLines = 1,
                     modifier = Modifier.padding(end = 4.dp),
                 )
-                Text(
-                    text = if (realizedPnl.signum() == 0) "＋ 添加" else "修改",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = PrimaryBlue,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onEdit)
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                )
+                if (onOpenLedger != null) {
+                    Text(
+                        text = "流水 ›",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PrimaryBlue,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenLedger)
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
         AnimatedVisibility(visible = showTip) {
@@ -1320,7 +1375,7 @@ private fun RealizedPnlSection(realizedPnl: BigDecimal, displayCurrency: String,
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 Text(
-                    text = "之前已卖出持仓的盈亏（$displayCurrency），可手动添加或修改；单独展示，不计入总市值与浮动盈亏。",
+                    text = "之前已卖出持仓的盈亏（$displayCurrency）；现在由「流水」自动结算（期初 + 卖出/分红/费用）。",
                     fontSize = 12.sp,
                     color = TextSecondary,
                     lineHeight = 17.sp,

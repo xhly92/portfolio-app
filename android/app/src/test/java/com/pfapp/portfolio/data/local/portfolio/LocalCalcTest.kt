@@ -1,5 +1,6 @@
 package com.pfapp.portfolio.data.local.portfolio
 
+import com.pfapp.portfolio.core.market.FxRates
 import com.pfapp.portfolio.domain.model.FamilyAssetCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -13,7 +14,7 @@ import java.time.LocalDate
  */
 class LocalCalcTest {
 
-    private val fx = BigDecimal("7.0")
+    private val fx = FxRates(usdCny = BigDecimal("7.0"))
     private val today = LocalDate.of(2026, 12, 25)
 
     private fun pf(id: String = "p-1", base: String = "USD", realized: String = "0") = CalcPortfolio(
@@ -46,16 +47,16 @@ class LocalCalcTest {
         assets = assets,
         familyItems = familyItems,
         displayCurrency = display,
-        fxUsdCny = fx,
+        fx = fx,
         today = today,
     )
 
     @Test
     fun `汇率换算只走 USD 与 CNY，且没汇率时不做猜测`() {
-        assertEquals(BigDecimal("700.0"), LocalCalc.convert(BigDecimal("100"), "USD", "CNY", fx))
+        assertEquals(0, LocalCalc.convert(BigDecimal("100"), "USD", "CNY", fx).compareTo(BigDecimal("700")))
         assertEquals(0, LocalCalc.convert(BigDecimal("700"), "CNY", "USD", fx).compareTo(BigDecimal("100")))
-        assertEquals(BigDecimal("100"), LocalCalc.convert(BigDecimal("100"), "USD", "CNY", BigDecimal.ZERO))
-        assertEquals(BigDecimal("100"), LocalCalc.convert(BigDecimal("100"), "USD", "USD", fx))
+        assertEquals(0, LocalCalc.convert(BigDecimal("100"), "USD", "CNY", FxRates.NONE).compareTo(BigDecimal("100")))
+        assertEquals(0, LocalCalc.convert(BigDecimal("100"), "USD", "USD", fx).compareTo(BigDecimal("100")))
     }
 
     @Test
@@ -180,8 +181,160 @@ class LocalCalcTest {
 
     @Test
     fun `没有任何本地数据时返回空，不会伪造组合`() {
-        val empty = LocalCalcInput(emptyList(), emptyList(), emptyList(), emptyList(), "USD", fx, today)
+        val empty = LocalCalcInput(emptyList(), emptyList(), emptyList(), emptyList(), "USD", fx, today, null)
         assertTrue(LocalCalc.briefs(empty).isEmpty())
         assertNull(LocalCalc.summary(empty, "p-1"))
+    }
+
+    @Test
+    fun `今日盈亏涨跌幅的分母是昨收市值，不是持仓成本`() {
+        // 10 股成本 100、昨收 118、现价 120：翻倍盈利后当日仍只涨 1.69%
+        val summary = LocalCalc.summary(input(display = "USD"), "p-1")!!
+        val today = summary.todayPnl.single()
+        // 昨收市值 = 10 × 118 = 1180；(120-118)*10 = 20 → 20/1180 = 1.69%
+        assertEquals(0, today.pct.compareTo(BigDecimal("1.69")))
+        // 组合昨收总市值也按昨收算，不再是「当前市值 − 今日盈亏」倒推
+        assertEquals(0, summary.prevValueDisplay.compareTo(BigDecimal("1180.00")))
+        // 单只贡献率（百分点）：20 / 1180 × 100 = 1.69
+        assertEquals(0, summary.holdings.single().todayContributionPct!!.compareTo(BigDecimal("1.69")))
+        // 若按成本 1000 当分母会得到 2.00%，这里必须不是它
+        assertTrue(today.pct < BigDecimal("2"))
+    }
+
+    @Test
+    fun `没有昨收时不给今日盈亏与贡献率，也不污染分母`() {
+        val noPrev = nvda().copy(prevClose = null)
+        val summary = LocalCalc.summary(input(assets = listOf(noPrev)), "p-1")!!
+        assertTrue(summary.todayPnl.isEmpty())
+        assertNull(summary.holdings.single().todayContributionPct)
+        assertEquals(0, summary.prevValueDisplay.compareTo(BigDecimal.ZERO))
+        // 市值 / 累计收益不受影响
+        assertEquals(0, summary.totalValue.compareTo(BigDecimal("1200.00")))
+    }
+
+    @Test
+    fun `家庭资产给出较上月的金额与环比`() {
+        val items = listOf(CalcFamilyItem("f-1", "cash", "活期", BigDecimal("10000"), "CNY"))
+        val summary = LocalCalc.familySummary(
+            input(familyItems = items, display = "CNY").copy(prevMonthNetWorthCny = BigDecimal("10800")),
+        )
+        // 净资产 = 现金 10000 + 投资 8400 = 18400；上月 10800 → +7600
+        assertEquals(0, summary.netWorth.compareTo(BigDecimal("18400.00")))
+        assertEquals(0, summary.monthDelta!!.compareTo(BigDecimal("7600.00")))
+        assertEquals(0, summary.monthDeltaPct!!.compareTo(BigDecimal("70.37")))
+        assertEquals("2026-12", summary.monthLabel)
+    }
+
+    @Test
+    fun `没有上月快照时不显示环比，不会拿 0 当基数`() {
+        val items = listOf(CalcFamilyItem("f-1", "cash", "活期", BigDecimal("100"), "CNY"))
+        val summary = LocalCalc.familySummary(input(familyItems = items, display = "CNY"))
+        assertNull(summary.monthDelta)
+        assertNull(summary.monthDeltaPct)
+        assertEquals("2026-12", summary.monthLabel)
+    }
+
+    @Test
+    fun `港股按 HKD 汇率折算，缺这条汇率时不做换算`() {
+        val hkFx = FxRates(usdCny = BigDecimal("7.0"), hkdCny = BigDecimal("0.9"))
+        val hkAsset = CalcAsset(
+            symbolKey = "HK:00700",
+            market = "HK",
+            assetType = "stock",
+            name = "腾讯控股",
+            currency = "HKD",
+            sector = "互联网",
+            lastPrice = BigDecimal("400"),
+            prevClose = BigDecimal("396"),
+            priceTs = "2026-12-24T08:00:00Z",
+        )
+        val hkInput = LocalCalcInput(
+            portfolios = listOf(pf(base = "CNY")),
+            holdings = listOf(CalcHolding("p-1", "HK:00700", BigDecimal("100"), BigDecimal("300"))),
+            assets = listOf(hkAsset),
+            displayCurrency = "CNY",
+            fx = hkFx,
+            today = today,
+        )
+        val summary = LocalCalc.summary(hkInput, "p-1")!!
+        // 100 × 400 HKD × 0.9 = 36000 CNY
+        assertEquals(0, summary.totalValue.compareTo(BigDecimal("36000.00")))
+        assertEquals("HKD", summary.holdings.single().currency)
+        // 今日：(400-396) × 100 × 0.9 = 360 CNY
+        assertEquals(0, summary.todayPnl.single().amountDisplay.compareTo(BigDecimal("360.00")))
+
+        // 没有 HKD/CNY 时原值返回（36000 HKD 不再假装等于 36000 CNY 的换算结果，而是不换算）
+        val noHkd = LocalCalc.summary(hkInput.copy(fx = FxRates(usdCny = BigDecimal("7.0"))), "p-1")!!
+        assertEquals(0, noHkd.totalValue.compareTo(BigDecimal("40000.00")))
+    }
+
+    // ---------------- 「全部组合」聚合视角（docs/17 第 2 步） ----------------
+
+    private fun twoPortfolios() = LocalCalcInput(
+        portfolios = listOf(
+            pf(id = "p-1", base = "USD", realized = "100"),
+            pf(id = "p-2", base = "CNY", realized = "500"),
+        ),
+        holdings = listOf(
+            // 同一个标的在两个组合里都持有：合并成一行，数量相加、成本加权
+            CalcHolding("p-1", "US:NVDA", BigDecimal("10"), BigDecimal("100")),
+            CalcHolding("p-2", "US:NVDA", BigDecimal("10"), BigDecimal("140")),
+            CalcHolding("p-2", "SH:600519", BigDecimal("5"), BigDecimal("1000")),
+        ),
+        assets = listOf(
+            nvda(),
+            CalcAsset(
+                symbolKey = "SH:600519",
+                market = "CN",
+                assetType = "stock",
+                name = "贵州茅台",
+                currency = "CNY",
+                sector = "白酒",
+                lastPrice = BigDecimal("2000"),
+                prevClose = BigDecimal("1900"),
+                priceTs = "2026-12-24T07:00:00Z",
+            ),
+        ),
+        displayCurrency = "USD",
+        fx = fx,
+        today = today,
+    )
+
+    @Test
+    fun `全部组合把重复持仓合并成一行，成本按数量加权`() {
+        val all = LocalCalc.summary(twoPortfolios(), LocalCalc.ALL_PORTFOLIO_ID)!!
+        assertEquals(LocalCalc.ALL_PORTFOLIO_ID, all.portfolio.id)
+        assertEquals("全部组合", all.portfolio.name)
+        assertEquals(2, all.holdings.size)
+
+        val nvdaRow = all.holdings.first { it.symbolKey == "US:NVDA" }
+        assertEquals(0, nvdaRow.quantity.compareTo(BigDecimal("20")))
+        // (10×100 + 10×140) / 20 = 120
+        assertEquals(0, nvdaRow.avgCost.compareTo(BigDecimal("120")))
+        assertEquals(0, nvdaRow.marketValueDisplay.compareTo(BigDecimal("2400.00")))
+        // 聚合行不属于任何单个组合：点进去只能看标的详情，不能改持仓
+        assertNull(nvdaRow.id)
+    }
+
+    @Test
+    fun `全部组合的合计等于各组合合计之和，已实现按汇率折算后相加`() {
+        val input = twoPortfolios()
+        val all = LocalCalc.summary(input, LocalCalc.ALL_PORTFOLIO_ID)!!
+        val sumOfParts = input.portfolios.map { LocalCalc.summary(input, it.id)!! }
+        val expectedValue = sumOfParts.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalValue) }
+        val expectedCost = sumOfParts.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalCost) }
+        assertEquals(0, all.totalValue.compareTo(expectedValue))
+        assertEquals(0, all.totalCost.compareTo(expectedCost))
+        // 100 USD + 500 CNY / 7 = 171.43 USD
+        assertEquals(0, all.realizedPnl.compareTo(BigDecimal("171.43")))
+        // 权重是一份，加起来 100%
+        val weightSum = all.holdings.fold(BigDecimal.ZERO) { acc, h -> acc.add(h.weight) }
+        assertTrue(weightSum.subtract(BigDecimal("100")).abs() < BigDecimal("0.05"))
+    }
+
+    @Test
+    fun `一个组合都没有时全部组合返回 null`() {
+        assertNull(LocalCalc.summary(twoPortfolios().copy(portfolios = emptyList()), LocalCalc.ALL_PORTFOLIO_ID))
+        assertNull(LocalCalc.summaryAll(twoPortfolios().copy(portfolios = emptyList())))
     }
 }

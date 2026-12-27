@@ -128,6 +128,66 @@ data class LocalFamilyNetWorthDailyEntity(
     val updatedAt: String? = null,
 )
 
+/** 交易流水（记账权威）：买入 / 卖出 / 分红 / 费用，结算结果物化回持仓与组合已实现盈亏。 */
+@Entity(
+    tableName = "local_transactions",
+    foreignKeys = [
+        ForeignKey(
+            entity = LocalPortfolioEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["portfolioId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["portfolioId"])],
+)
+data class LocalTransactionEntity(
+    @PrimaryKey val id: String,
+    val portfolioId: String,
+    val symbolKey: String,
+    /** BUY / SELL / DIVIDEND / FEE（见 [LedgerCalc.SIDES]） */
+    val side: String,
+    /** 成交日期 `YYYY-MM-DD`（北京时间口径） */
+    val tradeDate: String,
+    val quantity: String = "0.000000",
+    val price: String = "0.000000",
+    /** 分红 / 费用类流水用金额；买卖留 0 */
+    val amount: String = "0.000000",
+    val fee: String = "0.000000",
+    val currency: String = "CNY",
+    val note: String? = null,
+    /** 手改持仓 / 删持仓时被并入期初，保留为历史但不再参与结算 */
+    val archived: Int = 0,
+    val createdAt: String? = null,
+    val updatedAt: String? = null,
+)
+
+/**
+ * 台账期初：启用流水之前已有的持仓（数量 / 成本）与组合已实现盈亏。
+ * `symbolKey = "__portfolio__"` 的那一行存组合级期初已实现盈亏。
+ */
+@Entity(
+    tableName = "local_ledger_openings",
+    primaryKeys = ["portfolioId", "symbolKey"],
+    foreignKeys = [
+        ForeignKey(
+            entity = LocalPortfolioEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["portfolioId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["portfolioId"])],
+)
+data class LocalLedgerOpeningEntity(
+    val portfolioId: String,
+    val symbolKey: String,
+    val openQuantity: String = "0.000000",
+    val openAvgCost: String = "0.000000",
+    val openRealized: String = "0.000000",
+    val updatedAt: String? = null,
+)
+
 /** AI 诊断报告：只存脱敏输入（比例结构），金额/股数/成本永不出设备。 */
 @Entity(tableName = "local_ai_reports")
 data class LocalAiReportEntity(

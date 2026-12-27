@@ -39,7 +39,7 @@ class BackupSerializerTest {
     fun `checksum 与后端 python 算法一致`() {
         // 期望值由 backend 的 json.dumps(sort_keys=True, separators=(",",":"), ensure_ascii=False) + sha256 生成
         assertEquals(
-            "sha256:e563d1ca96fc8ebdc05fa2872d07d31cbf9b832df660a4a58a0c18ad2e5b3dc3",
+            "sha256:fa1b954a6f8aa0be25743f9579ea44796cd44b494986452084876996aff55076",
             BackupSerializer.sha256Of(fixture()),
         )
     }
@@ -69,7 +69,7 @@ class BackupSerializerTest {
 
         val parsed = BackupSerializer.parse(text)
         assertEquals("pfapp-backup", parsed.format)
-        assertEquals(1, parsed.schemaVersion)
+        assertEquals(2, parsed.schemaVersion)
         assertEquals(fixture(), parsed.data)
     }
 

@@ -8,10 +8,11 @@
     <!-- Android 13+ 展示生成进度通知；不授权也能生成，只是看不见通知 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- allowBackup=false：个人业务库不走系统隐性云备份，统一以主动导出 / 自动备份为唯一权威（docs/15, docs/16） -->
     <!-- usesCleartextTraffic：后端默认 http:// 局域网地址，自用阶段放行明文；上公网时改为 networkSecurityConfig 白名单 -->
     <application
         android:name=".PortfolioApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"

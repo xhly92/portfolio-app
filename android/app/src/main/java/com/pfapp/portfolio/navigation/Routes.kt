@@ -17,6 +17,7 @@ object Routes {
     const val PORTFOLIO_MANAGE_PATTERN = "portfolio/manage?portfolioId={portfolioId}"
     const val ARTICLE_PATTERN = "article?url={url}&title={title}"
     const val PERFORMANCE_PATTERN = "performance?portfolioId={portfolioId}"
+    const val TRANSACTIONS_PATTERN = "transactions?portfolioId={portfolioId}&symbolKey={symbolKey}&side={side}"
 
     val bottomTabRoutes = setOf(HOME, ASSETS, AI, SETTINGS)
 
@@ -37,4 +38,12 @@ object Routes {
     /** 收益走势页；portfolioId=null 表示「全部资产」 */
     fun performance(portfolioId: String?): String =
         if (portfolioId.isNullOrBlank()) "performance" else "performance?portfolioId=${Uri.encode(portfolioId)}"
+
+    /** 流水页；symbolKey 非空表示只看这个标的（从持仓详情进来），side 非空表示直接开「记一笔」并预选买/卖/分红 */
+    fun transactions(portfolioId: String?, symbolKey: String? = null, side: String? = null): String {
+        val pid = Uri.encode(portfolioId.orEmpty())
+        val sym = Uri.encode(symbolKey.orEmpty())
+        val s = Uri.encode(side.orEmpty())
+        return "transactions?portfolioId=$pid&symbolKey=$sym&side=$s"
+    }
 }

@@ -1,5 +1,6 @@
 package com.pfapp.portfolio.data.local.portfolio
 
+import com.pfapp.portfolio.core.market.FxRates
 import com.pfapp.portfolio.data.local.IoDispatcher
 import com.pfapp.portfolio.domain.model.PortfolioSummary
 import kotlinx.coroutines.CoroutineDispatcher
@@ -61,8 +62,8 @@ class AiPayloadBuilder @Inject constructor(
         val pnlPct: BigDecimal?,
     )
 
-    suspend fun build(portfolioId: String?, fxUsdCny: BigDecimal): Built? = withContext(io) {
-        val input = readModel.calcInput("CNY", fxUsdCny)
+    suspend fun build(portfolioId: String?, fx: FxRates): Built? = withContext(io) {
+        val input = readModel.calcInput("CNY", fx)
         if (input.holdings.isEmpty()) return@withContext null
 
         val summaries = input.portfolios.mapNotNull { LocalCalc.summary(input, it.id) }

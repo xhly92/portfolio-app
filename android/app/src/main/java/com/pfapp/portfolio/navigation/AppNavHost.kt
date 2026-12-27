@@ -19,7 +19,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -65,6 +66,7 @@ import com.pfapp.portfolio.feature.home.HomeScreen
 import com.pfapp.portfolio.feature.performance.PerformanceScreen
 import com.pfapp.portfolio.feature.portfolio.PortfolioManageScreen
 import com.pfapp.portfolio.feature.settings.SettingsScreen
+import com.pfapp.portfolio.feature.transactions.TransactionsScreen
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 
@@ -83,39 +85,59 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
     val currentRoute = backStackEntry?.destination?.route
     val showBottomBar = currentRoute == Routes.HOME
 
-    // 4 个底部 Tab 各自持有独立的 HazeState，互不干扰；
-    // 设置页（index 3）目前无滚动列表模糊源，切换过去时不给 Dock 挂无效模糊。
+    val settings by appVm.settings.collectAsStateWithLifecycle()
+    // 极简记账模式：底栏去掉 AI（诊断页仍能从设置页等入口进入，不影响已有数据）
+    val tabs = remember(settings.minimalMode) {
+        if (settings.minimalMode) bottomTabs.filterNot { it.route == Routes.AI } else bottomTabs
+    }
+
+    // 每个底部 Tab 各自持有独立的 HazeState，互不干扰；
+    // 设置页目前无滚动列表模糊源，切换过去时不给 Dock 挂无效模糊。
     val hazeState = remember { HazeState() }
-    val tabHazeStates = remember { List(bottomTabs.size) { HazeState() } }
+    val tabHazeStates = remember { bottomTabs.associate { it.route to HazeState() } }
     // 全局滚动速度：页面里的 GlassScrollTracker 写入，卡片与 Dock 在绘制阶段读取（滑动迎光 / 惯性）
     val glassScrollState = remember { GlassScrollState() }
 
     // 底部 Tab 保活 + 按需首载：第一次访问时组合一次，之后切回零重组、保留滚动位置与已加载数据；
     // 切换时用纯 GPU 位移（无全屏 alpha 离屏层）横向滑入/滑出，彻底避免 NavHost 重建和全屏重绘卡顿。
-    var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
-    var outgoingTabIndex by remember { mutableIntStateOf(-1) }
+    // 选中态按 route 记录（Tab 数量会随「极简记账模式」变化），visited 也按 route 记，切模式不丢已加载页面。
+    var selectedTabRoute by rememberSaveable { mutableStateOf(Routes.HOME) }
+    var outgoingTabRoute by remember { mutableStateOf<String?>(null) }
     var slideDirection by remember { mutableIntStateOf(1) }
     val slideProgress = remember { mutableFloatStateOf(1f) }
-    val visitedTabs = remember { mutableStateListOf(true, false, false, false) }
+    val visitedTabs = remember { mutableStateMapOf(Routes.HOME to true) }
 
-    val selectTabIndex: (Int, Boolean) -> Unit = { targetIdx, animate ->
-        if (targetIdx in bottomTabs.indices && targetIdx != selectedTabIndex) {
-            val prev = selectedTabIndex
-            visitedTabs[targetIdx] = true
-            glassScrollState.reset()
-            if (animate) {
-                slideDirection = if (targetIdx > prev) 1 else -1
-                outgoingTabIndex = prev
-                slideProgress.floatValue = 0f
-            } else {
-                outgoingTabIndex = -1
-                slideProgress.floatValue = 1f
-            }
-            selectedTabIndex = targetIdx
+    val selectedTabIndex = tabs.indexOfFirst { it.route == selectedTabRoute }.coerceAtLeast(0)
+    val outgoingTabIndex = outgoingTabRoute?.let { route -> tabs.indexOfFirst { it.route == route } } ?: -1
+
+    // 打开极简模式时若正停在 AI Tab，直接回到「组合」
+    LaunchedEffect(tabs) {
+        if (tabs.none { it.route == selectedTabRoute }) {
+            selectedTabRoute = tabs.first().route
+            outgoingTabRoute = null
+            slideProgress.floatValue = 1f
         }
     }
 
-    LaunchedEffect(selectedTabIndex) {
+    val selectTabIndex: (Int, Boolean) -> Unit = { targetIdx, animate ->
+        if (targetIdx in tabs.indices && tabs[targetIdx].route != selectedTabRoute) {
+            val prevRoute = selectedTabRoute
+            val prevIdx = tabs.indexOfFirst { it.route == prevRoute }
+            visitedTabs[tabs[targetIdx].route] = true
+            glassScrollState.reset()
+            if (animate) {
+                slideDirection = if (targetIdx > prevIdx) 1 else -1
+                outgoingTabRoute = prevRoute
+                slideProgress.floatValue = 0f
+            } else {
+                outgoingTabRoute = null
+                slideProgress.floatValue = 1f
+            }
+            selectedTabRoute = tabs[targetIdx].route
+        }
+    }
+
+    LaunchedEffect(selectedTabRoute) {
         if (outgoingTabIndex < 0 || outgoingTabIndex == selectedTabIndex) {
             slideProgress.floatValue = 1f
             return@LaunchedEffect
@@ -135,11 +157,11 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
             slideProgress.floatValue = easeOutCubic(k)
             if (k >= 1f) break
         }
-        outgoingTabIndex = -1
+        outgoingTabRoute = null
     }
 
     val navigateTab: (String) -> Unit = { route ->
-        val targetIdx = bottomTabs.indexOfFirst { it.route == route }
+        val targetIdx = tabs.indexOfFirst { it.route == route }
         if (targetIdx >= 0) {
             val onHomeRoot = currentRoute == Routes.HOME
             if (!onHomeRoot) {
@@ -152,8 +174,8 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
     }
 
     // 在非首页 Tab 上按系统返回键时，切回「组合」首页（与原先 NavHost popUpTo 行为一致）
-    BackHandler(enabled = showBottomBar && selectedTabIndex != 0) {
-        selectTabIndex(0, true)
+    BackHandler(enabled = showBottomBar && selectedTabRoute != Routes.HOME) {
+        navigateTab(Routes.HOME)
     }
 
     // 任意接口返回 401 → 跳到「设置」页，让它跑一次连接自检（Token 是构建期内置的，只能靠重新打包换）
@@ -164,7 +186,8 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
         }
     }
 
-    val activeTabHaze = if (selectedTabIndex in 0..2) tabHazeStates[selectedTabIndex] else null
+    val activeRoute = tabs[selectedTabIndex.coerceIn(tabs.indices)].route
+    val activeTabHaze = if (activeRoute == Routes.SETTINGS) null else tabHazeStates[activeRoute]
 
     CompositionLocalProvider(
         LocalHazeState provides hazeState,
@@ -210,14 +233,15 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
                 val dir = slideDirection
                 Layout(
                     content = {
-                        bottomTabs.forEachIndexed { index, _ ->
+                        tabs.forEach { tab ->
                             Box(Modifier.fillMaxSize()) {
-                                if (visitedTabs[index]) {
+                                if (visitedTabs[tab.route] == true) {
                                     CompositionLocalProvider(
-                                        LocalContentHazeState provides if (index in 0..2) tabHazeStates[index] else null,
+                                        LocalContentHazeState provides
+                                            if (tab.route == Routes.SETTINGS) null else tabHazeStates[tab.route],
                                     ) {
-                                        when (index) {
-                                            0 -> HomeScreen(
+                                        when (tab.route) {
+                                            Routes.HOME -> HomeScreen(
                                                 onOpenSettings = { navigateTab(Routes.SETTINGS) },
                                                 onOpenAddHolding = { pid -> navController.navigate(Routes.addHolding(pid)) },
                                                 onOpenManagePortfolios = { pid -> navController.navigate(Routes.portfolioManage(pid)) },
@@ -226,6 +250,7 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
                                                 onOpenArticle = { url, title -> navController.navigate(Routes.article(url, title)) },
                                                 onOpenAiDiagnosis = { navigateTab(Routes.AI) },
                                                 onOpenPerformance = { pid -> navController.navigate(Routes.performance(pid)) },
+                                                onOpenTransactions = { pid -> navController.navigate(Routes.transactions(pid)) },
                                                 dataChanged = dataChanged,
                                                 toastMessage = toast,
                                                 onEventsConsumed = {
@@ -233,14 +258,14 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
                                                     entry.savedStateHandle["toast"] = null
                                                 },
                                             )
-                                            1 -> FamilyAssetScreen(
+                                            Routes.ASSETS -> FamilyAssetScreen(
                                                 onOpenSettings = { navigateTab(Routes.SETTINGS) },
                                                 onOpenDetail = { navController.navigate(Routes.ASSET_DETAIL) },
                                                 onOpenTrend = { navController.navigate(Routes.ASSET_TREND) },
                                                 onOpenPortfolios = { navigateTab(Routes.HOME) },
                                                 onOpenAllocation = { navController.navigate(Routes.ASSET_ALLOCATION) },
                                             )
-                                            2 -> AiDiagnosisScreen(
+                                            Routes.AI -> AiDiagnosisScreen(
                                                 onOpenSettings = { navigateTab(Routes.SETTINGS) },
                                                 onOpenHome = { navigateTab(Routes.HOME) },
                                             )
@@ -317,6 +342,9 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
                 HoldingDetailScreen(
                     onBack = { navController.popBackStack() },
                     onOpenArticle = { url, title -> navController.navigate(Routes.article(url, title)) },
+                    onOpenTransactions = { pid, symbolKey ->
+                        navController.navigate(Routes.transactions(pid, symbolKey))
+                    },
                     onChanged = {
                         navController.previousBackStackEntry?.savedStateHandle?.set("data_changed", true)
                     },
@@ -350,6 +378,16 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
                     title = entry.arguments?.getString("title").orEmpty(),
                     onBack = { navController.popBackStack() },
                 )
+            }
+            composable(
+                route = Routes.TRANSACTIONS_PATTERN,
+                arguments = listOf(
+                    navArgument("portfolioId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument("symbolKey") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument("side") { type = NavType.StringType; nullable = true; defaultValue = "" },
+                ),
+            ) {
+                TransactionsScreen(onBack = { navController.popBackStack() })
             }
             composable(
                 route = Routes.PERFORMANCE_PATTERN,
@@ -391,8 +429,8 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
                         .fillMaxWidth(),
                 )
                 FloatingGlassBottomNav(
-                    items = bottomTabs,
-                    currentRoute = bottomTabs[selectedTabIndex].route,
+                    items = tabs,
+                    currentRoute = tabs[selectedTabIndex.coerceIn(tabs.indices)].route,
                     onSelect = { route -> navigateTab(route) },
                     contentHaze = activeTabHaze,
                     modifier = Modifier

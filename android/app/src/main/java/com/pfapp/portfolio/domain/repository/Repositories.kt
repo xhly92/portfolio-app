@@ -20,6 +20,8 @@ import com.pfapp.portfolio.domain.model.PerformanceCurve
 import com.pfapp.portfolio.domain.model.PortfolioBrief
 import com.pfapp.portfolio.domain.model.PortfolioSummary
 import com.pfapp.portfolio.domain.model.SnapshotPoint
+import com.pfapp.portfolio.domain.model.TransactionDraft
+import com.pfapp.portfolio.domain.model.TransactionsPage
 import java.math.BigDecimal
 
 interface PortfolioRepository {
@@ -100,6 +102,23 @@ interface PortfolioRepository {
 
     /** 生成 AI 诊断（POST）；同结构缓存命中不扣次数，force=true 强制重写并扣次数 */
     suspend fun generateAiDiagnosis(portfolioId: String?, force: Boolean = false): AiDiagnosisState
+}
+
+/** 记账与收益：交易流水台账（买入 / 卖出 / 分红 / 费用）与流水页数据 */
+@Suppress("unused")
+interface LedgerRepository {
+    /** 流水页一次性数据：汇总（期初 / 流水 / 合计）、明细、「记一笔」可选的标的 */
+    suspend fun transactionsPage(portfolioId: String): TransactionsPage
+
+    /** 记一笔（自动结算持仓数量 / 成本与已实现盈亏） */
+    suspend fun recordTransaction(portfolioId: String, symbolKey: String, draft: TransactionDraft)
+
+    suspend fun updateTransaction(id: String, draft: TransactionDraft)
+
+    suspend fun deleteTransaction(id: String)
+
+    /** 改「期初已实现盈亏」（启用流水之前手填的历史盈亏） */
+    suspend fun setLedgerOpening(portfolioId: String, realized: BigDecimal)
 }
 
 interface AssetRepository {

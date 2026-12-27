@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -52,7 +53,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.fragment.app.FragmentActivity
+import com.pfapp.portfolio.core.lock.AppLockPolicy
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -86,7 +90,9 @@ import com.pfapp.portfolio.core.ui.theme.TextPrimary
 import com.pfapp.portfolio.core.ui.theme.TextSecondary
 import com.pfapp.portfolio.core.ui.theme.TextTertiary
 import com.pfapp.portfolio.core.ui.theme.WarningYellow
+import com.pfapp.portfolio.data.backup.AutoBackupConfig
 import com.pfapp.portfolio.data.backup.ImportMode
+import com.pfapp.portfolio.data.backup.RemoteBackupFile
 import java.time.Instant
 
 /**
@@ -101,16 +107,22 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val exportRequest by vm.exportRequest.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val activity = LocalContext.current as? FragmentActivity
     val serverSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val autoBackupSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showServerSheet by remember { mutableStateOf(false) }
+    var showAutoBackupSheet by remember { mutableStateOf(false) }
 
-    // SAF：保存 / 打开备份文件（不需要任何存储权限）
+    // SAF：保存 / 打开备份文件 / 持久授权自动备份目录（不需要任何存储权限）
     val createBackupFile = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri -> vm.onExportUri(uri) }
     val openBackupFile = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> vm.onImportUri(uri) }
+    val pickAutoBackupDir = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri -> vm.onAutoBackupFolderPicked(uri) }
 
     LaunchedEffect(exportRequest) {
         exportRequest?.let { request -> createBackupFile.launch(request.fileName) }
@@ -130,6 +142,21 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
         true -> DownGreen
         false -> ErrorRed
         null -> TextTertiary
+    }
+
+    val autoCfg = state.autoBackup
+    val autoMeta = when {
+        !autoCfg.enabled -> "未开启"
+        autoCfg.hasSafTarget && autoCfg.hasWebDavTarget -> "已开启 · 目录 + WebDAV"
+        autoCfg.hasWebDavTarget -> "已开启 · WebDAV"
+        autoCfg.hasSafTarget -> "已开启 · 本机目录"
+        else -> "待配置目标"
+    }
+    val autoDot = when {
+        !autoCfg.enabled -> TextTertiary
+        !autoCfg.hasAnyTarget -> WarningYellow
+        autoCfg.lastAutoBackupOk == false -> ErrorRed
+        else -> DownGreen
     }
 
     val scrollState = rememberScrollState()
@@ -236,6 +263,30 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                     }
                 }
 
+                // ---------------- 记账模式 ----------------
+                AppCard {
+                    Column {
+                        SectionTitle("记账模式")
+                        Spacer(Modifier.height(2.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("极简记账模式", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                                Text("只留账本：隐藏持仓动态、资讯洞察与 AI 入口", fontSize = 11.sp, color = TextTertiary)
+                            }
+                            Switch(
+                                checked = state.minimalMode,
+                                onCheckedChange = vm::setMinimalMode,
+                            )
+                        }
+                        SettingFootnote("开启后首页不再加载新闻 / 社区 / 评级，持仓详情不显示资讯区，底栏去掉 AI；数据与计算口径完全不变，随时可关。")
+                    }
+                }
+
                 // ---------------- 备份与恢复 ----------------
                 AppCard {
                     Column {
@@ -255,9 +306,26 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                             label = "上次备份",
                             value = state.lastBackupAt?.let { MoneyFormatter.formatDateTime(Instant.ofEpochMilli(it)) }
                                 ?: "从未备份",
-                            valueColor = if (state.lastBackupAt == null) WarningYellow else TextPrimary,
+                            valueColor = if (state.lastBackupAt == null || state.backupReminder.shouldRemind) WarningYellow else TextPrimary,
                         )
-                        Spacer(Modifier.height(12.dp))
+                        if (state.backupReminder.shouldRemind && state.backupReminder.reason != null) {
+                            Text(
+                                text = "提醒：${state.backupReminder.reason}",
+                                fontSize = 11.sp,
+                                color = WarningYellow,
+                                modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
+                            )
+                        }
+                        SettingDivider(Modifier.padding(vertical = 4.dp))
+                        SettingActionRow(
+                            title = "自动备份与云同步",
+                            subtitle = autoCfg.lastAutoBackupStatus ?: "定时备份到本机目录或 WebDAV（坚果云 / NAS）",
+                            meta = autoMeta,
+                            metaColor = TextSecondary,
+                            metaDot = autoDot,
+                            onClick = { showAutoBackupSheet = true },
+                        )
+                        Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = vm::onExportClick,
@@ -291,6 +359,55 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                         SettingFootnote(
                             "备份内含组合、成本、家庭资产、净值与 AI 报告，可加密（AES-256）后存网盘；密码遗忘无法找回。",
                         )
+                    }
+                }
+
+                // ---------------- 安全与隐私 ----------------
+                AppCard {
+                    Column {
+                        SectionTitle("安全与隐私")
+                        Spacer(Modifier.height(2.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("应用锁", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                                Text("进入时验证指纹、面容或锁屏密码", fontSize = 11.sp, color = TextTertiary)
+                            }
+                            Switch(
+                                checked = state.appLockEnabled,
+                                onCheckedChange = { wantEnable ->
+                                    val host = activity
+                                    when {
+                                        wantEnable && host == null ->
+                                            vm.showMessage("当前界面无法调起系统验证")
+                                        wantEnable && !vm.canUseAppLock() ->
+                                            vm.showMessage("请先在系统设置中开启锁屏密码、指纹或面容")
+                                        !wantEnable && (!vm.canUseAppLock() || host == null) ->
+                                            // 系统锁屏凭证已被移除时允许直接关闭，避免死锁
+                                            vm.setAppLockEnabled(false)
+                                        else ->
+                                            vm.promptAppLockVerification(host!!, enabling = wantEnable)
+                                    }
+                                },
+                            )
+                        }
+                        if (state.appLockEnabled) {
+                            SettingDivider()
+                            SettingRow("锁定时机") {
+                                CompactSegmented(
+                                    options = AppLockPolicy.GRACE_OPTIONS.map(AppLockPolicy::graceLabel),
+                                    selectedIndex = AppLockPolicy.graceIndex(state.appLockGraceSeconds),
+                                    onSelect = { idx ->
+                                        vm.onAppLockGraceChange(AppLockPolicy.GRACE_OPTIONS[idx])
+                                    },
+                                )
+                            }
+                        }
+                        SettingFootnote("开启后打开应用或回到前台需验证指纹、面容或系统锁屏密码，退到后台超过设定时间后自动重新上锁；截屏与录屏不受限制。")
                     }
                 }
 
@@ -332,6 +449,36 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                     onDismiss = { showServerSheet = false },
                 )
             }
+        }
+
+        if (showAutoBackupSheet) {
+            ModalBottomSheet(
+                onDismissRequest = { showAutoBackupSheet = false },
+                sheetState = autoBackupSheetState,
+                containerColor = PageBg,
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                dragHandle = null,
+            ) {
+                AutoBackupSheet(
+                    state = state,
+                    onToggleEnabled = vm::setAutoBackupEnabled,
+                    onPickFolder = { pickAutoBackupDir.launch(null) },
+                    onClearFolder = vm::clearAutoBackupFolder,
+                    onSaveConfig = vm::saveAutoBackupConfig,
+                    onTestWebDav = vm::testWebDav,
+                    onBackupNow = vm::runAutoBackupNow,
+                    onRestoreFromWebDav = vm::openWebDavRestoreList,
+                    onDismiss = { showAutoBackupSheet = false },
+                )
+            }
+        }
+
+        state.webDavFiles?.let { files ->
+            WebDavRestoreDialog(
+                files = files,
+                onDismiss = vm::dismissWebDavRestoreList,
+                onSelect = vm::selectWebDavFile,
+            )
         }
 
         if (state.showExportDialog) {
@@ -596,5 +743,304 @@ private fun ImportPreviewDialog(
                 TextButton(onClick = onDismiss) { Text("取消") }
             }
         },
+    )
+}
+
+@Composable
+private fun AutoBackupSheet(
+    state: SettingsUiState,
+    onToggleEnabled: (Boolean) -> Unit,
+    onPickFolder: () -> Unit,
+    onClearFolder: () -> Unit,
+    onSaveConfig: (encPw: String, url: String, user: String, pass: String, remoteDir: String) -> Unit,
+    onTestWebDav: (url: String, user: String, pass: String, remoteDir: String) -> Unit,
+    onBackupNow: () -> Unit,
+    onRestoreFromWebDav: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val cfg = state.autoBackup
+    var encPassword by remember(cfg.encryptionPassword) { mutableStateOf(cfg.encryptionPassword) }
+    var webDavUrl by remember(cfg.webDavUrl) { mutableStateOf(cfg.webDavUrl) }
+    var webDavUser by remember(cfg.webDavUsername) { mutableStateOf(cfg.webDavUsername) }
+    var webDavPass by remember(cfg.webDavPassword) { mutableStateOf(cfg.webDavPassword) }
+    var remoteDir by remember(cfg.webDavRemoteDir) { mutableStateOf(cfg.webDavRemoteDir) }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 16.dp),
+    ) {
+        Box(
+            Modifier
+                .padding(top = 8.dp)
+                .align(Alignment.CenterHorizontally)
+                .size(width = 36.dp, height = 4.dp)
+                .clip(RoundedCornerShape(50))
+                .background(TextTertiary),
+        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "自动备份与云同步",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(ChipLightBg)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "关闭",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+
+        if (!cfg.secureStorageAvailable) {
+            Text(
+                "当前设备 Keystore 安全存储不可用，无法保存自动备份密码与 WebDAV 凭证，请继续使用手动导出。",
+                fontSize = 12.sp,
+                color = ErrorRed,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
+
+        AppCard {
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("每日自动备份", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        Text("后台每天补采净值快照，并滚动保留最近 10 份", fontSize = 11.sp, color = TextTertiary)
+                    }
+                    Switch(
+                        checked = cfg.enabled,
+                        onCheckedChange = onToggleEnabled,
+                        enabled = cfg.secureStorageAvailable,
+                    )
+                }
+                SettingDivider(Modifier.padding(vertical = 8.dp))
+                SettingStatRow(
+                    label = "上次自动备份",
+                    value = cfg.lastAutoBackupAt?.let { MoneyFormatter.formatDateTime(Instant.ofEpochMilli(it)) } ?: "尚未执行",
+                )
+                cfg.lastAutoBackupStatus?.let { status ->
+                    Text(
+                        text = status,
+                        fontSize = 11.sp,
+                        color = if (cfg.lastAutoBackupOk == false) ErrorRed else TextSecondary,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        AppCard {
+            Column {
+                SectionTitle("本机目录（可配合网盘同步文件夹）")
+                Spacer(Modifier.height(4.dp))
+                SettingStatRow(
+                    label = "当前目录",
+                    value = cfg.safFolderLabel ?: "未选择",
+                    valueColor = if (cfg.hasSafTarget) TextPrimary else TextTertiary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onPickFolder,
+                        enabled = cfg.secureStorageAvailable,
+                        modifier = Modifier.weight(1f).height(40.dp),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, DividerColor),
+                    ) {
+                        Text(if (cfg.hasSafTarget) "更换目录" else "选择目录", fontSize = 13.sp, color = TextPrimary)
+                    }
+                    if (cfg.hasSafTarget) {
+                        OutlinedButton(
+                            onClick = onClearFolder,
+                            modifier = Modifier.height(40.dp),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, DividerColor),
+                        ) {
+                            Text("清除", fontSize = 13.sp, color = TextSecondary)
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        AppCard {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionTitle("加密密码与 WebDAV（坚果云 / NAS）")
+                OutlinedTextField(
+                    value = encPassword,
+                    onValueChange = { encPassword = it },
+                    label = { Text("自动备份加密密码（可留空，建议填写）") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = webDavUrl,
+                    onValueChange = { webDavUrl = it },
+                    label = { Text("WebDAV 地址（如 https://dav.jianguoyun.com/dav/）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = webDavUser,
+                    onValueChange = { webDavUser = it },
+                    label = { Text("用户名") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = webDavPass,
+                    onValueChange = { webDavPass = it },
+                    label = { Text("应用密码") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = remoteDir,
+                    onValueChange = { remoteDir = it },
+                    label = { Text("远端目录") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onTestWebDav(webDavUrl, webDavUser, webDavPass, remoteDir) },
+                        enabled = !state.webDavTesting,
+                        modifier = Modifier.weight(1f).height(40.dp),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, DividerColor),
+                    ) {
+                        if (state.webDavTesting) {
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text("测试连接", fontSize = 13.sp, color = TextPrimary)
+                        }
+                    }
+                    Button(
+                        onClick = { onSaveConfig(encPassword, webDavUrl, webDavUser, webDavPass, remoteDir) },
+                        enabled = cfg.secureStorageAvailable,
+                        modifier = Modifier.weight(1f).height(40.dp),
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = OnChipDark),
+                    ) {
+                        Text("保存配置", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                state.webDavTestMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        fontSize = 11.sp,
+                        color = if (state.webDavTestOk == true) DownGreen else ErrorRed,
+                    )
+                }
+                SettingFootnote("凭证与密码仅存在手机 Keystore 加密存储中，不经过本项目服务器；加密密码遗忘将无法恢复云端备份。")
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = onBackupNow,
+                enabled = !state.autoBackupBusy && cfg.hasAnyTarget,
+                modifier = Modifier.weight(1f).height(44.dp),
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(containerColor = ChipDark, contentColor = OnChipDark),
+            ) {
+                if (state.autoBackupBusy) {
+                    CircularProgressIndicator(Modifier.size(16.dp), color = OnChipDark, strokeWidth = 2.dp)
+                } else {
+                    Text("立即备份", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            OutlinedButton(
+                onClick = onRestoreFromWebDav,
+                enabled = !state.webDavListBusy && cfg.hasWebDavTarget,
+                modifier = Modifier.weight(1f).height(44.dp),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, DividerColor),
+            ) {
+                if (state.webDavListBusy) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Text("从云端恢复", fontSize = 14.sp, color = TextPrimary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WebDavRestoreDialog(
+    files: List<RemoteBackupFile>,
+    onDismiss: () -> Unit,
+    onSelect: (RemoteBackupFile) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("从 WebDAV 恢复") },
+        text = {
+            if (files.isEmpty()) {
+                Text("远端目录下暂无备份文件。", fontSize = 13.sp, color = TextSecondary)
+            } else {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    files.forEach { file ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ChipLightBg)
+                                .clickable { onSelect(file) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(file.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                                Text(
+                                    "${(file.sizeBytes / 1024).coerceAtLeast(1)} KB" +
+                                        (file.lastModified?.let { " · $it" } ?: ""),
+                                    fontSize = 10.sp,
+                                    color = TextTertiary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }

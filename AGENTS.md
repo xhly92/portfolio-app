@@ -1,7 +1,7 @@
 # AGENTS.md — 给 AI 协作者的入口
 
 本仓库是「跨市场投资组合管理 App（A 股 + 美股）」的代码仓。**先读本文件，再按 §5 的索引去读对应文档。**
-**工程统一位于 `D:\Project\Test1`（2026-12-21 从 C 盘迁移，此后所有代码/构建只写 D 盘，禁止再改 C 盘代码）。** 当前后端 v2.8.0（`backend/`，Python FastAPI，166 个 pytest 通过；已部署 GCP `/opt/portfolio/portfolio-app`，**已开 `ENABLE_PERSONAL_API=0`：服务端零个人数据，只做行情/资讯/翻译/AI 网关**；v2.4.0 落地 AI 诊断：`ai_reports` 表 + `GET/POST /api/v1/ai-diagnosis`，默认智谱免费模型 `glm-4.5-flash`，Key 仅放服务端 `.env`；社区讨论源：美股 **雪球（中文美股讨论，主源）** + [StockTwits（散户情绪，`CONTENT_STOCKTWITS_ENABLED=1` 才装）] + Hacker News + 东方财富美股吧，A 股东方财富股吧；Reddit 已弃用（官方 403/429、PullPush 废弃、Arctic Shift 归档滞后约 6 天），动态流单只标的可返回 60 条社区帖）；Android 客户端 v1.36.1（`android/`，Kotlin 2.0 + Compose + Hilt + Retrofit + Room，versionCode 93，已支持深色模式；v1.33.0 落地个人数据本地化阶段 3–5：Room `portfolio_user.db` 八张 `local_*` 表、`data/backup`（Schema v1 + AES-GCM 加密备份 + 覆盖/合并导入）、设置页「数据与备份」卡、`LocalCalc` 本地计算引擎（首页/资产页数字由本地库计算）、`DirectQuoteClient` 手机直连腾讯行情/汇率），本机 Windows 编译通过、75 个 JVM 单测全绿，产物 `dist/app-debug.apk`。
+**工程统一位于 `D:\Project\Test1`（2026-12-21 从 C 盘迁移，此后所有代码/构建只写 D 盘，禁止再改 C 盘代码）。** 当前后端 v2.8.0（`backend/`，Python FastAPI，166 个 pytest 通过；已部署 GCP `/opt/portfolio/portfolio-app`，**已开 `ENABLE_PERSONAL_API=0`：服务端零个人数据，只做行情/资讯/翻译/AI 网关**；v2.4.0 落地 AI 诊断：`ai_reports` 表 + `GET/POST /api/v1/ai-diagnosis`，默认智谱免费模型 `glm-4.5-flash`，Key 仅放服务端 `.env`；社区讨论源：美股 **雪球（中文美股讨论，主源）** + [StockTwits（散户情绪，`CONTENT_STOCKTWITS_ENABLED=1` 才装）] + Hacker News + 东方财富美股吧，A 股东方财富股吧；Reddit 已弃用（官方 403/429、PullPush 废弃、Arctic Shift 归档滞后约 6 天），动态流单只标的可返回 60 条社区帖）；Android 客户端 v1.38.0（`android/`，Kotlin 2.0 + Compose + Hilt + Retrofit + Room，versionCode 111，已支持深色模式；v1.33.0 落地个人数据本地化阶段 3–5：Room `portfolio_user.db` 八张 `local_*` 表、`data/backup`（Schema v1 + AES-GCM 加密备份 + 覆盖/合并导入）、设置页「数据与备份」卡、`LocalCalc` 本地计算引擎（首页/资产页数字由本地库计算）、`DirectQuoteClient` 手机直连腾讯行情/汇率；v1.37.0 完成 `docs/17` 第 1 步：`FxRates` 三币种汇率（含 HKD）、结算范围/已实现盈亏联动/今日盈亏昨收分母/月环比等 8 项 P0 修完，流水与期初补 CASCADE 外键并完成 Room v2→v3 迁移，标的搜索改直连腾讯 SmartBox + 手填兜底、详情与行业读写本机、首页与资产页去掉服务端配置门禁；v1.38.0 完成 `docs/17` 第 2 步：持仓详情三胶囊直达买/卖/分红面板、面板日期点选 + 一键最新价 + 「清仓」快捷填、已清仓标的归档与补记（流水页折叠区 + 面板搜新标的）、「全部组合」聚合视角（重复持仓合并、已实现折算相加、只读）、「极简记账模式」开关（隐藏动态/洞察/AI Tab）），本机 Windows 编译通过、115 个 JVM 单测全绿，产物 `dist/app-debug.apk`。
 
 ## 1. 30 秒了解
 
@@ -121,11 +121,14 @@ portfolio-app/
 | 换后端服务器 / 换地址、Token、搬数据 | `docs/12-换服务器与配置迁移指南.md`（§8 的 SMTP 部分属已搁置的账号体系，仅存档） |
 | 家庭净资产时间轴 / 日采样 / 补录历史月份 | `docs/14-家庭净资产时间轴方案.md`（每天 06:00 日采样、真实时间轴折线、月度分类贡献、补录与删点） |
 | 个人数据本地化 / 备份导出恢复 / 无状态网关 | `docs/15-个人数据本地化与导入导出方案.md`（阶段 1–4 已落地，§8 是实施记录；备份 Schema v1、checksum 算法、覆盖/合并导入、/backup/export 与 4 个无状态接口） |
+| 对外发包 / 公开发布 / 上架应用商店前检查 | `docs/16-应用发布待办清单.md`（P0 发布阻断项、P1 产品功能缺口、P2 工程卫生及路线 A/B 验收清单） |
+| 持仓 / 交易流水 / 记账核心优化与去后端化 | `docs/17-持仓与记账核心优化待办.md`（P0 算账与联动 Bug、P1 彻底去后端依赖与记账闭环补全、P2 极简模式与批量导入） |
 | ~~登录、多用户、把现有数据迁到新账号~~ **已搁置** | `docs/13-账号体系与注册登录方案.md`（**不做注册登录**，v1.29.0 曾在 v1.30.0 全部回滚；当前仍为单一内置 `API_TOKEN` 单用户） |
 
 ## 6. 当前下一步
 
-- **Android 端已落地并可编译**：源码在 `android/`（单模块 `:app`，包名 `com.pfapp.portfolio`），最近一次验证 `:app:testDebugUnitTest` 26/26 通过、`:app:assembleDebug` 成功（2026-12-21，用户本机 Windows）。实现细节与设计稿的偏差见 `docs/07-Android端架构设计.md` §16；已知待办见 §16.4（真机手测、MockWebServer/ViewModel 单测、App 图标、R8；深色模式已于 v1.20.0 适配）。
+- **Android 端已落地并可编译**：源码在 `android/`（单模块 `:app`，包名 `com.pfapp.portfolio`），最近一次验证 `:app:testDebugUnitTest` 115/115 通过、`:app:assembleDebug` 成功（2026-12-27，v1.38.0，用户本机 Windows）。实现细节与设计稿的偏差见 `docs/07-Android端架构设计.md` §16，v1.37.0 的算账修复见 §21；已知待办见 §16.4（真机手测、MockWebServer/ViewModel 单测、App 图标、R8；深色模式已于 v1.20.0 适配）。
+- **`docs/17` 进度**：第 1 步（8 项 P0 + 3 项 P1）与第 2 步（快捷记一笔闭环、已清仓归档与补记、全部组合聚合、极简记账模式）已完成（记录见 §6、§7）；下一步是第 3 步「进阶统计与资产细节」（流水按月/年统计、`SPLIT` 公司行动、收益曲线剔除加减仓失真、贵金属联动与固收到期提醒）。
 - **云主机（vm）没有 Android SDK / JDK 17，仍然不能编译 Android**；源码修改只能在有 SDK 的机器上验证，改完记得同步回本仓库 `android/`（排除 `build/`、`.gradle/`、`.kotlin/`、`.idea/`、`local.properties`）。
 - 后端 V1.1 待办优先级见 `docs/06-决策与限制.md` §5。
 
