@@ -1,0 +1,114 @@
+package com.pfapp.portfolio.data.local.portfolio
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.math.BigDecimal
+import java.time.LocalDate
+
+/** 券商持仓 / 流水文本解析口径。 */
+class ImportParserTest {
+
+    private val today = LocalDate.of(2026, 12, 27)
+
+    private fun d(v: String) = BigDecimal(v)
+
+    @Test
+    fun `持仓：逗号分隔 + 表头跳过`() {
+        val text = """
+            代码,证券名称,持仓数量,成本价,市值
+            600519,贵州茅台,100,1500.00,160000
+            000001,平安银行,2000,11.5,23500
+        """.trimIndent()
+        val r = ImportParser.parse(text, today)
+        assertEquals(ImportParser.Mode.HOLDINGS, r.mode)
+        assertEquals(2, r.total)
+        assertEquals("CN:600519", r.holdings[0].symbolKey)
+        assertEquals("贵州茅台", r.holdings[0].name)
+        assertEquals(0, r.holdings[0].quantity.compareTo(d("100")))
+        assertEquals(0, r.holdings[0].avgCost.compareTo(d("1500")))
+        assertEquals("CNY", r.holdings[0].currency)
+        assertTrue(r.errors.isEmpty())
+    }
+
+    @Test
+    fun `持仓：制表符与空格都认 美股走 USD`() {
+        val byTab = ImportParser.parse("NVDA\t英伟达\t10\t120.5", today)
+        assertEquals("US:NVDA", byTab.holdings.single().symbolKey)
+        assertEquals("USD", byTab.holdings.single().currency)
+
+        val bySpace = ImportParser.parse("BRK.B 伯克希尔 3 450000", today)
+        assertEquals("US:BRK.B", bySpace.holdings.single().symbolKey)
+    }
+
+    @Test
+    fun `持仓：同一标的出现两次按加权合并`() {
+        val r = ImportParser.parse(
+            """
+            600519,贵州茅台,100,10
+            600519,贵州茅台,100,20
+            """.trimIndent(),
+            today,
+        )
+        assertEquals(1, r.holdings.size)
+        assertEquals(0, r.holdings[0].quantity.compareTo(d("200")))
+        assertEquals(0, r.holdings[0].avgCost.compareTo(d("15")))
+        assertEquals(2, r.holdings[0].mergedFrom)
+    }
+
+    @Test
+    fun `持仓：坏行进 errors 不猜`() {
+        val r = ImportParser.parse(
+            """
+            600519,贵州茅台,0,1500
+            中文乱码行
+            """.trimIndent(),
+            today,
+        )
+        assertEquals(0, r.holdings.size)
+        assertEquals(2, r.errors.size)
+        assertTrue(r.errors[0].reason.contains("数量"))
+    }
+
+    @Test
+    fun `流水：日期 类型 代码 数量 价格 费用`() {
+        val text = """
+            日期,类型,代码,数量,价格,费用
+            2026-12-01,买入,600519,100,1500,5
+            2026/12/05,卖出,600519,40,1600,4
+            20261210,分红,600519,120
+        """.trimIndent()
+        val r = ImportParser.parse(text, today)
+        assertEquals(ImportParser.Mode.TRANSACTIONS, r.mode)
+        assertEquals(3, r.txs.size)
+        val buy = r.txs[0]
+        assertEquals(LedgerCalc.SIDE_BUY, buy.side)
+        assertEquals("2026-12-01", buy.tradeDate)
+        assertEquals(0, buy.quantity.compareTo(d("100")))
+        assertEquals(0, buy.price.compareTo(d("1500")))
+        assertEquals(0, buy.fee.compareTo(d("5")))
+        assertEquals(LedgerCalc.SIDE_SELL, r.txs[1].side)
+        assertEquals("2026-12-05", r.txs[1].tradeDate)
+        assertEquals(LedgerCalc.SIDE_DIVIDEND, r.txs[2].side)
+        assertEquals(0, r.txs[2].amount.compareTo(d("120")))
+        assertEquals("2026-12-10", r.txs[2].tradeDate)
+    }
+
+    @Test
+    fun `流水：拆股比例非法直接报错`() {
+        val r = ImportParser.parse("2026-12-01,拆股,600519,1", today)
+        assertEquals(0, r.txs.size)
+        assertEquals(1, r.errors.size)
+    }
+
+    @Test
+    fun `代码归一化`() {
+        assertEquals("CN:600519", ImportParser.normalizeSymbol("600519"))
+        assertEquals("CN:600519", ImportParser.normalizeSymbol("sh600519"))
+        assertEquals("CN:000001", ImportParser.normalizeSymbol("SZ.000001"))
+        assertEquals("US:NVDA", ImportParser.normalizeSymbol("nvda"))
+        assertEquals("US:BRK.B", ImportParser.normalizeSymbol("BRK.B"))
+        assertNull(ImportParser.normalizeSymbol("贵州茅台"))
+    }
+}

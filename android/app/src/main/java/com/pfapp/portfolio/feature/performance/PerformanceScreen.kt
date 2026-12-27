@@ -90,7 +90,7 @@ fun PerformanceScreen(
             Spacer(Modifier.height(12.dp))
 
             val curve: PerformanceCurve? = state.curve
-            Text("持仓收益率（按成本价）", fontSize = 13.sp, color = TextSecondary)
+            Text("累计收益率（已剔除加减仓资金进出）", fontSize = 13.sp, color = TextSecondary)
             Spacer(Modifier.height(4.dp))
             val retPct = curve?.rangeReturnPct ?: BigDecimal.ZERO
             Text(
@@ -155,7 +155,8 @@ fun PerformanceScreen(
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "说明：收益率 =（持仓市值 + 已实现盈亏）÷ 持仓成本 − 1；持仓成本 = 当前持股数 × 成本价，按最新汇率折算。曲线按当前持仓回溯估算，不反映历史调仓；周/月/年按每个交易日收盘价，日按最近交易日分时（北京时间）。",
+                text = "说明：收益率 = 累计收益 ÷ 累计投入本金；累计投入本金 = 区间起点市值 − 期内流水净现金流（买入使本金增加，卖出/分红使本金减少），因此中途加仓不会把收益率虚高、取钱也不会被当成亏损。曲线取本机每天采样到的市值，按最新汇率折算；起点当天之后的流水才计入本金。" +
+                    "日/周/月/年分别看近 1 天、7 天、30 天、365 天。",
                 fontSize = 12.sp,
                 color = TextTertiary,
                 lineHeight = 18.sp,

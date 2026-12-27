@@ -145,11 +145,17 @@ class LocalSnapshots @Inject constructor(
         }
 
     /**
-     * 组合收益曲线：直接用本机每天采到的净值点位拼，不再回服务端。
+     * 组合收益曲线：本机采样到的每天市值 + 本机流水现金流，算出**剔除加减仓失真**的累计收益曲线
+     * （口径见 [LedgerCalc.adjustedCurve]：累计收益 ÷ 累计投入本金，中途加仓不会虚高）。
      * `portfolioId == null` 时把全部组合按日期加总（首页「全部资产」视角）。
      * 区间：day=1 天、week=7 天、month=30 天、year=365 天。
      */
-    suspend fun portfolioCurve(portfolioId: String?, range: String, currency: String): PerformanceCurve =
+    suspend fun portfolioCurve(
+        portfolioId: String?,
+        range: String,
+        currency: String,
+        fx: FxRates,
+    ): PerformanceCurve =
         withContext(io) {
             val days = when (range) {
                 "day" -> 1
@@ -168,28 +174,64 @@ class LocalSnapshots @Inject constructor(
                     acc.add(dec(if (usd) row.totalValueUsd else row.totalValueCny))
                 }
             }
-            val base = values.firstOrNull()?.second ?: BigDecimal.ZERO
-            val points = values.map { (date, value) ->
+            if (values.isEmpty()) return@withContext emptyCurve(range, currency)
+
+            // 流水现金流（折到展示币种）：已归档的并入期初、期初快照哨兵行、拆股都不算资金进出
+            val flows = dao.transactions()
+                .filter { it.archived == 0 && it.symbolKey != LedgerCalc.PORTFOLIO_OPENING }
+                .filter { portfolioId == null || it.portfolioId == portfolioId }
+                .mapNotNull { row ->
+                    val cash = LedgerCalc.cashFlowOf(
+                        LedgerCalc.Tx(
+                            side = row.side,
+                            quantity = dec(row.quantity),
+                            price = dec(row.price),
+                            amount = dec(row.amount),
+                            fee = dec(row.fee),
+                        ),
+                    )
+                    if (cash.signum() == 0) return@mapNotNull null
+                    LedgerCalc.FlowRow(
+                        tradeDate = row.tradeDate,
+                        cashFlow = LedgerCalc.convert(cash, row.currency, currency, fx),
+                    )
+                }
+
+            val adjusted = LedgerCalc.adjustedCurve(values, flows)
+            val points = values.mapIndexed { index, (date, value) ->
                 PerformancePoint(
                     label = date,
                     value = q2(value),
-                    // 期初为 0 时不伪造涨跌幅
-                    returnPct = if (base.signum() == 0) BigDecimal.ZERO else pct(value.subtract(base), base),
+                    returnPct = adjusted[index].returnPct,
                 )
             }
-            val last = values.lastOrNull()?.second ?: BigDecimal.ZERO
+            val last = adjusted.last()
             PerformanceCurve(
                 range = range,
                 currency = currency.uppercase(),
                 points = points,
-                baseValue = q2(base),
-                rangeReturn = q2(last.subtract(base)),
-                rangeReturnPct = if (base.signum() == 0) BigDecimal.ZERO else pct(last.subtract(base), base),
-                startDate = values.firstOrNull()?.first ?: "",
-                endDate = values.lastOrNull()?.first ?: "",
-                estimated = true,
+                baseValue = q2(values.first().second),
+                rangeReturn = q2(last.profit),
+                rangeReturnPct = last.returnPct,
+                startDate = values.first().first,
+                endDate = values.last().first,
+                estimated = false,
             )
         }
+
+    /** 没攒到点位时给一条空曲线，界面据此提示「还没有足够的历史点位」。 */
+    private fun emptyCurve(range: String, currency: String): PerformanceCurve =
+        PerformanceCurve(
+            range = range,
+            currency = currency.uppercase(),
+            points = emptyList(),
+            baseValue = BigDecimal.ZERO,
+            rangeReturn = BigDecimal.ZERO,
+            rangeReturnPct = BigDecimal.ZERO,
+            startDate = "",
+            endDate = "",
+            estimated = false,
+        )
 
     // ---------------- 家庭资产：月度快照 / 净资产时间轴 ----------------
 

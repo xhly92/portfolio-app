@@ -15,6 +15,16 @@ data class LedgerHolding(
     val closed: Boolean = false,
 )
 
+/** 流水区间统计（本月 / 今年 / 全部）：金额已折到组合基准币种。 */
+data class TxPeriodStat(
+    val label: String,
+    val realized: BigDecimal,
+    val dividend: BigDecimal,
+    val fee: BigDecimal,
+    val netCashFlow: BigDecimal,
+    val count: Int,
+)
+
 /** 已清仓标的的累计盈亏（流水页「已清仓」折叠区）。 */
 data class ClosedPosition(
     val symbolKey: String,
@@ -94,4 +104,8 @@ data class TransactionsPage(
     val candidates: List<LedgerHolding> = emptyList(),
     /** 已清仓标的的累计盈亏（按标的汇总，界面折叠展示） */
     val closed: List<ClosedPosition> = emptyList(),
+    /** 本月 / 今年 / 全部三个区间的合计（未归档流水） */
+    val stats: List<TxPeriodStat> = emptyList(),
+    /** 已并入期初的流水笔数（它们不在 [stats] 里，界面要提示一句） */
+    val archivedCount: Int = 0,
 )

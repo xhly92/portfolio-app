@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -1022,22 +1023,39 @@ fun FamilyAssetEditSheet(
     var showStartPicker by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    // 贵金属：克重 × 单价 → 自动填金额
+    // 贵金属：克重 / 单价 / 总额 三向联动——以「最后改动的那一栏」为准，其余两栏自动补
     val gramsValue = parsePositiveDecimal(gramsText)
     val priceValue = parsePositiveDecimal(priceText)
-    LaunchedEffect(gramsValue, priceValue, category) {
-        if (category == FamilyAssetCategory.METAL && gramsValue != null && priceValue != null) {
-            amountText = gramsValue.multiply(priceValue)
-                .setScale(2, RoundingMode.HALF_UP)
-                .stripTrailingZeros()
-                .toPlainString()
+    fun syncMetal(changed: String) {
+        val g = parsePositiveDecimal(gramsText)
+        val p = parsePositiveDecimal(priceText)
+        val a = parsePositiveDecimal(amountText)
+        when {
+            // 改克重或单价：有另一项就优先算总额，没有就按总额反算缺的那项
+            changed == "grams" || changed == "price" -> when {
+                g != null && p != null -> amountText = g.multiply(p)
+                    .setScale(2, RoundingMode.HALF_UP)
+                    .stripTrailingZeros()
+                    .toPlainString()
+                g != null && g.signum() > 0 && a != null && p == null ->
+                    priceText = a.divide(g, 2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+                p != null && p.signum() > 0 && a != null && g == null ->
+                    gramsText = a.divide(p, 4, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+            }
+            // 改总额：有克重就反算单价，有单价就反算克重
+            changed == "amount" -> when {
+                a != null && g != null && g.signum() > 0 ->
+                    priceText = a.divide(g, 2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+                a != null && p != null && p.signum() > 0 ->
+                    gramsText = a.divide(p, 4, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+            }
         }
     }
 
     val amountHint = when (category) {
         FamilyAssetCategory.LIABILITY -> "填剩余本金，不填月供或贷款总额"
         FamilyAssetCategory.FIXED -> "填入当前本金（不含未到期利息）"
-        FamilyAssetCategory.METAL -> "按 克重 × 单价 自动算，也可直接填当前市值"
+        FamilyAssetCategory.METAL -> "克重 × 单价 自动算总额；只填总额时会反算单价"
         else -> "填现在账户里的余额"
     }
     val nameHint = when (category) {
@@ -1261,7 +1279,10 @@ fun FamilyAssetEditSheet(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     SheetField(
                                         value = gramsText,
-                                        onValueChange = { gramsText = sanitizeDecimalInput(it); error = null },
+                                        onValueChange = {
+                                            gramsText = sanitizeDecimalInput(it); error = null
+                                            syncMetal("grams")
+                                        },
                                         placeholder = "克重 (g)",
                                         suffix = "g",
                                         keyboardType = KeyboardType.Decimal,
@@ -1269,7 +1290,10 @@ fun FamilyAssetEditSheet(
                                     )
                                     SheetField(
                                         value = priceText,
-                                        onValueChange = { priceText = sanitizeDecimalInput(it); error = null },
+                                        onValueChange = {
+                                            priceText = sanitizeDecimalInput(it); error = null
+                                            syncMetal("price")
+                                        },
                                         placeholder = "单价 (/g)",
                                         suffix = "/g",
                                         keyboardType = KeyboardType.Decimal,
@@ -1281,8 +1305,11 @@ fun FamilyAssetEditSheet(
 
                             SheetField(
                                 value = amountText,
-                                onValueChange = { amountText = sanitizeDecimalInput(it); error = null },
-                                placeholder = if (category == FamilyAssetCategory.METAL) "金额（自动计算）" else "金额",
+                                onValueChange = {
+                                    amountText = sanitizeDecimalInput(it); error = null
+                                    if (category == FamilyAssetCategory.METAL) syncMetal("amount")
+                                },
+                                placeholder = if (category == FamilyAssetCategory.METAL) "金额（克重 × 单价）" else "金额",
                                 prefix = if (currency == "CNY") "¥" else "$",
                                 keyboardType = KeyboardType.Decimal,
                             )
@@ -2032,5 +2059,111 @@ fun FamilyNetWorthBackfillSheet(
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. 固收到期提醒卡（7 天内到期 / 已到期）：列表里直接「转入现金」
+// ---------------------------------------------------------------------------
+
+/** [daysToMaturity] 转成人话：负数=已过期 */
+internal fun maturityLabel(daysToMaturity: Int?): String = when {
+    daysToMaturity == null -> ""
+    daysToMaturity < 0 -> "已到期 ${-daysToMaturity} 天"
+    daysToMaturity == 0 -> "今天到期"
+    else -> "还有 $daysToMaturity 天到期"
+}
+
+/**
+ * 固收到期提醒卡：只放「7 天内到期 / 已到期未处理」的固收条目，
+ * 右侧一个「转入现金」快捷操作（把这条改成现金类目，金额 = 本金 + 到期利息，净资产不变）。
+ */
+@Composable
+fun MaturityDueCard(
+    items: List<FamilyAssetItem>,
+    hidden: Boolean,
+    onRollIntoCash: (FamilyAssetItem) -> Unit,
+) {
+    if (items.isEmpty()) return
+    var pending by remember { mutableStateOf<FamilyAssetItem?>(null) }
+    AppCard {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("固收到期提醒", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                Spacer(Modifier.weight(1f))
+                Text("${items.size} 笔", fontSize = 11.5.sp, color = TextTertiary)
+            }
+            Spacer(Modifier.height(8.dp))
+            items.take(3).forEachIndexed { index, item ->
+                if (index > 0) Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = item.name,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = buildString {
+                                append(maturityLabel(item.daysToMaturity))
+                                if (!hidden && item.amount.signum() > 0) {
+                                    append(" · ")
+                                    append(MoneyFormatter.formatWithSymbol(item.amount, item.currency))
+                                }
+                            },
+                            fontSize = 11.sp,
+                            color = if ((item.daysToMaturity ?: 1) <= 0) UpRed else TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(ChipLightBg)
+                            .clickable { pending = item }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("转入现金", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                    }
+                }
+            }
+            if (items.size > 3) {
+                Spacer(Modifier.height(4.dp))
+                Text("还有 ${items.size - 3} 笔在明细里", fontSize = 11.sp, color = TextTertiary)
+            }
+        }
+    }
+
+    pending?.let { item ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text("转入现金", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary) },
+            text = {
+                Text(
+                    text = "把「${item.name}」改成现金类目，金额 = 本金" +
+                        ((item.matureInterest ?: BigDecimal.ZERO).takeIf { it.signum() > 0 }?.let {
+                            " + 到期利息 ${MoneyFormatter.formatWithSymbol(it, item.currency)}"
+                        } ?: "") +
+                        "。总资产不变，条目保留，之后还能编辑改回固收。",
+                    fontSize = 13.sp,
+                    color = TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pending = null
+                    onRollIntoCash(item)
+                }) { Text("确认转入", fontSize = 13.sp) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pending = null }) { Text("取消", fontSize = 13.sp) }
+            },
+        )
     }
 }

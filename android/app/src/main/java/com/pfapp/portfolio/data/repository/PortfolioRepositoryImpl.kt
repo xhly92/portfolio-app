@@ -399,7 +399,7 @@ class PortfolioRepositoryImpl @Inject constructor(
     override suspend fun performanceCurve(portfolioId: String?, range: String, currency: String): PerformanceCurve =
         withContext(io) {
             // 纯本机曲线：没攒到点位就返回空曲线，界面提示「还没有足够的历史点位」，不再等服务端
-            localSnapshots.portfolioCurve(portfolioId, range, currency)
+            localSnapshots.portfolioCurve(portfolioId, range, currency, localFxRates())
         }
 
     override suspend fun createPortfolio(name: String, baseCurrency: String, realizedPnl: BigDecimal?) = withContext(io) {

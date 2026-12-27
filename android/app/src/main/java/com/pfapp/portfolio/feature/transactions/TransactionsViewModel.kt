@@ -141,6 +141,7 @@ class TransactionsViewModel @Inject constructor(
         "SELL" -> "卖出"
         "DIVIDEND" -> "分红"
         "FEE" -> "费用"
+        "SPLIT" -> "拆股"
         else -> "流水"
     }
 }

@@ -12,6 +12,7 @@ import com.pfapp.portfolio.core.market.DirectQuoteClient
 import com.pfapp.portfolio.core.settings.SettingsStore
 import com.pfapp.portfolio.data.local.portfolio.LocalSnapshots
 import com.pfapp.portfolio.data.local.portfolio.LocalStore
+import com.pfapp.portfolio.data.local.portfolio.MaturityCalc
 import com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase
 import com.pfapp.portfolio.data.local.portfolio.toQuoteUpdate
 import dagger.hilt.EntryPoint
@@ -52,6 +53,9 @@ class DailyGuardWorker(
 
         // 1) 后台补采行情与当日快照（尽力而为，失败不阻断本地目录自动备份）
         runCatching { catchUpDailySnapshots(ep) }
+
+        // 1.5) 固收 / 定存到期提醒（本地通知，7 天内 / 已到期）
+        runCatching { remindMaturities(ep) }
 
         // 2) 自动备份（SAF 持久目录 / WebDAV）
         val config = ep.autoBackupConfigStore().current()
@@ -102,6 +106,15 @@ class DailyGuardWorker(
             ep.localSnapshots().samplePortfolios(fx)
             ep.localSnapshots().sampleFamily(fx)
         }
+    }
+
+    /** 固收 / 定存到期提醒：7 天内到期或已到期未处理的条目推一条本地通知。 */
+    private suspend fun remindMaturities(ep: GuardEntryPoint) {
+        val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+        val items = ep.db().portfolioDao().familyItems()
+        val due = MaturityCalc.dueSoon(items, today)
+        if (due.isEmpty()) return
+        MaturityNotifier.notify(applicationContext, due)
     }
 
     companion object {

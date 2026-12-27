@@ -68,12 +68,13 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
-private val SIDE_LABELS = listOf("买入", "卖出", "分红", "费用")
+private val SIDE_LABELS = listOf("买入", "卖出", "分红", "费用", "拆股")
 private val SIDE_KEYS = listOf(
     LedgerCalc.SIDE_BUY,
     LedgerCalc.SIDE_SELL,
     LedgerCalc.SIDE_DIVIDEND,
     LedgerCalc.SIDE_FEE,
+    LedgerCalc.SIDE_SPLIT,
 )
 
 /**
@@ -164,11 +165,14 @@ fun TransactionSheet(
         searching = false
     }
     val isTrade = side == LedgerCalc.SIDE_BUY || side == LedgerCalc.SIDE_SELL
+    // 拆股：数量×比例、均价÷比例，不产生现金流与已实现（这一行的 「数量」框填的是比例）
+    val isSplit = side == LedgerCalc.SIDE_SPLIT
     val qty = parsePositiveDecimal(qtyText)
     val price = parsePositiveDecimal(priceText)
     val amount = parsePositiveDecimal(amountText)
     val fee = parsePositiveDecimal(feeText) ?: BigDecimal.ZERO
     val dateValid = runCatching { LocalDate.parse(dateText.trim()) }.isSuccess
+    val splitRatioValid = !isSplit || (qty != null && LedgerCalc.isValidSplitRatio(qty))
 
     // 该标的的台账上下文：期初 + 未归档流水（升序）。没有台账（只存在于旧持仓）时退化成当前持仓。
     val book = symbolKey?.let { books[it] }
@@ -204,8 +208,12 @@ fun TransactionSheet(
     }
     val tooMuchToSell = side == LedgerCalc.SIDE_SELL && qty != null &&
         availableQuantity != null && qty > availableQuantity
-    val canSubmit = symbolKey != null && dateValid && !submitting && !tooMuchToSell && when (side) {
+    // 拆股前必须真的持有：否则重放时数量为 0，拆股等于什么都没做
+    val splitAllowed = !isSplit || (availableQuantity ?: BigDecimal.ZERO).signum() > 0
+    val canSubmit = symbolKey != null && dateValid && !submitting && !tooMuchToSell &&
+        splitRatioValid && splitAllowed && when (side) {
         LedgerCalc.SIDE_BUY, LedgerCalc.SIDE_SELL -> qty != null && price != null
+        LedgerCalc.SIDE_SPLIT -> qty != null
         else -> amount != null
     }
 
@@ -404,7 +412,23 @@ fun TransactionSheet(
                             onClick = { showDatePicker = true },
                         )
                         Spacer(Modifier.height(8.dp))
-                        if (isTrade) {
+                        if (isSplit) {
+                            // 拆股 / 送转 / 合股：只填比例（这一行的「数量」存的就是比例）
+                            TxField(
+                                label = "比例",
+                                value = qtyText,
+                                onValueChange = { qtyText = sanitizeDecimalInput(it) },
+                                placeholder = "1 拆 2 填 2，2 合 1 填 0.5",
+                                suffix = "×",
+                                numeric = true,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "拆股只按比例改股数与成本价，市值、成本总额与已实现盈亏都不变。",
+                                fontSize = 11.sp,
+                                color = TextTertiary,
+                            )
+                        } else if (isTrade) {
                             TxField(
                                 label = "数量",
                                 value = qtyText,
@@ -505,6 +529,22 @@ fun TransactionSheet(
                         modifier = Modifier.padding(top = 6.dp),
                     )
                 }
+                if (!splitAllowed) {
+                    Text(
+                        text = "这个标的在这一天之前没有持股，拆股不会生效",
+                        fontSize = 12.sp,
+                        color = Color(0xFFD9534F),
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                if (!splitRatioValid) {
+                    Text(
+                        text = "拆股比例需大于 0 且不等于 1（1 拆 2 填 2，2 合 1 填 0.5）",
+                        fontSize = 12.sp,
+                        color = Color(0xFFD9534F),
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
                 if (!dateValid) {
                     Text(
                         text = "日期格式应为 2026-12-26",
@@ -532,7 +572,7 @@ fun TransactionSheet(
                             TransactionDraft(
                                 side = side,
                                 tradeDate = dateText.trim(),
-                                quantity = if (isTrade) qty ?: BigDecimal.ZERO else BigDecimal.ZERO,
+                                quantity = if (isTrade || isSplit) qty ?: BigDecimal.ZERO else BigDecimal.ZERO,
                                 price = if (isTrade) price ?: BigDecimal.ZERO else BigDecimal.ZERO,
                                 amount = if (isTrade) BigDecimal.ZERO else amount ?: BigDecimal.ZERO,
                                 fee = fee,
@@ -561,6 +601,8 @@ private fun previewText(
 ): String = when (side) {
     LedgerCalc.SIDE_BUY ->
         "数量 ${MoneyFormatter.formatQuantity(step.quantityAfter)} 股 · 成本 ${MoneyFormatter.formatWithSymbol(step.avgCostAfter, currency)}"
+    LedgerCalc.SIDE_SPLIT ->
+        "数量 ${MoneyFormatter.formatQuantity(step.quantityAfter)} 股 · 成本 ${MoneyFormatter.formatWithSymbol(step.avgCostAfter, currency)}（已实现不变）"
     LedgerCalc.SIDE_SELL ->
         "已实现 ${MoneyFormatter.formatWithSymbol(step.realizedDelta, currency, signed = true)} · 剩余 ${MoneyFormatter.formatQuantity(step.quantityAfter)} 股" +
             if (step.quantityAfter.signum() == 0) "（本次清仓）" else ""

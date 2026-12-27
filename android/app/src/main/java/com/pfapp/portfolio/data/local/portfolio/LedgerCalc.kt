@@ -27,13 +27,21 @@ object LedgerCalc {
     const val SIDE_DIVIDEND = "DIVIDEND"
     const val SIDE_FEE = "FEE"
 
-    val SIDES = listOf(SIDE_BUY, SIDE_SELL, SIDE_DIVIDEND, SIDE_FEE)
+    /**
+     * 公司行动：拆股 / 送转 / 合股。**这一行的 `quantity` 存的是「比例」而不是股数**
+     * （1 拆 2 填 2、2 合 1 填 0.5）：数量 ×比例、均价 ÷比例，已实现盈亏与现金流都不变。
+     * 之所以复用 `quantity` 列，是为了不改 Room 表结构与备份 Schema。
+     */
+    const val SIDE_SPLIT = "SPLIT"
+
+    val SIDES = listOf(SIDE_BUY, SIDE_SELL, SIDE_DIVIDEND, SIDE_FEE, SIDE_SPLIT)
 
     fun sideLabel(side: String): String = when (side) {
         SIDE_BUY -> "买入"
         SIDE_SELL -> "卖出"
         SIDE_DIVIDEND -> "分红"
         SIDE_FEE -> "费用"
+        SIDE_SPLIT -> "拆股"
         else -> side
     }
 
@@ -74,8 +82,14 @@ object LedgerCalc {
         SIDE_SELL -> tx.quantity.multiply(tx.price, MC).subtract(tx.fee, MC)
         SIDE_DIVIDEND -> tx.amount.subtract(tx.fee, MC)
         SIDE_FEE -> tx.amount.negate()
+        // 拆股只是按比例改数量与均价，不产生现金
+        SIDE_SPLIT -> BigDecimal.ZERO
         else -> BigDecimal.ZERO
     }
+
+    /** 拆股比例是否可用（>0 且不是 1:1 的空操作） */
+    fun isValidSplitRatio(ratio: BigDecimal): Boolean =
+        ratio.signum() > 0 && ratio.compareTo(BigDecimal.ONE) != 0
 
     /** 重放一整串流水（`txs` 需已按 tradeDate / createdAt 升序）。 */
     fun replay(
@@ -107,6 +121,14 @@ object LedgerCalc {
                 }
                 SIDE_DIVIDEND -> realized = realized.add(tx.amount.subtract(tx.fee, MC), MC)
                 SIDE_FEE -> realized = realized.subtract(tx.amount, MC)
+                SIDE_SPLIT -> {
+                    // 数量 ×比例、均价 ÷比例：市值与成本总额不变，已实现不动
+                    val ratio = tx.quantity
+                    if (isValidSplitRatio(ratio) && q.signum() > 0) {
+                        q = q.multiply(ratio, MC)
+                        c = c.divide(ratio, MC)
+                    }
+                }
             }
             cash = cash.add(cashFlowOf(tx), MC)
         }
@@ -147,6 +169,13 @@ object LedgerCalc {
                 }
                 SIDE_DIVIDEND -> realized = realized.add(tx.amount.subtract(tx.fee, MC), MC)
                 SIDE_FEE -> realized = realized.subtract(tx.amount, MC)
+                SIDE_SPLIT -> {
+                    val ratio = tx.quantity
+                    if (isValidSplitRatio(ratio) && q.signum() > 0) {
+                        q = q.multiply(ratio, MC)
+                        c = c.divide(ratio, MC)
+                    }
+                }
             }
             val flow = cashFlowOf(tx)
             cash = cash.add(flow, MC)
@@ -211,4 +240,95 @@ object LedgerCalc {
     /** 币种换算（委托 [FxRates]）：CNY 恒为 1，USD / HKD 经 CNY 中转；缺汇率时原样返回。 */
     fun convert(amount: BigDecimal, from: String, to: String, fx: FxRates): BigDecimal =
         fx.convert(amount, from, to)
+
+    // ---------------- 剔除资金进出的收益曲线 ----------------
+
+    /** 资金流一行：`cashFlow` 已折到展示币种（买入为负、卖出/分红为正、拆股为 0）。 */
+    data class FlowRow(val tradeDate: String, val cashFlow: BigDecimal)
+
+    /** 曲线上一个点：累计收益额 / 累计投入本金 / 收益率（%）。 */
+    data class CurvePoint(
+        val profit: BigDecimal,
+        val capital: BigDecimal,
+        val returnPct: BigDecimal,
+    )
+
+    /**
+     * 剔除加减仓失真的累计收益曲线（券商口径：**累计收益 ÷ 累计投入本金**）。
+     *
+     * - `values`：每天采样到的组合市值，按日期升序，**第一点即区间起点**；
+     * - `flows`：流水现金流，起点当天的流水已经体现在起点市值里，故只算 `> 起点日期` 的；
+     * - 当日累计投入本金 = 起点市值 − Σ现金流（买入使本金增加、卖出/分红使本金减少）；
+     * - 累计收益 = 当日市值 − 累计投入本金；收益率 = 累计收益 ÷ 累计投入本金。
+     *
+     * 这样「中途加仓」不会把市值抬高当成赚了，「途中取钱」也不会被当成亏了；
+     * 本金被取到 ≤0 时收益率记 0（不再伪造比例），收益额照实给。
+     */
+    fun adjustedCurve(values: List<Pair<String, BigDecimal>>, flows: List<FlowRow>): List<CurvePoint> {
+        if (values.isEmpty()) return emptyList()
+        val baseDate = values.first().first
+        val window = flows.filter { it.tradeDate > baseDate }.sortedBy { it.tradeDate }
+        var capital = values.first().second
+        var cursor = 0
+        val out = ArrayList<CurvePoint>(values.size)
+        values.forEach { (date, value) ->
+            while (cursor < window.size && window[cursor].tradeDate <= date) {
+                capital = capital.subtract(window[cursor].cashFlow, MC)
+                cursor++
+            }
+            val profit = value.subtract(capital, MC)
+            val pct = if (capital.signum() <= 0) BigDecimal.ZERO
+            else profit.multiply(BigDecimal(100)).divide(capital, 2, RoundingMode.HALF_UP)
+            out += CurvePoint(profit = q6(profit), capital = q6(capital), returnPct = pct)
+        }
+        return out
+    }
+
+    // ---------------- 流水区间统计（本月 / 今年 / 全部） ----------------
+
+    /** 区间统计的一行：金额都已被调用方折到组合基准币种，这里只做加总（纯函数，好测）。 */
+    data class StatRow(
+        val tradeDate: String,
+        val side: String,
+        val realizedDelta: BigDecimal,
+        val amount: BigDecimal,
+        val fee: BigDecimal,
+        val cashFlow: BigDecimal,
+    )
+
+    /**
+     * 一个区间的合计：[from] 是含首日的 ISO 日期前缀（`2026-12` / `2026` / 空串=全部），
+     * 直接按字符串比较即可（`yyyy-MM-dd` 字典序与时序一致）。
+     */
+    data class PeriodStat(
+        val label: String,
+        val realized: BigDecimal,
+        val dividend: BigDecimal,
+        val fee: BigDecimal,
+        val netCashFlow: BigDecimal,
+        val count: Int,
+    )
+
+    fun periodStat(label: String, rows: List<StatRow>, from: String): PeriodStat {
+        val hit = if (from.isEmpty()) rows else rows.filter { it.tradeDate >= from }
+        var realized = BigDecimal.ZERO
+        var dividend = BigDecimal.ZERO
+        var fee = BigDecimal.ZERO
+        var cash = BigDecimal.ZERO
+        hit.forEach { r ->
+            realized = realized.add(r.realizedDelta, MC)
+            cash = cash.add(r.cashFlow, MC)
+            // 独立「费用」流水记在 amount 上，买卖/分红的费用记在 fee 上，两者都算手续费支出
+            fee = fee.add(r.fee, MC).add(if (r.side == SIDE_FEE) r.amount else BigDecimal.ZERO, MC)
+            if (r.side == SIDE_DIVIDEND) dividend = dividend.add(r.amount, MC)
+        }
+        return PeriodStat(
+            label = label,
+            realized = q6(realized),
+            dividend = q6(dividend),
+            fee = q6(fee),
+            netCashFlow = q6(cash),
+            count = hit.size,
+        )
+    }
 }

@@ -171,6 +171,20 @@ fun FamilyAssetScreen(
                                     item(key = "hero") {
                                         NetWorthHeroCard(summary = summary, hidden = hideAmounts, fx = state.fx)
                                     }
+                                    // 固收 / 定存 7 天内到期（或已到期未处理）：置顶提醒，一键转入现金
+                                    val dueFixed = summary.items.filter { item ->
+                                        item.category == FamilyAssetCategory.FIXED &&
+                                            (item.daysToMaturity ?: Int.MAX_VALUE) <= 7
+                                    }
+                                    if (dueFixed.isNotEmpty()) {
+                                        item(key = "maturity_due") {
+                                            MaturityDueCard(
+                                                items = dueFixed,
+                                                hidden = hideAmounts,
+                                                onRollIntoCash = { vm.rollIntoCash(it) },
+                                            )
+                                        }
+                                    }
                                     if (summary.isEmpty) {
                                         item(key = "empty_guide") {
                                             EmptyGuideCard(onStart = onOpenDetail)

@@ -32,8 +32,8 @@ android {
         applicationId = "com.pfapp.portfolio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 111
-        versionName = "1.38.0"
+        versionCode = 112
+        versionName = "1.39.0"
 
         // 内置服务地址与访问凭证（打在 BuildConfig 里，运行时无需配置）
         buildConfigField(

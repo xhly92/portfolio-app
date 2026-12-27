@@ -7,7 +7,9 @@ import com.pfapp.portfolio.core.network.AppError
 import com.pfapp.portfolio.core.network.userMessage
 import com.pfapp.portfolio.core.settings.SettingsRepository
 import com.pfapp.portfolio.domain.model.AppSettings
+import com.pfapp.portfolio.domain.model.FamilyAssetCategory
 import com.pfapp.portfolio.domain.model.FamilyAssetDraft
+import com.pfapp.portfolio.domain.model.FamilyAssetItem
 import com.pfapp.portfolio.domain.model.FamilyAssetSummary
 import com.pfapp.portfolio.domain.model.FamilyAssetSnapshot
 import com.pfapp.portfolio.domain.model.Fx
@@ -23,6 +25,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.math.BigDecimal
+import java.math.RoundingMode
 import javax.inject.Inject
 
 data class FamilyAssetUiState(
@@ -175,6 +179,44 @@ class FamilyAssetViewModel @Inject constructor(
                 load(showLoading = false, silent = true)
             } catch (e: AppError) {
                 _messages.trySend("保存失败：${e.userMessage()}")
+            } finally {
+                _uiState.update { it.copy(saving = false) }
+            }
+        }
+    }
+
+    /** 固收到期：把这条改成一笔现金（本金 + 到期利息），净资产不变、条目仍在，可再编辑改回。 */
+    fun rollIntoCash(item: FamilyAssetItem) {
+        if (_uiState.value.saving) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(saving = true) }
+            try {
+                val interest = item.matureInterest ?: BigDecimal.ZERO
+                val total = item.amount.add(interest)
+                val note = buildString {
+                    append(item.maturityDate?.toString() ?: "到期")
+                    append(" 到期转入现金（本金 ")
+                    append(item.amount.setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString())
+                    if (interest.signum() > 0) {
+                        append(" + 利息 ")
+                        append(interest.setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString())
+                    }
+                    append("）")
+                }
+                repository.updateItem(
+                    item.id,
+                    FamilyAssetDraft(
+                        category = FamilyAssetCategory.CASH,
+                        name = item.name,
+                        amount = total,
+                        currency = item.currency,
+                        note = note,
+                    ),
+                )
+                _messages.trySend("已转入现金：${item.name}")
+                load(showLoading = false, silent = true)
+            } catch (e: AppError) {
+                _messages.trySend("转入现金失败：${e.userMessage()}")
             } finally {
                 _uiState.update { it.copy(saving = false) }
             }

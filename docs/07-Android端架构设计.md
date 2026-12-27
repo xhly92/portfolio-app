@@ -1038,3 +1038,20 @@ App 的「服务器地址」就是一个普通 URL（`normalizeBaseUrl` 支持 `
 - **Tab 容器改成 route 驱动**：`AppNavHost` 的 Tab 保活从「按下标」改为「按 route」（`visitedTabs: SnapshotStateMap<String, Boolean>`），这样「极简记账模式」动态增减 AI Tab 时不会错位、也不丢已加载页面；正停在被隐藏的 Tab 上会自动回到「组合」。
 - **极简记账模式的数据含义**：只是一个展示与请求开关（`AppSettings.minimalMode`），不改任何计算口径；关掉 AI Tab 时首页的 AI 体检入口卡一起隐藏，避免死入口。
 
+## 23. v1.39.0 第 3 步 + 批次导入（as-built，2026-12-27）
+
+`docs/17` 第 3 步（进阶统计与资产细节）与 P2 余项（CSV / 券商文本导入）落地，后端零改动，133 个 JVM 用例全绿。
+
+**新文件**
+- `data/local/portfolio/MaturityCalc.kt`：固收到期口径纯函数（`category = fixed` + 有到期日，剩余天数 ≤7 天或已过期命中，按剩余天数升序）。
+- `data/backup/MaturityNotifier.kt`：本地通知（渠道「固收到期提醒」，最多列 4 条，点通知进 `MainActivity`；Android 13+ 未授权静默跳过）。
+- `data/local/portfolio/ImportParser.kt`：券商文本 / CSV 解析纯函数（持仓 / 流水双形态、自动识别分隔符与表头、代码与日期归一化、重复持仓加权合并）。
+- `feature/importflow/ImportViewModel.kt` + `ImportScreen.kt`：粘贴或 SAF 选 CSV → 预检 → 写入本机库；路由 `Routes.IMPORT`，入口在流水页筛选行右上「批量导入 ›」。
+
+**口径决策（改代码前先看这几条）**
+- **`SPLIT` 复用 `quantity` 列存比例**（1 拆 2 填 2、2 合 1 填 0.5）：不新增列、不做 Room 迁移、不动备份 Schema v1；`replay` 里 `q *= ratio`、`c /= ratio`，已实现与现金流都不变，所以拆股不会污染区间统计与收益曲线。
+- **收益曲线的收益额与收益率统一由 `LedgerCalc.adjustedCurve` 产出**：`累计投入本金 = 起点市值 − Σ(起点之后现金流)`、`累计收益 = 市值 − 本金`。以后任何「加仓/取钱」相关口径改动都要先改这个纯函数和它的 4 个单测，别在 Repository 里另算一套。
+- **流水统计只统计未归档流水**：被「改持仓 / 删持仓」折进期初的流水不再计入本月/今年/全部统计，界面上用 `archivedCount` 明确提示「另有 N 笔已并入期初」。
+- **到期转入现金是「改类目」不是「新增一条」**：`rollIntoCash` 把该条改成现金类目、金额 = 本金 + 到期利息、备注写清本金与利息，净资产不变、条目保留，可再编辑改回固收（不产生重复条目、不需要回滚逻辑）。
+- **贵金属三向联动写在 `onValueChange` 里**（`syncMetal`），不用 `LaunchedEffect` 反向推导：避免「程序改金额 → 触发重新计算 → 又改回单价」的抖动。
+

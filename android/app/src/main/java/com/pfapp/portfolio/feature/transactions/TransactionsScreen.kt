@@ -67,22 +67,25 @@ import com.pfapp.portfolio.core.ui.theme.TextSecondary
 import com.pfapp.portfolio.core.ui.theme.TextTertiary
 import com.pfapp.portfolio.domain.model.ClosedPosition
 import com.pfapp.portfolio.domain.model.TransactionDraft
+import com.pfapp.portfolio.domain.model.TxPeriodStat
 import com.pfapp.portfolio.domain.model.TransactionRecord
 import java.math.BigDecimal
 
-private val FILTER_LABELS = listOf("全部", "买入", "卖出", "分红", "费用")
+private val FILTER_LABELS = listOf("全部", "买入", "卖出", "分红", "费用", "拆股")
 private val FILTER_KEYS = listOf(
     "",
     LedgerCalc.SIDE_BUY,
     LedgerCalc.SIDE_SELL,
     LedgerCalc.SIDE_DIVIDEND,
     LedgerCalc.SIDE_FEE,
+    LedgerCalc.SIDE_SPLIT,
 )
 
 /** 流水页：累计已实现 + 期间筛选 + 按日期分组的流水明细。 */
 @Composable
 fun TransactionsScreen(
     onBack: () -> Unit,
+    onOpenImport: () -> Unit = {},
     vm: TransactionsViewModel = hiltViewModel(),
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -167,11 +170,39 @@ fun TransactionsScreen(
                             )
                         }
                         item(key = "filter") {
-                            CompactSegmented(
-                                options = FILTER_LABELS,
-                                selectedIndex = FILTER_KEYS.indexOf(state.filter).coerceAtLeast(0),
-                                onSelect = { vm.setFilter(FILTER_KEYS[it]) },
-                            )
+                            Column {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        text = "批量导入 ›",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextSecondary,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .clickable(onClick = onOpenImport)
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                CompactSegmented(
+                                    options = FILTER_LABELS,
+                                    selectedIndex = FILTER_KEYS.indexOf(state.filter).coerceAtLeast(0),
+                                    onSelect = { vm.setFilter(FILTER_KEYS[it]) },
+                                )
+                            }
+                        }
+                        if (!page?.stats.isNullOrEmpty()) {
+                            item(key = "stats") {
+                                StatsCard(
+                                    stats = page.stats,
+                                    currency = page.baseCurrency,
+                                    archivedCount = page.archivedCount,
+                                )
+                            }
                         }
                         if (state.symbolFilter.isBlank() && !page?.closed.isNullOrEmpty()) {
                             item(key = "closed") {
@@ -281,6 +312,60 @@ fun TransactionsScreen(
                 showOpeningDialog = false
             },
         )
+    }
+}
+
+@Composable
+private fun StatsCard(
+    stats: List<TxPeriodStat>,
+    currency: String,
+    archivedCount: Int,
+) {
+    var index by remember { mutableStateOf(2) } // 默认「全部」，与「累计」直觉一致
+    val stat = stats.getOrNull(index) ?: return
+    val pnlColors = LocalPnlColors.current
+    AppCard {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("流水统计", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                Spacer(Modifier.weight(1f))
+                Text("${stat.count} 笔", fontSize = 11.5.sp, color = TextTertiary)
+            }
+            Spacer(Modifier.height(8.dp))
+            CompactSegmented(
+                options = stats.map { it.label },
+                selectedIndex = index.coerceIn(0, (stats.size - 1).coerceAtLeast(0)),
+                onSelect = { index = it },
+            )
+            Spacer(Modifier.height(10.dp))
+            StatLine("已实现盈亏", MoneyFormatter.formatWithSymbol(stat.realized, currency, signed = true),
+                valueColor = if (stat.realized.signum() == 0) TextPrimary else pnlColors.colorFor(stat.realized))
+            StatLine("累计分红", MoneyFormatter.formatWithSymbol(stat.dividend, currency))
+            StatLine("累计费用", MoneyFormatter.formatWithSymbol(stat.fee, currency))
+            StatLine("净现金流", MoneyFormatter.formatWithSymbol(stat.netCashFlow, currency, signed = true),
+                valueColor = if (stat.netCashFlow.signum() == 0) TextPrimary else pnlColors.colorFor(stat.netCashFlow))
+            if (archivedCount > 0) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "另有 $archivedCount 笔已并入期初，不计入上方统计",
+                    fontSize = 11.sp,
+                    color = TextTertiary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatLine(label: String, value: String, valueColor: Color = TextPrimary) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 12.5.sp, color = TextSecondary, modifier = Modifier.weight(1f))
+        Text(value, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = valueColor)
     }
 }
 
@@ -507,6 +592,8 @@ private fun subtitleOf(row: TransactionRecord): String = when (row.side) {
     LedgerCalc.SIDE_BUY, LedgerCalc.SIDE_SELL ->
         "${LedgerCalc.sideLabel(row.side)} ${MoneyFormatter.formatQuantity(row.quantity)} 股 @ ${MoneyFormatter.formatQuantity(row.price)}" +
             if (row.fee.signum() > 0) " · 费 ${MoneyFormatter.formatQuantity(row.fee)}" else ""
+    LedgerCalc.SIDE_SPLIT ->
+        "拆股 比例 ×${MoneyFormatter.formatQuantity(row.quantity)}（股数与成本价按比例调整）"
     else ->
         "${LedgerCalc.sideLabel(row.side)} ${MoneyFormatter.formatQuantity(row.amount)} ${row.currency}" +
             if (row.fee.signum() > 0) " · 费 ${MoneyFormatter.formatQuantity(row.fee)}" else ""

@@ -63,6 +63,7 @@ import com.pfapp.portfolio.feature.familyasset.FamilyAssetTrendScreen
 import com.pfapp.portfolio.feature.holdingadd.AddHoldingScreen
 import com.pfapp.portfolio.feature.holdingdetail.HoldingDetailScreen
 import com.pfapp.portfolio.feature.home.HomeScreen
+import com.pfapp.portfolio.feature.importflow.ImportScreen
 import com.pfapp.portfolio.feature.performance.PerformanceScreen
 import com.pfapp.portfolio.feature.portfolio.PortfolioManageScreen
 import com.pfapp.portfolio.feature.settings.SettingsScreen
@@ -387,7 +388,13 @@ fun PortfolioAppRoot(appVm: AppViewModel = hiltViewModel()) {
                     navArgument("side") { type = NavType.StringType; nullable = true; defaultValue = "" },
                 ),
             ) {
-                TransactionsScreen(onBack = { navController.popBackStack() })
+                TransactionsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenImport = { navController.navigate(Routes.IMPORT) },
+                )
+            }
+            composable(route = Routes.IMPORT) {
+                ImportScreen(onBack = { navController.popBackStack() })
             }
             composable(
                 route = Routes.PERFORMANCE_PATTERN,

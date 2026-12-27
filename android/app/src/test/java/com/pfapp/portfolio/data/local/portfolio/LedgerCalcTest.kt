@@ -171,4 +171,140 @@ class LedgerCalcTest {
         assertEquals(0, step.realizedDelta.compareTo(d("80")))
         assertFalse(step.clamped)
     }
+
+    // ---------------- 拆股 / 送转（SPLIT） ----------------
+
+    private fun LedgerCalc.Tx.split(ratio: String) =
+        copy(side = LedgerCalc.SIDE_SPLIT, quantity = d(ratio))
+
+    @Test
+    fun `1 拆 2 股数翻倍成本减半 已实现与现金流不变`() {
+        val txs = listOf(empty.buy("100", "10"), empty.split("2"))
+        val s = LedgerCalc.replay(d("0"), d("0"), d("0"), txs)
+        assertEquals(0, s.quantity.compareTo(d("200")))
+        assertEquals(0, s.avgCost.compareTo(d("5")))
+        assertEquals(0, s.realized.signum())
+        // 只有买入那笔有现金流出
+        assertEquals(0, s.cashFlow.compareTo(d("-1000")))
+        // 市值口径不变：200 × 5 = 1000
+        assertEquals(0, s.quantity.multiply(s.avgCost).compareTo(d("1000")))
+    }
+
+    @Test
+    fun `2 合 1 股数减半成本翻倍 且拆股后卖出盈亏按新成本算`() {
+        val txs = listOf(empty.buy("100", "10"), empty.split("0.5"), empty.sell("50", "30"))
+        val s = LedgerCalc.replay(d("0"), d("0"), d("0"), txs)
+        assertEquals(0, s.quantity.signum())
+        // 卖 50 股，成本 20 → (30 − 20) × 50 = 500
+        assertEquals(0, s.realized.compareTo(d("500")))
+    }
+
+    @Test
+    fun `拆股比例非法或没有持股时是空操作`() {
+        val noHolding = LedgerCalc.replay(d("0"), d("0"), d("0"), listOf(empty.split("2")))
+        assertEquals(0, noHolding.quantity.signum())
+        assertEquals(0, noHolding.avgCost.signum())
+
+        val oneToOne = LedgerCalc.replay(d("10"), d("10"), d("0"), listOf(empty.split("1")))
+        assertEquals(0, oneToOne.quantity.compareTo(d("10")))
+        assertEquals(0, oneToOne.avgCost.compareTo(d("10")))
+
+        assertFalse(LedgerCalc.isValidSplitRatio(d("0")))
+        assertFalse(LedgerCalc.isValidSplitRatio(d("1")))
+        assertTrue(LedgerCalc.isValidSplitRatio(d("1.5")))
+    }
+
+    @Test
+    fun `拆股这一步不给已实现增量 也不产生现金`() {
+        val (_, steps) = LedgerCalc.replaySteps(
+            d("0"), d("0"), d("0"),
+            listOf(empty.buy("10", "100"), empty.split("3")),
+        )
+        assertEquals(0, steps[1].realizedDelta.signum())
+        assertEquals(0, steps[1].cashFlow.signum())
+        assertEquals(0, steps[1].quantityAfter.compareTo(d("30")))
+        assertEquals(0, steps[1].avgCostAfter.compareTo(d("33.333333")))
+    }
+
+    // ---------------- 区间统计（本月 / 今年 / 全部） ----------------
+
+    private fun statRow(date: String, side: String, realized: String, amount: String, fee: String, cash: String) =
+        LedgerCalc.StatRow(
+            tradeDate = date,
+            side = side,
+            realizedDelta = d(realized),
+            amount = d(amount),
+            fee = d(fee),
+            cashFlow = d(cash),
+        )
+
+    // ---------------- 剔除加减仓失真的收益曲线 ----------------
+
+    private fun flow(date: String, cash: String) = LedgerCalc.FlowRow(date, d(cash))
+
+    @Test
+    fun `中途加仓不会被算成赚了`() {
+        // 起点 1000，当天涨到 1100；第二天又买入 1000，市值变 2100
+        val values = listOf("2026-12-01" to d("1000"), "2026-12-02" to d("2100"))
+        val flows = listOf(flow("2026-12-02", "-1000"))
+        val pts = LedgerCalc.adjustedCurve(values, flows)
+        assertEquals(0, pts[0].capital.compareTo(d("1000")))
+        assertEquals(0, pts[0].returnPct.compareTo(BigDecimal.ZERO))
+        // 本金 2000，收益 100 → 5%，而不是 (2100-1000)/1000 = 110%
+        assertEquals(0, pts[1].capital.compareTo(d("2000")))
+        assertEquals(0, pts[1].profit.compareTo(d("100")))
+        assertEquals(0, pts[1].returnPct.compareTo(d("5")))
+    }
+
+    @Test
+    fun `途中取钱不会被算成亏损`() {
+        val values = listOf("2026-12-01" to d("1000"), "2026-12-05" to d("900"))
+        // 卖掉 300（现金流入 300）：本金 1000-300=700，市值 900 → 赚 200
+        val pts = LedgerCalc.adjustedCurve(values, listOf(flow("2026-12-05", "300")))
+        assertEquals(0, pts[1].capital.compareTo(d("700")))
+        assertEquals(0, pts[1].profit.compareTo(d("200")))
+        assertEquals(0, pts[1].returnPct.compareTo(d("28.57")))
+    }
+
+    @Test
+    fun `起点当天的流水已经在起点市值里 不重复计入本金`() {
+        val values = listOf("2026-12-01" to d("1000"), "2026-12-02" to d("1000"))
+        val pts = LedgerCalc.adjustedCurve(values, listOf(flow("2026-12-01", "-1000")))
+        assertEquals(0, pts[1].capital.compareTo(d("1000")))
+        assertEquals(0, pts[1].returnPct.compareTo(BigDecimal.ZERO))
+    }
+
+    @Test
+    fun `本金被取空时收益率记 0 且不造出无穷大`() {
+        val values = listOf("2026-12-01" to d("1000"), "2026-12-03" to d("0"))
+        val pts = LedgerCalc.adjustedCurve(values, listOf(flow("2026-12-02", "1000")))
+        assertEquals(0, pts[1].capital.signum())
+        assertEquals(0, pts[1].returnPct.compareTo(BigDecimal.ZERO))
+    }
+
+    @Test
+    fun `区间统计按日期前缀切分 分红与费用分别累加`() {
+        val rows = listOf(
+            statRow("2025-11-03", LedgerCalc.SIDE_SELL, "100", "0", "2", "598"),
+            statRow("2026-01-15", LedgerCalc.SIDE_DIVIDEND, "48", "50", "2", "48"),
+            statRow("2026-12-02", LedgerCalc.SIDE_BUY, "0", "0", "5", "-2005"),
+            statRow("2026-12-20", LedgerCalc.SIDE_FEE, "-30", "30", "0", "-30"),
+        )
+        val all = LedgerCalc.periodStat("全部", rows, "")
+        assertEquals(4, all.count)
+        assertEquals(0, all.realized.compareTo(d("118")))
+        assertEquals(0, all.dividend.compareTo(d("50")))
+        // 2 + 2 + 5 + 30 = 39
+        assertEquals(0, all.fee.compareTo(d("39")))
+        assertEquals(0, all.netCashFlow.compareTo(d("-1389")))
+
+        val year = LedgerCalc.periodStat("今年", rows, "2026-01-01")
+        assertEquals(3, year.count)
+        assertEquals(0, year.realized.compareTo(d("18")))
+
+        val month = LedgerCalc.periodStat("本月", rows, "2026-12-01")
+        assertEquals(2, month.count)
+        assertEquals(0, month.realized.compareTo(d("-30")))
+        assertEquals(0, month.netCashFlow.compareTo(d("-2035")))
+    }
 }

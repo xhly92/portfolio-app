@@ -8,6 +8,7 @@ import com.pfapp.portfolio.data.api.HoldingViewDto
 import com.pfapp.portfolio.data.api.OverviewOutDto
 import com.pfapp.portfolio.data.api.PortfolioSummaryOutDto
 import com.pfapp.portfolio.domain.model.ClosedPosition
+import com.pfapp.portfolio.domain.model.TxPeriodStat
 import com.pfapp.portfolio.domain.model.LedgerBook
 import com.pfapp.portfolio.domain.model.LedgerHolding
 import com.pfapp.portfolio.domain.model.TransactionRecord
@@ -846,6 +847,32 @@ class LocalStore @Inject constructor(
                 )
             }
 
+            // 区间统计（本月 / 今年 / 全部）：只统计未归档流水，金额逐行折到组合基准币种
+            val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+            val monthFrom = "%04d-%02d-01".format(today.year, today.monthValue)
+            val yearFrom = "%04d-01-01".format(today.year)
+            val statRows = rows.filter { !it.archived }.map { r ->
+                LedgerCalc.StatRow(
+                    tradeDate = r.tradeDate,
+                    side = r.side,
+                    realizedDelta = fx.convert(r.realizedDelta, r.currency, base),
+                    amount = fx.convert(r.amount, r.currency, base),
+                    fee = fx.convert(r.fee, r.currency, base),
+                    cashFlow = fx.convert(r.cashFlow, r.currency, base),
+                )
+            }
+            val stats = listOf("本月" to monthFrom, "今年" to yearFrom, "全部" to "").map { (label, from) ->
+                val s = LedgerCalc.periodStat(label, statRows, from)
+                TxPeriodStat(
+                    label = s.label,
+                    realized = s.realized,
+                    dividend = s.dividend,
+                    fee = s.fee,
+                    netCashFlow = s.netCashFlow,
+                    count = s.count,
+                )
+            }
+
             TransactionsPage(
                 portfolioId = portfolioId,
                 portfolioName = portfolio.name,
@@ -858,6 +885,8 @@ class LocalStore @Inject constructor(
                 ),
                 holdings = holdings,
                 books = books,
+                stats = stats,
+                archivedCount = rows.count { it.archived },
                 // 补记历史：已清仓标的也能选；它们的数量是 0，只能记「买入（补建仓）」或分红 / 费用
                 candidates = holdings + closed.map { c ->
                     LedgerHolding(

@@ -10,6 +10,8 @@ object Routes {
     const val ASSET_ALLOCATION = "assets/allocation"
     const val AI = "ai"
     const val SETTINGS = "settings"
+    /** CSV / 券商持仓文本批量导入 */
+    const val IMPORT = "import"
 
     const val ADD_HOLDING_PATTERN = "addHolding?portfolioId={portfolioId}"
     const val HOLDING_DETAIL_PATTERN = "holding/{portfolioId}/{holdingId}"
