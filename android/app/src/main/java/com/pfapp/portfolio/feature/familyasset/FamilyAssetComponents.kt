@@ -785,75 +785,78 @@ private fun CategorySubRow(label: String, amountText: String, muted: Boolean = f
 /** 分类线性图标（1.6dp 描边，18dp）：现金钱包 / 固收票据 / 贵金属金锭 / 投资上升线 / 负债减号 */
 @Composable
 private fun CategoryGlyph(key: String, color: Color) {
-    Canvas(Modifier.size(18.dp)) {
-        val strokeW = 1.6.dp.toPx()
-        val stroke = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val w = size.width
-        val h = size.height
-        when (key) {
-            "cash" -> {
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(w * 0.10f, h * 0.24f),
-                    size = Size(w * 0.80f, h * 0.56f),
-                    cornerRadius = CornerRadius(w * 0.12f),
-                    style = stroke,
-                )
-                drawCircle(color = color, radius = w * 0.06f, center = Offset(w * 0.70f, h * 0.52f))
-            }
-            "investment" -> {
-                drawPath(
+    // v1.48.12：Canvas 每次重绘都会 new Stroke / Path；改用 drawWithCache 预建 Path 与 Stroke，重绘零临时对象
+    Spacer(
+        Modifier
+            .size(18.dp)
+            .drawWithCache {
+                val strokeW = 1.6.dp.toPx()
+                val stroke = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val w = size.width
+                val h = size.height
+                val trendPath = if (key == "investment") {
                     Path().apply {
                         moveTo(w * 0.12f, h * 0.72f)
                         lineTo(w * 0.40f, h * 0.46f)
                         lineTo(w * 0.58f, h * 0.60f)
                         lineTo(w * 0.88f, h * 0.28f)
-                    },
-                    color = color,
-                    style = stroke,
-                )
-                drawPath(
+                    }
+                } else null
+                val trendHeadPath = if (key == "investment") {
                     Path().apply {
                         moveTo(w * 0.64f, h * 0.28f)
                         lineTo(w * 0.88f, h * 0.28f)
                         lineTo(w * 0.88f, h * 0.52f)
-                    },
-                    color = color,
-                    style = stroke,
-                )
-            }
-            "metal" -> {
-                // 金锭
-                drawPath(
+                    }
+                } else null
+                val ingotPath = if (key == "metal") {
                     Path().apply {
                         moveTo(w * 0.24f, h * 0.28f)
                         lineTo(w * 0.76f, h * 0.28f)
                         lineTo(w * 0.94f, h * 0.78f)
                         lineTo(w * 0.06f, h * 0.78f)
                         close()
-                    },
-                    color = color,
-                    style = stroke,
-                )
-                drawLine(color, Offset(w * 0.34f, h * 0.50f), Offset(w * 0.66f, h * 0.50f), strokeWidth = strokeW, cap = StrokeCap.Round)
-            }
-            "liability" -> {
-                drawCircle(color = color, radius = w * 0.36f, center = center, style = stroke)
-                drawLine(color, Offset(w * 0.32f, h * 0.50f), Offset(w * 0.68f, h * 0.50f), strokeWidth = strokeW, cap = StrokeCap.Round)
-            }
-            else -> {
-                val s = w * 0.22f
-                listOf(
-                    Offset(w * 0.14f, h * 0.14f),
-                    Offset(w * 0.62f, h * 0.14f),
-                    Offset(w * 0.14f, h * 0.62f),
-                    Offset(w * 0.62f, h * 0.62f),
-                ).forEach {
-                    drawRoundRect(color = color, topLeft = it, size = Size(s, s), cornerRadius = CornerRadius(s * 0.3f), style = stroke)
+                    }
+                } else null
+                onDrawBehind {
+                    when (key) {
+                        "cash" -> {
+                            drawRoundRect(
+                                color = color,
+                                topLeft = Offset(w * 0.10f, h * 0.24f),
+                                size = Size(w * 0.80f, h * 0.56f),
+                                cornerRadius = CornerRadius(w * 0.12f),
+                                style = stroke,
+                            )
+                            drawCircle(color = color, radius = w * 0.06f, center = Offset(w * 0.70f, h * 0.52f))
+                        }
+                        "investment" -> {
+                            drawPath(trendPath!!, color = color, style = stroke)
+                            drawPath(trendHeadPath!!, color = color, style = stroke)
+                        }
+                        "metal" -> {
+                            drawPath(ingotPath!!, color = color, style = stroke)
+                            drawLine(color, Offset(w * 0.34f, h * 0.50f), Offset(w * 0.66f, h * 0.50f), strokeWidth = strokeW, cap = StrokeCap.Round)
+                        }
+                        "liability" -> {
+                            drawCircle(color = color, radius = w * 0.36f, center = center, style = stroke)
+                            drawLine(color, Offset(w * 0.32f, h * 0.50f), Offset(w * 0.68f, h * 0.50f), strokeWidth = strokeW, cap = StrokeCap.Round)
+                        }
+                        else -> {
+                            val s = w * 0.22f
+                            listOf(
+                                Offset(w * 0.14f, h * 0.14f),
+                                Offset(w * 0.62f, h * 0.14f),
+                                Offset(w * 0.14f, h * 0.62f),
+                                Offset(w * 0.62f, h * 0.62f),
+                            ).forEach {
+                                drawRoundRect(color = color, topLeft = it, size = Size(s, s), cornerRadius = CornerRadius(s * 0.3f), style = stroke)
+                            }
+                        }
+                    }
                 }
-            }
-        }
-    }
+            },
+    )
 }
 
 // ---------------------------------------------------------------------------

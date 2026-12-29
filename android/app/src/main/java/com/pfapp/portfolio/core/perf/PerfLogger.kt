@@ -74,6 +74,10 @@ class PerfLogger @Inject constructor(
     @Volatile
     private var scene: String = "app"
 
+    /** 当前界面交互上下文（如滚动方向 / 下拉进度），只写不读状态，慢帧日志里带 tag= 便于区分手势方向 */
+    @Volatile
+    private var uiTag: String = ""
+
     @Volatile
     private var sessionStartMs: Long = 0L
 
@@ -82,7 +86,7 @@ class PerfLogger @Inject constructor(
     private var frameMetricsListener: Window.OnFrameMetricsAvailableListener? = null
     private var attachedWindow: WeakReference<Window>? = null
 
-    /** 单帧超过该值算掉帧：按刷新率 2 帧预算算（60Hz ≈ 33ms，120Hz ≈ 16ms） */
+    /** 单帧超过该值算掉帧：按刷新率 1.5 帧预算算（120Hz ≈ 12.5ms，90Hz ≈ 16.7ms，60Hz ≈ 25ms），下限 12ms */
     private val jankThresholdMs: Float
     private val refreshRate: Float
 
@@ -93,7 +97,7 @@ class PerfLogger @Inject constructor(
             wm.defaultDisplay.refreshRate
         }.getOrDefault(60f).let { if (it in 30f..165f) it else 60f }
         refreshRate = rate
-        jankThresholdMs = max(1000f / rate * 2f, 20f)
+        jankThresholdMs = max(1000f / rate * 1.5f, 12f)
 
         // 设置加载后同步开关状态（开关变更也会走这里）
         scope.launch {
@@ -125,6 +129,11 @@ class PerfLogger @Inject constructor(
         if (scene == tag) return
         scene = tag
         log("SCENE $tag")
+    }
+
+    /** 设置当前界面交互上下文（由滚动/下拉指示器每帧写入一个短字符串，只做一次 volatile 赋值，无状态订阅） */
+    fun setUiTag(tag: String) {
+        if (enabled) uiTag = tag
     }
 
     /** 记一条日志（任意线程可调） */
@@ -210,7 +219,8 @@ class PerfLogger @Inject constructor(
                     "anim=${fmt1(ms(FrameMetrics.ANIMATION_DURATION))} layout=${fmt1(ms(FrameMetrics.LAYOUT_MEASURE_DURATION))} " +
                     "draw=${fmt1(ms(FrameMetrics.DRAW_DURATION))} sync=${fmt1(ms(FrameMetrics.SYNC_DURATION))} " +
                     "cmd=${fmt1(ms(FrameMetrics.COMMAND_ISSUE_DURATION))} swap=${fmt1(ms(FrameMetrics.SWAP_BUFFERS_DURATION))} " +
-                    "gpu=${fmt1(gpu)}"
+                    "gpu=${fmt1(gpu)}" +
+                    (if (uiTag.isNotEmpty()) " tag=$uiTag" else "")
                 // 个别 ROM 会重复回调同一条慢帧数据，短时间内相同内容只记一次
                 val nowNs = SystemClock.elapsedRealtimeNanos()
                 if (line == lastSig && nowNs - lastSigAtNs < 5_000_000L) return@OnFrameMetricsAvailableListener
@@ -255,6 +265,7 @@ class PerfLogger @Inject constructor(
                     val dm = context.resources.displayMetrics
                     out.write(
                         "DEVICE ${Build.MANUFACTURER} ${Build.MODEL} sdk=${Build.VERSION.SDK_INT} " +
+                            "debug=${BuildConfig.DEBUG} " +
                             "refreshRate=${fmt1(refreshRate)} jankThresholdMs=${fmt1(jankThresholdMs)} " +
                             "density=${fmt1(dm.density)} fontScale=${fmt1(context.resources.configuration.fontScale)}",
                     )

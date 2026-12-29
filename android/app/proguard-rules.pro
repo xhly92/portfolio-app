@@ -12,3 +12,7 @@
 -dontwarn okio.**
 -dontwarn javax.annotation.**
 -keepattributes Signature, Exceptions
+
+# Tink（androidx.security:security-crypto 的加密备份依赖）编译期注解，运行时不存在
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.concurrent.**

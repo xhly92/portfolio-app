@@ -100,8 +100,6 @@ import com.pfapp.portfolio.core.format.MoneyFormatter
 import com.pfapp.portfolio.core.format.parseSignedDecimal
 import com.pfapp.portfolio.core.format.sanitizeSignedDecimalInput
 import com.pfapp.portfolio.core.ui.components.AppCard
-import com.pfapp.portfolio.core.ui.components.GlassScrollTracker
-import com.pfapp.portfolio.core.ui.components.glassContentHazeSource
 import com.pfapp.portfolio.core.ui.components.Banner
 import com.pfapp.portfolio.core.ui.components.EmptyState
 import com.pfapp.portfolio.core.ui.components.ErrorFull
@@ -236,7 +234,6 @@ fun HomeScreen(
                 !state.initialized -> HomeLoadingPlaceholder()
                 else -> {
                     val listState = rememberLazyListState()
-                    GlassScrollTracker(listState)
                     val scrolled by remember {
                         derivedStateOf {
                             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
@@ -715,7 +712,7 @@ private fun HomeContent(
         ?.let { pid -> { onOpenCashDetail(pid) } }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().glassContentHazeSource(),
+        modifier = Modifier.fillMaxSize(),
         state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topInset + 8.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

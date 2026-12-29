@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
@@ -58,10 +57,6 @@ import com.pfapp.portfolio.core.ui.components.FloatingGlassBottomNav
 import com.pfapp.portfolio.core.ui.components.GlassBottomScrim
 import com.pfapp.portfolio.core.ui.components.GlassIcons
 import com.pfapp.portfolio.core.ui.components.GlassNavItem
-import com.pfapp.portfolio.core.ui.components.GlassScrollState
-import com.pfapp.portfolio.core.ui.components.LocalContentHazeState
-import com.pfapp.portfolio.core.ui.components.LocalGlassScrollState
-import com.pfapp.portfolio.core.ui.components.LocalHazeState
 import com.pfapp.portfolio.core.ui.components.easeOutCubic
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -82,8 +77,6 @@ import com.pfapp.portfolio.feature.performance.PerformanceScreen
 import com.pfapp.portfolio.feature.portfolio.PortfolioManageScreen
 import com.pfapp.portfolio.feature.settings.SettingsScreen
 import com.pfapp.portfolio.feature.transactions.TransactionsScreen
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 
 private val bottomTabs = listOf(
     GlassNavItem(Routes.HOME, "组合", GlassIcons.Portfolio),
@@ -104,13 +97,6 @@ fun PortfolioAppRoot(prewarmTabs: Boolean = false, appVm: AppViewModel = hiltVie
     val showBottomBar = currentRoute == Routes.HOME
 
     val tabs = bottomTabs
-
-    // 每个底部 Tab 各自持有独立的 HazeState，互不干扰；
-    // 设置页目前无滚动列表模糊源，切换过去时不给 Dock 挂无效模糊。
-    val hazeState = remember { HazeState() }
-    val tabHazeStates = remember { bottomTabs.associate { it.route to HazeState() } }
-    // 全局滚动速度：页面里的 GlassScrollTracker 写入，卡片与 Dock 在绘制阶段读取（滑动迎光 / 惯性）
-    val glassScrollState = remember { GlassScrollState() }
 
     // 底部 Tab 保活 + 按需首载：第一次访问时组合一次，之后切回零重组、保留滚动位置与已加载数据；
     // 切换时用纯 GPU 位移（无全屏 alpha 离屏层）横向滑入/滑出，彻底避免 NavHost 重建和全屏重绘卡顿。
@@ -163,7 +149,6 @@ fun PortfolioAppRoot(prewarmTabs: Boolean = false, appVm: AppViewModel = hiltVie
             val nextRoute = tabs[targetIdx].route
             perfLogger.log("TAB click from=$prevRoute to=$nextRoute animate=$animate")
             visitedTabs[nextRoute] = true
-            glassScrollState.reset()
             if (animate) {
                 slideDirectionState.intValue = if (targetIdx > prevIdx) 1 else -1
                 outgoingTabRoute = prevRoute
@@ -246,21 +231,9 @@ fun PortfolioAppRoot(prewarmTabs: Boolean = false, appVm: AppViewModel = hiltVie
         }
     }
 
-    val activeRoute = tabs[selectedTabIndex.coerceIn(tabs.indices)].route
-    val activeTabHaze = if (activeRoute == Routes.SETTINGS) null else tabHazeStates[activeRoute]
-
-    // 切页滑动期间：内容从悬浮 Dock / 底部羽化层下面整屏平移过去，这两块的 Haze 模糊每帧都要重算，
-    // 是滑动掉帧的主因（页面内的吸顶栏与内容同层平移、相对位置不变，不受影响）。
-    // 滑动中临时摘掉这两块的 hazeChild（保留半透明底色），结束后再挂回。
-    val isSliding by remember { derivedStateOf { slideProgress.floatValue < 1f } }
-    val overlayHaze = if (isSliding) null else activeTabHaze
-
-    CompositionLocalProvider(
-        LocalHazeState provides hazeState,
-        LocalContentHazeState provides activeTabHaze,
-        LocalGlassScrollState provides glassScrollState,
-    ) {
-        Box(Modifier.fillMaxSize()) {
+    // v1.48.12：内容层 Haze 全部移除（v1.48.11 的「切页滑动期临时摘掉 overlayHaze」随之删掉），
+    // 底部遮罩与悬浮 Dock 常驻绘制，切 Tab 落位不再有 HazeChildNode 重建 + 全宽模糊尖峰。
+    Box(Modifier.fillMaxSize()) {
             AmbientAuroraBackground(
                 modifier = Modifier.matchParentSize(),
             )
@@ -303,7 +276,6 @@ fun PortfolioAppRoot(prewarmTabs: Boolean = false, appVm: AppViewModel = hiltVie
                     navController = navController,
                     tabs = tabs,
                     visitedTabs = visitedTabs,
-                    tabHazeStates = tabHazeStates,
                     selectedIndex = selectedTabIndexState,
                     outgoingIndex = outgoingTabIndexState,
                     slideDirection = slideDirectionState,
@@ -458,7 +430,6 @@ fun PortfolioAppRoot(prewarmTabs: Boolean = false, appVm: AppViewModel = hiltVie
             if (showBottomBar) {
                 // 底部渐隐羽化遮罩：一直铺到屏幕最底端（含系统导航栏），内容滑到底部胶囊下方自然淡出
                 GlassBottomScrim(
-                    contentHaze = overlayHaze,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth(),
@@ -467,7 +438,6 @@ fun PortfolioAppRoot(prewarmTabs: Boolean = false, appVm: AppViewModel = hiltVie
                     items = tabs,
                     currentRoute = tabs[selectedTabIndex.coerceIn(tabs.indices)].route,
                     onSelect = { route -> navigateTab(route) },
-                    contentHaze = overlayHaze,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
@@ -476,7 +446,6 @@ fun PortfolioAppRoot(prewarmTabs: Boolean = false, appVm: AppViewModel = hiltVie
                 )
             }
         }
-    }
 }
 
 /**
@@ -493,7 +462,6 @@ private fun HomeTabPager(
     navController: NavHostController,
     tabs: List<GlassNavItem>,
     visitedTabs: SnapshotStateMap<String, Boolean>,
-    tabHazeStates: Map<String, HazeState>,
     selectedIndex: State<Int>,
     outgoingIndex: State<Int>,
     slideDirection: IntState,
@@ -545,43 +513,38 @@ private fun HomeTabPager(
             tabs.forEach { tab ->
                 Box(Modifier.fillMaxSize()) {
                     if (visitedTabs[tab.route] == true) {
-                        CompositionLocalProvider(
-                            LocalContentHazeState provides
-                                if (tab.route == Routes.SETTINGS) null else tabHazeStates[tab.route],
-                        ) {
-                            when (tab.route) {
-                                Routes.HOME -> TracedTabScreen("home") {
-                                    HomeScreen(
-                                        onOpenSettings = onOpenSettings,
-                                        onOpenAddHolding = onOpenAddHolding,
-                                        onOpenManagePortfolios = onOpenManagePortfolios,
-                                        onOpenHolding = onOpenHolding,
-                                        onOpenAsset = onOpenAsset,
-                                        onOpenTransactions = onOpenTransactions,
-                                        onOpenCashDetail = onOpenCashDetail,
-                                        dataChanged = dataChanged,
-                                        toastMessage = toastMessage,
-                                        onEventsConsumed = onEventsConsumed,
-                                    )
-                                }
-                                Routes.ASSETS -> TracedTabScreen("assets") {
-                                    FamilyAssetScreen(
-                                        onOpenSettings = onOpenSettings,
-                                        onOpenDetail = onOpenAssetDetail,
-                                        onOpenTrend = onOpenAssetTrend,
-                                        onOpenPortfolios = onOpenHome,
-                                        onOpenAllocation = onOpenAllocation,
-                                        onOpenCashbook = onOpenCashbook,
-                                    )
-                                }
-
-                                Routes.CASHBOOK -> TracedTabScreen("cashbook") {
-                                    CashbookScreen(
-                                        onOpenReport = onOpenReport,
-                                    )
-                                }
-                                else -> TracedTabScreen("settings") { SettingsScreen() }
+                        when (tab.route) {
+                            Routes.HOME -> TracedTabScreen("home") {
+                                HomeScreen(
+                                    onOpenSettings = onOpenSettings,
+                                    onOpenAddHolding = onOpenAddHolding,
+                                    onOpenManagePortfolios = onOpenManagePortfolios,
+                                    onOpenHolding = onOpenHolding,
+                                    onOpenAsset = onOpenAsset,
+                                    onOpenTransactions = onOpenTransactions,
+                                    onOpenCashDetail = onOpenCashDetail,
+                                    dataChanged = dataChanged,
+                                    toastMessage = toastMessage,
+                                    onEventsConsumed = onEventsConsumed,
+                                )
                             }
+                            Routes.ASSETS -> TracedTabScreen("assets") {
+                                FamilyAssetScreen(
+                                    onOpenSettings = onOpenSettings,
+                                    onOpenDetail = onOpenAssetDetail,
+                                    onOpenTrend = onOpenAssetTrend,
+                                    onOpenPortfolios = onOpenHome,
+                                    onOpenAllocation = onOpenAllocation,
+                                    onOpenCashbook = onOpenCashbook,
+                                )
+                            }
+
+                            Routes.CASHBOOK -> TracedTabScreen("cashbook") {
+                                CashbookScreen(
+                                    onOpenReport = onOpenReport,
+                                )
+                            }
+                            else -> TracedTabScreen("settings") { SettingsScreen() }
                         }
                     }
                 }

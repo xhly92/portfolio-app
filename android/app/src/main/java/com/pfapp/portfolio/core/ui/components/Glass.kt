@@ -1,6 +1,5 @@
 package com.pfapp.portfolio.core.ui.components
 
-import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,25 +33,31 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas as GraphicsCanvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -78,87 +83,96 @@ import com.pfapp.portfolio.core.ui.theme.NavInactive
 import com.pfapp.portfolio.core.ui.theme.RimCyan
 import com.pfapp.portfolio.core.ui.theme.RimHighlight
 import com.pfapp.portfolio.core.ui.theme.RimSubtle
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.haze
-import dev.chrisbanes.haze.hazeChild
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
  * v1.18.0 / v1.18.1 Obsidian Glass 共享视觉组件（docs/design/README_AI_HANDOFF.md）：
- * - [AmbientAuroraBackground]：根级深黑曜石底 + 缓慢漂移的极光光晕（同时是 Haze 的 blur source）
- * - [LiquidGlassCard]：动态液态玻璃卡片（Hero / 普通两套）：Haze 实时背景模糊 + 镜面反光随重力感应漂移 +
- *   流动扫光高光 + 按压果冻回弹 / 触点液滴光晕（iOS 26 Liquid Glass 质感），低版本自动降级为半透明渐变
+ * - [AmbientAuroraBackground]：根级极光光晕背景（1/4 分辨率离屏位图缓存，静态低开销）
+ * - [LiquidGlassCard]：静态边缘玻璃卡片（Hero / 普通两套）：边缘折射细线 + 按压液滴光晕 / 触点反馈
  * - [FloatingGlassBottomNav]：悬浮胶囊玻璃 Dock，激活胶囊带弹簧滑动
  *
- * 根布局（AppNavHost）用 `Modifier.haze(hazeState)` 标记背景，并通过 [LocalHazeState] 下发同一个
- * HazeState；所有玻璃组件都从这里取，保证 Haze 的 source / child 不互为祖先（Haze 的硬性约束）。
+ * v1.48.12：内容层 Haze 实时模糊已整体移除（源节点每帧整页离屏重录 + 三处 hazeChild 合成开销是资产页滑动
+ * 不跟手的主因）；吸顶标题栏 / 底部遮罩 / Dock 改用页面底色渐隐 + 近不透明磨砂底保持原有玻璃观感。
  */
-val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
-
-/** 当前设备是否支持实时背景模糊（Android 12 / API 31+ 才有 RenderEffect，低版本降级为渐变底色） */
-fun canUseBackdropBlur(): Boolean =
-    LocalHazeStateValueSupport.sdkInt >= Build.VERSION_CODES.S
-
-private object LocalHazeStateValueSupport {
-    val sdkInt: Int get() = Build.VERSION.SDK_INT
-}
-
-@Composable
-fun rememberBackdropBlurEnabled(): Boolean = LocalHazeState.current != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
 // ---------------------------------------------------------------------------
-// 1. 极光背景（缓慢漂移，让玻璃后的模糊内容一直在动）
+// 1. 极光背景（静态柔焦光斑，1/4 分辨率离屏位图缓存）
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// 1. 极光背景（静态柔焦光斑，1/4 分辨率离屏位图缓存）
 // ---------------------------------------------------------------------------
 
 /**
  * 根级背景（轻盈玻璃 v2）：#F4F6FA 浅灰底 + 5 处极淡光斑（蓝 / 杏 / 淡紫）。
  * 光斑压在卡片边缘下方，卡片的 42% 白玻璃才有东西可折射，观感才是"薄、透"而不是灰白塑料板。
  * 深色模式保持纯深底，不铺光斑。
+ *
+ * v1.48.12：光斑是极大半径的柔焦径向渐变，原来每帧在全屏 Canvas 上直接画 5 个 shader（高分屏
+ * 5 倍全屏像素过绘，gpu 常驻 4.5~9ms）。改为在 drawWithCache 里按 1/4 分辨率一次性画进 ImageBitmap
+ * 缓存，之后每帧只画一次图片，像素着色量降 16 倍。
+ *
+ * v1.48.13：新日志里 gpu 仍有 ~6.8ms 的固定底噪。再省两笔全屏开销：
+ * 1) 页面底色直接烘进位图，每帧从「整屏矩形 + 整屏双线性贴图」减为只贴 1 次图；
+ * 2) 位图改 1/2 分辨率 + 最近邻采样（FilterQuality.None）：光斑是超大半径柔焦渐变，相邻半分辨率像素色差<1%，
+ *    最近邻放大的 2px 台阶肉眼不可见，但纹理采样从 4-tap 双线性降为 1-tap，省掉大半全屏采样带宽。
  */
 @Composable
 fun AmbientAuroraBackground(modifier: Modifier = Modifier) {
     val colors = LocalAppColors.current
-    Canvas(modifier = modifier) {
-        drawRect(colors.pageBg)
-        if (colors.isDark) return@Canvas
-        val w = size.width
-        val h = size.height
-        drawAuroraOrb(Offset(w * -0.08f, h * -0.02f), w * 1.10f, colors.auroraBlue)
-        drawAuroraOrb(Offset(w * 1.04f, h * 0.08f), w * 0.92f, colors.auroraCyan)
-        drawAuroraOrb(Offset(w * 1.06f, h * 0.44f), w * 0.86f, colors.auroraIndigo)
-        drawAuroraOrb(Offset(w * -0.08f, h * 0.70f), w * 0.98f, colors.auroraBlue)
-        drawAuroraOrb(Offset(w * 0.62f, h * 1.04f), w * 1.20f, colors.auroraIndigo)
-    }
+    androidx.compose.foundation.layout.Spacer(
+        modifier = modifier.drawWithCache {
+            val dark = colors.isDark
+            val pageBg = colors.pageBg
+            val auroraBlue = colors.auroraBlue
+            val auroraCyan = colors.auroraCyan
+            val auroraIndigo = colors.auroraIndigo
+            // 离屏位图按 1/2 分辨率绘制，底色烘进位图（仅依赖 size 与主题色，缓存失效时重建）
+            val bitmap: ImageBitmap? = if (dark) {
+                null
+            } else {
+                runCatching {
+                    val bw = (size.width / 2f).roundToInt().coerceAtLeast(1)
+                    val bh = (size.height / 2f).roundToInt().coerceAtLeast(1)
+                    val bmp = ImageBitmap(bw, bh)
+                    val canvas = GraphicsCanvas(bmp)
+                    CanvasDrawScope().draw(
+                        density = this,
+                        layoutDirection = LayoutDirection.Ltr,
+                        canvas = canvas,
+                        size = Size(bw.toFloat(), bh.toFloat()),
+                    ) {
+                        drawRect(pageBg)
+                        val w = size.width
+                        val h = size.height
+                        drawAuroraOrb(Offset(w * -0.08f, h * -0.02f), w * 1.10f, auroraBlue)
+                        drawAuroraOrb(Offset(w * 1.04f, h * 0.08f), w * 0.92f, auroraCyan)
+                        drawAuroraOrb(Offset(w * 1.06f, h * 0.44f), w * 0.86f, auroraIndigo)
+                        drawAuroraOrb(Offset(w * -0.08f, h * 0.70f), w * 0.98f, auroraBlue)
+                        drawAuroraOrb(Offset(w * 0.62f, h * 1.04f), w * 1.20f, auroraIndigo)
+                    }
+                    bmp
+                }.getOrNull()
+            }
+            onDrawBehind {
+                if (bitmap != null) {
+                    drawImage(
+                        image = bitmap,
+                        dstOffset = IntOffset.Zero,
+                        dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                        filterQuality = FilterQuality.None,
+                    )
+                } else {
+                    drawRect(pageBg)
+                }
+            }
+        },
+    )
 }
 
 /**
- * 页面内容层 Haze 源：悬浮 Dock / 吸顶玻璃标题栏模糊「从下面滚过去的内容」。
- * 用普通 compositionLocalOf（非 static）：切 Tab 时外层会把本值换成新 Tab 的 HazeState，
- * static 版本会导致整棵子树（所有保活页面）在每次切换时全量重组，这正是切页卡顿的来源之一；
- * 普通版本只让真正读取它的节点（Dock / 吸顶栏 / haze 源）参与重组。
- */
-val LocalContentHazeState = compositionLocalOf<HazeState?> { null }
-/**
- * 把当前节点（列表本体）标记为「页面内容层」Haze 源：只挂在滚动列表上，吸顶标题栏与悬浮 Dock 是它的兄弟分支
- * （Haze 硬约束：haze 源与 hazeChild 节点不能互为祖先 / 后代）。仅 API 31+ 且存在 contentHaze 时生效。
- */
-@Composable
-fun Modifier.glassContentHazeSource(): Modifier {
-    val contentHaze = LocalContentHazeState.current
-    if (contentHaze == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return this
-    // v1.48.11：Haze 源改为常驻挂载，不再随滚动增删节点。v1.48.8~10 在起滑/停滑瞬间切换修饰符链，
-    // 会触发整个列表节点的修饰符重建与重绘，日志里每次起滑都有 40ms+ 的尖峰，正是「一起手就顿一下」的来源。
-    // 滚动期间的降级改由三个 hazeChild 的 blurEnabled=false 完成（节点属性更新，无结构性重建）：
-    // 停止实时模糊后，源节点每帧只剩一次离屏图层记录，成本远低于模糊本身。
-    return this.haze(contentHaze)
-}
-
-/**
- * 给任意自绘的圆角 / 胶囊表面（筛选胶囊、分段控件底、风险条、提示条等）补上与卡片一致的玻璃边缘 + 滑动迎光 / 按压反馈；
- * 滚动速度由 20Hz 节流后的 [GlassScrollState] 驱动（0.5px 量化），不再由每张卡片各自轮询或读取传感器。
+ * 给任意自绘的圆角 / 胶囊表面（筛选胶囊、分段控件底、风险条、提示条等）补上与卡片一致的玻璃边缘 + 按压反馈；
  * 绘制范围由外层 `clip(shape)` 裁成圆角。
  */
 @Composable
@@ -220,17 +234,17 @@ fun GlassHeaderScaffold(
 /**
  * 吸顶渐隐标题栏（对齐 ColorOS / iOS 顶部渐隐雾面效果）：
  * - 列表在顶部时完全透明，与页面背景无缝衔接；
- * - 向上滚动时顶部浮现柔和的竖向渐隐雾面 + 轻度柔焦，内容滚入顶部下方自然淡出，无生硬边界。
+ * - 向上滚动时顶部浮现柔和的竖向渐隐雾面，内容滚入顶部下方自然淡出，无生硬边界。
  * - 支持传 [collapseProgress]（0f..1f 实时跟手）或 [scrolled] 布尔值。
+ *
+ * v1.48.12：不再挂 hazeChild 实时模糊（滚动期间整屏 Haze 离屏重录 + 该处 95%+ 不透明的底色上开模糊几乎白费 GPU），
+ * 只保留页面底色渐隐；同时去掉组合期读取 animProgress.value 的写法与动态增删修饰符链，全程只重绘不重组。
  */
 @Composable
 fun GlassScrollHeader(
     scrolled: Boolean,
     modifier: Modifier = Modifier,
     shape: Shape = androidx.compose.ui.graphics.RectangleShape,
-    blurRadius: Dp = 10.dp,
-    /** 边缘最深处保留的模糊混合比例 */
-    maxBlur: Float = 0.45f,
     /** 底部向下延伸的渐隐羽化高度，用于柔化刚滚入顶部的列表内容 */
     featherHeight: Dp = 18.dp,
     /** 可选的实时滚动折叠进度（0f..1f），提供时优先于 [scrolled] 动画 */
@@ -238,59 +252,27 @@ fun GlassScrollHeader(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalAppColors.current
-    val contentHaze = LocalContentHazeState.current
-    val scrollState = LocalGlassScrollState.current
     val animProgress = rememberFrameAnim(
         target = if (scrolled) 1f else 0f,
         durationMillis = 200,
     )
-    val activeProgress = collapseProgress ?: animProgress.value
-    val isActive = if (collapseProgress != null) collapseProgress > 0.01f else scrolled
-    val hazeStyle = remember(blurRadius) {
-        HazeStyle(
-            blurRadius = blurRadius,
-            backgroundColor = Color.Transparent,
-            tints = emptyList(),
-            noiseFactor = 0f,
+    // 渐隐底色 Brush 只按页面底色缓存一次，每帧仅在绘制阶段用 alpha 调制（不再每帧重建 4 段渐变对象）
+    val fadeBrush = remember(colors.pageBg) {
+        Brush.verticalGradient(
+            0.0f to colors.pageBg.copy(alpha = 0.98f),
+            0.55f to colors.pageBg.copy(alpha = 0.90f),
+            0.80f to colors.pageBg.copy(alpha = 0.52f),
+            1.0f to colors.pageBg.copy(alpha = 0f),
         )
-    }
-    val blurModifier = if (
-        contentHaze != null &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        isActive
-    ) {
-        Modifier.hazeChild(
-            state = contentHaze,
-            style = hazeStyle,
-        ) {
-            // 滚动中暂停实时模糊，仅保留标题栏自身的渐隐底色，避免每帧重新模糊整屏内容
-            blurEnabled = !scrollState.isScrolling
-            alpha = activeProgress.coerceIn(0f, 1f)
-            mask = Brush.verticalGradient(
-                0.0f to Color.Black.copy(alpha = maxBlur),
-                0.65f to Color.Black.copy(alpha = maxBlur * 0.72f),
-                1.0f to Color.Transparent,
-            )
-        }
-    } else {
-        Modifier
     }
     Column(
         modifier = modifier
             .clip(shape)
-            .then(blurModifier)
             .drawBehind {
                 val p = (collapseProgress ?: animProgress.value).coerceIn(0f, 1f)
                 if (p > 0.001f) {
                     // 顶部接近页面底色保证居中标题清晰，向下柔和羽化到完全透明，让滚上去的文字自然淡出
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to colors.pageBg.copy(alpha = 0.98f * p),
-                            0.55f to colors.pageBg.copy(alpha = 0.90f * p),
-                            0.80f to colors.pageBg.copy(alpha = 0.52f * p),
-                            1.0f to colors.pageBg.copy(alpha = 0f),
-                        ),
-                    )
+                    drawRect(brush = fadeBrush, alpha = p)
                 }
             },
     ) {
@@ -400,59 +382,29 @@ fun LargeScrollTitle(
 
 /**
  * 底部渐隐羽化遮罩（对齐附件录屏）：
- * 列表滚到底部悬浮胶囊下方时，通过柔和的竖向页面底色渐隐 + 轻度柔焦自然淡出，
+ * 列表滚到底部悬浮胶囊下方时，通过柔和的竖向页面底色渐隐自然淡出，
  * 既能看到内容平滑滑过底部边缘，又保持悬浮导航栏干净通透。
+ * v1.48.12：去掉底部 hazeChild 实时模糊（Dock 本身已是 94% 不透明白底），只保留页面底色渐隐。
  */
 @Composable
 fun GlassBottomScrim(
     modifier: Modifier = Modifier,
-    contentHaze: HazeState? = LocalContentHazeState.current,
     height: Dp = 116.dp,
-    blurRadius: Dp = 10.dp,
-    maxBlur: Float = 0.45f,
 ) {
     val colors = LocalAppColors.current
-    val scrollState = LocalGlassScrollState.current
-    val hazeStyle = remember(blurRadius) {
-        HazeStyle(
-            blurRadius = blurRadius,
-            backgroundColor = Color.Transparent,
-            tints = emptyList(),
-            noiseFactor = 0f,
+    val fadeBrush = remember(colors.pageBg) {
+        Brush.verticalGradient(
+            0.0f to colors.pageBg.copy(alpha = 0f),
+            0.28f to colors.pageBg.copy(alpha = 0.24f),
+            0.60f to colors.pageBg.copy(alpha = 0.70f),
+            0.84f to colors.pageBg.copy(alpha = 0.93f),
+            1.0f to colors.pageBg.copy(alpha = 0.98f),
         )
-    }
-    val blurModifier = if (contentHaze != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.hazeChild(
-            state = contentHaze,
-            style = hazeStyle,
-        ) {
-            // 滚动中暂停底部实时模糊，保留原有的背景色渐隐羽化
-            blurEnabled = !scrollState.isScrolling
-            mask = Brush.verticalGradient(
-                0.0f to Color.Transparent,
-                0.35f to Color.Black.copy(alpha = maxBlur * 0.35f),
-                0.70f to Color.Black.copy(alpha = maxBlur * 0.78f),
-                1.0f to Color.Black.copy(alpha = maxBlur),
-            )
-        }
-    } else {
-        Modifier
     }
     Box(
         modifier = modifier
             .height(height)
-            .then(blurModifier)
-            .drawBehind {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to colors.pageBg.copy(alpha = 0f),
-                        0.28f to colors.pageBg.copy(alpha = 0.24f),
-                        0.60f to colors.pageBg.copy(alpha = 0.70f),
-                        0.84f to colors.pageBg.copy(alpha = 0.93f),
-                        1.0f to colors.pageBg.copy(alpha = 0.98f),
-                    ),
-                )
-            },
+            .drawBehind { drawRect(brush = fadeBrush) },
     )
 }
 
@@ -539,18 +491,30 @@ fun LiquidGlassCard(
             )
             .clip(shape)
             .background(fill, shape)
-            .drawBehind {
-                drawLiquidGlassOverlay(
+            // v1.48.12：边缘玻璃叠层改 drawWithCache：渐变 Brush / 圆角 / 描边宽度按尺寸与主题色缓存，
+            // 每帧只回放绘制指令；按压与触点仍只在绘制阶段读取（只重绘、不重组）。
+            // 非 Hero 普通卡片只保留 0.6dp 镜面边（+ 外层 .border），省掉 2 层全周长细描边。
+            // v1.48.13：浅色普通卡的整卡渐变厚度影（3.6% 透明，几乎看不见）与内圈 0.6dp 镜面边（白底上不可见）
+            // 每帧各多一次整卡填充 / 周长描边；外层 .border 已经给出卡片轮廓，浅色普通卡只留底色 + 边线 + 按压反馈，
+            // Hero 卡与深色模式保留完整玻璃叠层。
+            .drawWithCache {
+                val paint = buildLiquidGlassPaint(
                     colors = colors,
+                    w = size.width,
+                    h = size.height,
                     cornerRadiusPx = corner.toPx(),
-                    press = if (interactive) liquid.press.value else 0f,
-                    touch = if (interactive && liquid.touch.pressed) liquid.touch.position else null,
-                    tilt = Offset.Zero,
-                    // 列表卡片不随滚动速度重绘：慢帧日志显示每次速度采样都会让可见的每张卡片
-                    // 同时重跑玻璃叠层，滚动期间持续产生 20~30ms 的主线程绘制尖峰
-                    scrollVelocity = 0f,
                     strength = if (hero) 0.95f else 0.80f,
+                    includeBloom = hero,
+                    includeShadow = hero || colors.isDark,
+                    includeEdge = hero || colors.isDark,
                 )
+                onDrawBehind {
+                    drawLiquidGlassPaint(
+                        paint = paint,
+                        press = if (interactive) liquid.press.value else 0f,
+                        touch = if (interactive && liquid.touch.pressed) liquid.touch.position else null,
+                    )
+                }
             }
             .border(0.5.dp, borderBrush, shape)
             .then(
@@ -586,9 +550,11 @@ data class GlassNavItem(
 
 /**
  * 悬浮全圆角磨砂玻璃胶囊 Dock：
- * - 外层全圆角胶囊（[CircleShape]，高 62dp）：实时背景模糊（Haze 22dp）+ 半透明磨砂底 + 镜面高光细边；
+ * - 外层全圆角胶囊（[CircleShape]，高 62dp）：近不透明白底磨砂底 + 镜面高光细边；
  * - 内层同心圆角滑动胶囊：由按帧积分的二阶物理弹簧（[rememberFrameSpring]）驱动平滑位移，高速切换时带液态拉伸与弹性回弹；
  * - 交互：支持点击切换（按下缩放 + 选中图标轻弹 + 轻震动），也支持按住底栏左右拖动实时滑动切 Tab。
+ * v1.48.12：不再挂 hazeChild 实时模糊（避免滚动中整屏离屏重录 + 停滑瞬间三处高斯模糊尖峰）；
+ * Dock 底色本身已经接近不透明，视觉基本无差。
  */
 @Composable
 fun FloatingGlassBottomNav(
@@ -596,11 +562,9 @@ fun FloatingGlassBottomNav(
     currentRoute: String?,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
-    contentHaze: HazeState? = LocalContentHazeState.current,
 ) {
     if (items.isEmpty()) return
     val colors = LocalAppColors.current
-    val scrollState = LocalGlassScrollState.current
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
 
@@ -621,26 +585,6 @@ fun FloatingGlassBottomNav(
     )
 
     val pillShape = CircleShape
-    // 12dp 模糊在 62dp 高的胶囊上足够柔和通透，同时 GPU 采样成本比 22dp 降低约 3 倍
-    val hazeStyle = remember {
-        HazeStyle(
-            blurRadius = 12.dp,
-            backgroundColor = Color.Transparent,
-            tints = emptyList(),
-            noiseFactor = 0f,
-        )
-    }
-    val blurModifier = if (contentHaze != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.hazeChild(
-            state = contentHaze,
-            style = hazeStyle,
-        ) {
-            // 滚动中暂停 Dock 实时模糊，停止后再恢复磨砂玻璃背景
-            blurEnabled = !scrollState.isScrolling
-        }
-    } else {
-        Modifier
-    }
 
     val dockBorderBrush = remember(colors.isDark) {
         if (colors.isDark) {
@@ -689,7 +633,6 @@ fun FloatingGlassBottomNav(
     BoxWithConstraints(
         modifier = modifier
             .height(62.dp)
-            // 顺序关键：clip 必须在 hazeChild 之前，避免圆角外漏出模糊虚影
             .shadow(
                 elevation = if (colors.isDark) 8.dp else 10.dp,
                 shape = pillShape,
@@ -698,7 +641,6 @@ fun FloatingGlassBottomNav(
                 spotColor = if (colors.isDark) Color(0x55000000) else Color(0x1E0F172A),
             )
             .clip(pillShape)
-            .then(blurModifier)
             .background(colors.glassDock, pillShape)
             .drawBehind {
                 drawLiquidGlassOverlay(

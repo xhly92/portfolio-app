@@ -32,8 +32,8 @@ android {
         applicationId = "com.pfapp.portfolio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 152
-        versionName = "1.48.11"
+        versionCode = 154
+        versionName = "1.48.13"
 
         // 内置服务地址与访问凭证（打在 BuildConfig 里，运行时无需配置）
         buildConfigField(
@@ -50,11 +50,23 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        // v1.48.12：自用 / 性能验证包——与 release 一样开启 R8 与资源压缩、isDebuggable=false（剥离 Debug ART 底噪），
+        // 但沿用 debug 签名，可与已装的 app-debug.apk 覆盖安装（adb install -r）。
+        // 产物：android/app/build/outputs/apk/staging/app-staging.apk
+        create("staging") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            matchingFallbacks += listOf("release")
         }
     }
     compileOptions {

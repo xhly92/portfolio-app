@@ -73,7 +73,6 @@ import com.pfapp.portfolio.core.format.MoneyFormatter
 import com.pfapp.portfolio.core.ui.components.AppCard
 import com.pfapp.portfolio.core.ui.components.CompactSegmented
 import com.pfapp.portfolio.core.ui.components.GlassHeaderScaffold
-import com.pfapp.portfolio.core.ui.components.GlassScrollTracker
 import com.pfapp.portfolio.core.ui.components.GlassScrollHeader
 import com.pfapp.portfolio.core.ui.components.InfoRow
 import com.pfapp.portfolio.core.ui.components.PageHeader
@@ -195,7 +194,6 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                 },
             ) { topInset ->
                 // 设置页卡片较多：用 LazyColumn 只组合首屏可见卡片，减少首次进入设置页的首帧耗时
-                GlassScrollTracker(listState)
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
