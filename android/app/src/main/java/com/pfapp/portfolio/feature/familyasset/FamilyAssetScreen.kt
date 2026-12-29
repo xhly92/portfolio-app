@@ -66,6 +66,8 @@ import com.pfapp.portfolio.core.ui.components.GlassCapsule
 import com.pfapp.portfolio.core.ui.components.GlassHeaderScaffold
 import com.pfapp.portfolio.core.ui.components.GlassIcons
 import com.pfapp.portfolio.core.ui.components.GlassScrollHeader
+import com.pfapp.portfolio.core.ui.components.HeaderIconButton
+import com.pfapp.portfolio.core.ui.components.HeaderPillButton
 import com.pfapp.portfolio.core.ui.components.formatClock
 import com.pfapp.portfolio.core.ui.theme.BrandSky
 import com.pfapp.portfolio.core.ui.theme.ObsidianType
@@ -156,29 +158,19 @@ fun FamilyAssetScreen(
                                 ) {
                                     Text("家庭资产", style = ObsidianType.PageTitle, color = TextPrimary, maxLines = 1)
                                     Spacer(Modifier.weight(1f))
-                                    // 隐私开关（CompactGlassPill）：眼睛图标 + 隐藏金额 / 显示金额，仅本页生效
-                                    GlassCapsule(
+                                    // 隐私开关：眼睛图标 + 隐藏 / 显示，仅本页生效
+                                    HeaderPillButton(
+                                        text = if (hideAmounts) "显示" else "隐藏",
+                                        leadingIcon = if (hideAmounts) GlassIcons.EyeOff else GlassIcons.Eye,
                                         onClick = { hideAmounts = !hideAmounts },
                                         onClickLabel = if (hideAmounts) "显示金额" else "隐藏金额",
-                                        contentColor = TextSecondary,
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            androidx.compose.material3.Icon(
-                                                imageVector = if (hideAmounts) GlassIcons.EyeOff else GlassIcons.Eye,
-                                                contentDescription = null,
-                                                tint = if (hideAmounts) com.pfapp.portfolio.core.ui.theme.PrimaryBlue else TextSecondary,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Spacer(Modifier.width(5.dp))
-                                            Text(
-                                                text = if (hideAmounts) "显示金额" else "隐藏金额",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = TextSecondary,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    HeaderIconButton(
+                                        icon = GlassIcons.Gear,
+                                        contentDescription = "设置",
+                                        onClick = onOpenSettings,
+                                    )
                                 }
                             }
                         },

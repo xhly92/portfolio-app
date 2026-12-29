@@ -104,10 +104,11 @@ import com.pfapp.portfolio.core.ui.components.Banner
 import com.pfapp.portfolio.core.ui.components.EmptyState
 import com.pfapp.portfolio.core.ui.components.ErrorFull
 import com.pfapp.portfolio.core.ui.components.FilterPill
-import com.pfapp.portfolio.core.ui.components.GlassCircleIconButton
 import com.pfapp.portfolio.core.ui.components.GlassHeaderScaffold
 import com.pfapp.portfolio.core.ui.components.GlassIcons
 import com.pfapp.portfolio.core.ui.components.GlassScrollHeader
+import com.pfapp.portfolio.core.ui.components.HeaderIconButton
+import com.pfapp.portfolio.core.ui.components.HeaderPillButton
 import com.pfapp.portfolio.core.ui.components.LiquidGlassCard
 import com.pfapp.portfolio.core.ui.components.MarketBadge
 import com.pfapp.portfolio.core.ui.components.PnLPill
@@ -247,7 +248,10 @@ fun HomeScreen(
                                 scrolled = scrolled && state.hasContent,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                HomeHeader(onAddClick = onAddClick)
+                                HomeHeader(
+                                    onManageClick = { showManageSheet = true },
+                                    onOpenSettings = onOpenSettings,
+                                )
                                 if (state.fromCache) {
                                     Banner(
                                         if (state.cacheSavedAt > 0) {
@@ -317,6 +321,10 @@ fun HomeScreen(
                         showManageSheet = false
                         onOpenManagePortfolios(id)
                     },
+                    onAddHolding = {
+                        showManageSheet = false
+                        onAddClick()
+                    },
                     onCreate = {
                         showManageSheet = false
                         onOpenManagePortfolios(null)
@@ -339,11 +347,11 @@ fun HomeScreen(
 }
 
 /**
- * 顶部栏（Obsidian Glass）：页面标题 26sp Bold + 右侧 38dp 圆形「＋」按钮。
+ * 顶部栏（Obsidian Glass 设计稿）：页面标题 26sp Bold + 右侧「管理」白色胶囊 + 圆形设置齿轮。
  * 汇率不再挂在标题栏（已移到「家庭资产」页的净资产卡里，作为一行不带底色的说明文字）。
  */
 @Composable
-private fun HomeHeader(onAddClick: () -> Unit) {
+private fun HomeHeader(onManageClick: () -> Unit, onOpenSettings: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -353,10 +361,16 @@ private fun HomeHeader(onAddClick: () -> Unit) {
     ) {
         Text("我的组合", style = ObsidianType.PageTitle, color = TextPrimary, maxLines = 1)
         Spacer(Modifier.weight(1f))
-        GlassCircleIconButton(
-            onClick = onAddClick,
-            icon = GlassIcons.Plus,
-            contentDescription = "添加持仓",
+        HeaderPillButton(
+            text = "管理",
+            onClick = onManageClick,
+            onClickLabel = "管理组合",
+        )
+        Spacer(Modifier.width(8.dp))
+        HeaderIconButton(
+            icon = GlassIcons.Gear,
+            contentDescription = "设置",
+            onClick = onOpenSettings,
         )
     }
 }
@@ -773,7 +787,7 @@ private fun HomeContent(
                 AppCard {
                     EmptyState(
                         title = "还没有持仓",
-                        subtitle = "点击右上角 + 添加第一笔持仓",
+                        subtitle = "点击下方「添加持仓」添加第一笔持仓",
                         actionText = "添加持仓",
                         onAction = onAddClick,
                     )
@@ -1593,6 +1607,7 @@ private fun PortfolioPickerContent(portfolios: List<PortfolioBrief>, onPick: (St
 private fun ManageSheetContent(
     portfolios: List<PortfolioBrief>,
     onEdit: (String) -> Unit,
+    onAddHolding: () -> Unit,
     onCreate: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp).navigationBarsPadding()) {
@@ -1614,6 +1629,15 @@ private fun ManageSheetContent(
             }
         }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onAddHolding)
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("＋ 添加持仓", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()

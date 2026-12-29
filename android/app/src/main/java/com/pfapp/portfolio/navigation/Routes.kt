@@ -26,7 +26,7 @@ object Routes {
     /** 组合现金明细（首页「现金 明细 ›」进入） */
     const val CASH_PATTERN = "cash?portfolioId={portfolioId}"
 
-    val bottomTabRoutes = setOf(HOME, ASSETS, CASHBOOK, SETTINGS)
+    val bottomTabRoutes = setOf(HOME, ASSETS, CASHBOOK)
 
     fun cashbookReport(year: Int, month: Int): String = "cashbook/report?year=$year&month=$month"
 

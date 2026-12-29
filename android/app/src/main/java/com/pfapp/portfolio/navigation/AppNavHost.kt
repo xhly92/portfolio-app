@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -57,6 +60,7 @@ import com.pfapp.portfolio.core.ui.components.FloatingGlassBottomNav
 import com.pfapp.portfolio.core.ui.components.GlassBottomScrim
 import com.pfapp.portfolio.core.ui.components.GlassIcons
 import com.pfapp.portfolio.core.ui.components.GlassNavItem
+import com.pfapp.portfolio.core.ui.components.QuickAddCircleButton
 import com.pfapp.portfolio.core.ui.components.easeOutCubic
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -82,7 +86,6 @@ private val bottomTabs = listOf(
     GlassNavItem(Routes.HOME, "组合", GlassIcons.Portfolio),
     GlassNavItem(Routes.ASSETS, "资产", GlassIcons.Assets),
     GlassNavItem(Routes.CASHBOOK, "收支", GlassIcons.Cashbook),
-    GlassNavItem(Routes.SETTINGS, "设置", GlassIcons.Settings),
 )
 
 @Composable
@@ -106,6 +109,8 @@ fun PortfolioAppRoot(prewarmTabs: Boolean = false, appVm: AppViewModel = hiltVie
     val slideDirectionState = remember { mutableIntStateOf(1) }
     val slideProgress = remember { mutableFloatStateOf(1f) }
     val visitedTabs = remember { mutableStateMapOf(Routes.HOME to true) }
+    // 底部「＋」快捷记一笔：自增 tick 通知收支页打开 CashTxSheet（未访问过时先标记已访问让它组合出来）
+    var quickAddTick by remember { mutableIntStateOf(0) }
     // 应用锁遮挡期间（prewarmTabs=true）：趁解锁前的空档，逐帧把其余 Tab 也标记为已访问，
     // 让它们的 ViewModel 初始化、首屏组合与测量都在锁屏后面完成，解锁后第一次切 Tab 不再卡首帧。
     // 一帧只预载一个 Tab，避免多个首屏同时组合把锁屏那几帧顶卡。
@@ -226,7 +231,7 @@ fun PortfolioAppRoot(prewarmTabs: Boolean = false, appVm: AppViewModel = hiltVie
     // 任意接口返回 401 → 跳到「设置」页，让它跑一次连接自检（Token 是构建期内置的，只能靠重新打包换）
     LaunchedEffect(Unit) {
         appVm.authEventBus.events.collect {
-            navigateTab(Routes.SETTINGS)
+            navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
             snackbarHostState.showSnackbar("内置凭证已失效，请在设置页运行连接自检")
         }
     }
@@ -285,7 +290,11 @@ fun PortfolioAppRoot(prewarmTabs: Boolean = false, appVm: AppViewModel = hiltVie
                     dataChanged = dataChanged,
                     toastMessage = toast,
                     onEventsConsumed = onEventsConsumed,
+                    quickAddTick = quickAddTick,
                 )
+            }
+            composable(Routes.SETTINGS) {
+                SettingsScreen(onBack = { navController.popBackStack() })
             }
             composable(Routes.ASSET_ALLOCATION) {
                 FamilyAssetAllocationScreen(onBack = { navController.popBackStack() })
@@ -434,16 +443,28 @@ fun PortfolioAppRoot(prewarmTabs: Boolean = false, appVm: AppViewModel = hiltVie
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth(),
                 )
-                FloatingGlassBottomNav(
-                    items = tabs,
-                    currentRoute = tabs[selectedTabIndex.coerceIn(tabs.indices)].route,
-                    onSelect = { route -> navigateTab(route) },
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(horizontal = 20.dp, vertical = 16.dp)
                         .fillMaxWidth(),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FloatingGlassBottomNav(
+                        items = tabs,
+                        currentRoute = tabs[selectedTabIndex.coerceIn(tabs.indices)].route,
+                        onSelect = { route -> navigateTab(route) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    QuickAddCircleButton(
+                        onClick = {
+                            visitedTabs[Routes.CASHBOOK] = true
+                            quickAddTick++
+                        },
+                    )
+                }
             }
         }
 }
@@ -472,9 +493,12 @@ private fun HomeTabPager(
     dataChanged: Boolean,
     toastMessage: String?,
     onEventsConsumed: () -> Unit,
+    quickAddTick: Int,
 ) {
     // 导航回调只创建一次：切 Tab 时父级重组不会因为 lambda 实例变化而让已访问页面全部重组
-    val onOpenSettings: () -> Unit = remember(navigateTab) { { navigateTab.value(Routes.SETTINGS) } }
+    val onOpenSettings: () -> Unit = remember(navController) {
+        { navController.navigate(Routes.SETTINGS) { launchSingleTop = true } }
+    }
     val onOpenHome: () -> Unit = remember(navigateTab) { { navigateTab.value(Routes.HOME) } }
     val onOpenCashbook: () -> Unit = remember(navigateTab) { { navigateTab.value(Routes.CASHBOOK) } }
     val onOpenAddHolding: (String) -> Unit = remember(navController) {
@@ -542,9 +566,10 @@ private fun HomeTabPager(
                             Routes.CASHBOOK -> TracedTabScreen("cashbook") {
                                 CashbookScreen(
                                     onOpenReport = onOpenReport,
+                                    onOpenSettings = onOpenSettings,
+                                    quickAddTick = quickAddTick,
                                 )
                             }
-                            else -> TracedTabScreen("settings") { SettingsScreen() }
                         }
                     }
                 }

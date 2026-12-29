@@ -177,6 +177,15 @@ class CashbookViewModel @Inject constructor(
         shiftMonth(1)
     }
 
+    /** 月份下拉里的「回到本月」：直接跳回当前自然月并重算切片 */
+    fun backToCurrentMonth() {
+        val now = LocalDate.now()
+        val s = _uiState.value
+        if (s.year == now.year && s.month == now.monthValue) return
+        _uiState.update { it.copy(year = now.year, month = now.monthValue) }
+        reloadMonth()
+    }
+
     private fun shiftMonth(delta: Int) {
         val s = _uiState.value
         var y = s.year

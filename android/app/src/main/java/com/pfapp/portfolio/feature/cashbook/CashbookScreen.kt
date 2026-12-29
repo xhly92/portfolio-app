@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,9 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -29,6 +33,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,11 +53,15 @@ import com.pfapp.portfolio.core.ui.components.AppCard
 import com.pfapp.portfolio.core.ui.components.AppSnackbarHost
 import com.pfapp.portfolio.core.ui.components.ConfirmDialog
 import com.pfapp.portfolio.core.ui.components.EmptyState
-import com.pfapp.portfolio.core.ui.theme.ChipDark
+import com.pfapp.portfolio.core.ui.components.GlassHeaderScaffold
+import com.pfapp.portfolio.core.ui.components.GlassIcons
+import com.pfapp.portfolio.core.ui.components.GlassScrollHeader
+import com.pfapp.portfolio.core.ui.components.HeaderIconButton
+import com.pfapp.portfolio.core.ui.components.HeaderPillButton
 import com.pfapp.portfolio.core.ui.theme.ChipLightBg
 import com.pfapp.portfolio.core.ui.theme.DownGreen
 import com.pfapp.portfolio.core.ui.theme.LocalAppColors
-import com.pfapp.portfolio.core.ui.theme.OnChipDark
+import com.pfapp.portfolio.core.ui.theme.ObsidianType
 import com.pfapp.portfolio.core.ui.theme.TextPrimary
 import com.pfapp.portfolio.core.ui.theme.TextSecondary
 import com.pfapp.portfolio.core.ui.theme.TextTertiary
@@ -71,7 +80,10 @@ import kotlinx.coroutines.launch
 @Composable
 fun CashbookScreen(
     onOpenReport: (year: Int, month: Int) -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 底栏「＋」快捷记一笔的自增计数：大于 0 且发生变化时打开记一笔面板 */
+    quickAddTick: Int = 0,
     vm: CashbookViewModel = hiltViewModel(),
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -90,67 +102,57 @@ fun CashbookScreen(
             if (result == SnackbarResult.ActionPerformed) msg.onAction?.invoke()
         }
     }
+    // 底栏「＋」：任意页点按都能直接弹记一笔面板
+    LaunchedEffect(quickAddTick) {
+        if (quickAddTick > 0) {
+            editing = null
+            showSheet = true
+        }
+    }
 
     Scaffold(
         snackbarHost = { AppSnackbarHost(snackbarHostState, bottomInset = 96.dp) },
         containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            // 页头：标题 + 月报 / 记一笔
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(start = 16.dp, end = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("收支", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = "月报",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = TextSecondary,
-                    modifier = Modifier
-                        .clickable { onOpenReport(state.year, state.month) }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Box(
-                    Modifier
-                        .height(32.dp)
-                        .background(ChipDark, RoundedCornerShape(50))
-                        .clickable {
-                            editing = null
-                            showSheet = true
-                        }
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center,
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            val listState = rememberLazyListState()
+            val scrolled by remember {
+                derivedStateOf {
+                    listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+                }
+            }
+            GlassHeaderScaffold(
+                featherOverlap = 18.dp,
+                header = {
+                    GlassScrollHeader(
+                        scrolled = scrolled && state.hasRows,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        CashbookHeader(
+                            label = state.summary.label,
+                            canGoNext = state.canGoNext,
+                            isCurrentMonth = state.isCurrentMonth,
+                            onPrev = vm::prevMonth,
+                            onNext = vm::nextMonth,
+                            onBackToCurrent = vm::backToCurrentMonth,
+                            onOpenReport = { onOpenReport(state.year, state.month) },
+                            onOpenSettings = onOpenSettings,
+                        )
+                    }
+                },
+            ) { topInset ->
+                if (state.loading) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    return@GlassHeaderScaffold
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topInset + 4.dp, bottom = 108.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("＋ 记一笔", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = OnChipDark)
-                }
-            }
-
-            if (state.loading) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                return@Column
-            }
-
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 108.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                item(key = "month") {
-                    MonthSwitcher(
-                        label = state.summary.label,
-                        canGoNext = state.canGoNext,
-                        onPrev = vm::prevMonth,
-                        onNext = vm::nextMonth,
-                    )
-                }
-
-                item(key = "summary") {
+                    item(key = "summary") {
                     BalanceCard(summary = state.summary, previous = state.report?.previous, isCurrent = state.isCurrentMonth)
                 }
 
@@ -221,6 +223,7 @@ fun CashbookScreen(
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                     )
                 }
+                }
             }
         }
     }
@@ -258,27 +261,79 @@ fun CashbookScreen(
     }
 }
 
+/**
+ * 收支页顶部栏（设计稿）：大标题「收支」+ 月份胶囊（点开切换上/下个月、回到本月）
+ * + 右侧「月报」白色胶囊 + 圆形设置齿轮。记一笔改由底部 Dock 右侧「＋」入口触发。
+ */
 @Composable
-private fun MonthSwitcher(label: String, canGoNext: Boolean, onPrev: () -> Unit, onNext: () -> Unit) {
+private fun CashbookHeader(
+    label: String,
+    canGoNext: Boolean,
+    isCurrentMonth: Boolean,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onBackToCurrent: () -> Unit,
+    onOpenReport: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    var monthMenuOpen by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+            .height(44.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            "‹",
-            fontSize = 16.sp,
-            color = TextSecondary,
-            modifier = Modifier.clickable(onClick = onPrev).padding(horizontal = 12.dp, vertical = 4.dp),
+        Text("收支", style = ObsidianType.PageTitle, color = TextPrimary, maxLines = 1)
+        Spacer(Modifier.width(6.dp))
+        Box {
+            HeaderPillButton(
+                text = label,
+                trailingIcon = GlassIcons.ChevronDown,
+                onClick = { monthMenuOpen = true },
+                onClickLabel = "切换月份",
+                contentPaddingHorizontal = 10.dp,
+                fontSize = 12.sp,
+            )
+            DropdownMenu(expanded = monthMenuOpen, onDismissRequest = { monthMenuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("上个月", fontSize = 14.sp, color = TextPrimary) },
+                    onClick = {
+                        monthMenuOpen = false
+                        onPrev()
+                    },
+                )
+                if (canGoNext) {
+                    DropdownMenuItem(
+                        text = { Text("下个月", fontSize = 14.sp, color = TextPrimary) },
+                        onClick = {
+                            monthMenuOpen = false
+                            onNext()
+                        },
+                    )
+                }
+                if (!isCurrentMonth) {
+                    DropdownMenuItem(
+                        text = { Text("回到本月", fontSize = 14.sp, color = TextPrimary) },
+                        onClick = {
+                            monthMenuOpen = false
+                            onBackToCurrent()
+                        },
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        HeaderPillButton(
+            text = "月报",
+            onClick = onOpenReport,
+            onClickLabel = "收支月报",
         )
-        Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-        Text(
-            "›",
-            fontSize = 16.sp,
-            color = if (canGoNext) TextSecondary else TextTertiary.copy(alpha = 0.4f),
-            modifier = Modifier
-                .clickable(enabled = canGoNext, onClick = onNext)
-                .padding(horizontal = 12.dp, vertical = 4.dp),
+        Spacer(Modifier.width(8.dp))
+        HeaderIconButton(
+            icon = GlassIcons.Gear,
+            contentDescription = "设置",
+            onClick = onOpenSettings,
         )
     }
 }

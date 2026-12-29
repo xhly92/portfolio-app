@@ -69,6 +69,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pfapp.portfolio.core.ui.theme.BrandDeep
@@ -1188,6 +1189,207 @@ fun PnLPill(
             color = color,
             style = com.pfapp.portfolio.core.ui.theme.ObsidianType.PctPill,
             maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 顶部栏白色胶囊按钮（设计稿：我的组合「管理」/ 家庭资产「隐藏」/ 收支「月报」「月份」）：
+ * 白底胶囊 + 柔和投影，按下轻微收缩。仅用于页面大标题右侧的头部操作。
+ */
+@Composable
+fun HeaderPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    trailingIcon: ImageVector? = null,
+    onClickLabel: String? = null,
+    contentPaddingHorizontal: Dp = 11.dp,
+    fontSize: TextUnit = 12.5.sp,
+) {
+    val colors = LocalAppColors.current
+    val shape = RoundedCornerShape(999.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed = interaction.collectIsPressedAsState()
+    Row(
+        modifier = modifier
+            .height(34.dp)
+            .graphicsLayer {
+                val s = if (pressed.value) 0.95f else 1f
+                scaleX = s
+                scaleY = s
+            }
+            .shadow(
+                elevation = 5.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = if (colors.isDark) Color(0x66000000) else Color(0x12172233),
+                spotColor = if (colors.isDark) Color(0x77000000) else Color(0x18172233),
+            )
+            .clip(shape)
+            .background(colors.surface, shape)
+            .border(
+                width = 0.5.dp,
+                color = if (colors.isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.92f),
+                shape = shape,
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = onClickLabel ?: text,
+                onClick = onClick,
+            )
+            .padding(horizontal = contentPaddingHorizontal),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+    ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = colors.textPrimary,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        Text(
+            text = text,
+            fontSize = fontSize,
+            lineHeight = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = colors.textPrimary,
+            maxLines = 1,
+            softWrap = false,
+        )
+        if (trailingIcon != null) {
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(13.dp),
+            )
+        }
+    }
+}
+
+/** 顶部栏圆形图标按钮（设计稿：右上角设置齿轮）：白底圆形 + 柔和投影，尺寸与 [HeaderPillButton] 同高。 */
+@Composable
+fun HeaderIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 34.dp,
+) {
+    val colors = LocalAppColors.current
+    val shape = CircleShape
+    val interaction = remember { MutableInteractionSource() }
+    val pressed = interaction.collectIsPressedAsState()
+    Box(
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                val s = if (pressed.value) 0.95f else 1f
+                scaleX = s
+                scaleY = s
+            }
+            .shadow(
+                elevation = 6.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = if (colors.isDark) Color(0x66000000) else Color(0x12172233),
+                spotColor = if (colors.isDark) Color(0x77000000) else Color(0x18172233),
+            )
+            .clip(shape)
+            .background(colors.surface, shape)
+            .border(
+                width = 0.5.dp,
+                color = if (colors.isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.92f),
+                shape = shape,
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = contentDescription,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = colors.textPrimary,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+/**
+ * 底部导航栏右侧的独立圆形「＋」快捷按钮（设计稿）：深色渐变圆 + 白色加号，
+ * 与 Dock 同高（62dp），点击直达「记一笔」收支面板。
+ */
+@Composable
+fun QuickAddCircleButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "记一笔",
+) {
+    val colors = LocalAppColors.current
+    val haptics = LocalHapticFeedback.current
+    val shape = CircleShape
+    val interaction = remember { MutableInteractionSource() }
+    val pressed = interaction.collectIsPressedAsState()
+    // 与卡片同款的边缘玻璃：贴边折射高光 + 厚度影 + 按压液滴光斑（绘制阶段读取，不触发重组）
+    val liquid = rememberLiquidGlassDynamics(trackTouch = true)
+    val fill = brandGradientBrush()
+    Box(
+        modifier = modifier
+            .size(62.dp)
+            .graphicsLayer {
+                val s = if (pressed.value) 0.94f else 1f
+                scaleX = s
+                scaleY = s
+            }
+            .shadow(
+                elevation = if (colors.isDark) 8.dp else 10.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = if (colors.isDark) Color(0x66000000) else Color(0x260F172A),
+                spotColor = if (colors.isDark) Color(0x77000000) else Color(0x33172233),
+            )
+            .clip(shape)
+            .background(fill, shape)
+            .drawBehind {
+                drawLiquidGlassOverlay(
+                    colors = colors,
+                    cornerRadiusPx = size.minDimension / 2f,
+                    press = liquid.press.value,
+                    touch = if (liquid.touch.pressed) liquid.touch.position else null,
+                    tilt = Offset.Zero,
+                    scrollVelocity = 0f,
+                    strength = if (colors.isDark) 0.85f else 0.95f,
+                )
+            }
+            .border(0.5.dp, Color.White.copy(alpha = if (colors.isDark) 0.16f else 0.22f), shape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = contentDescription,
+            ) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .then(Modifier.liquidTouch(liquid.touch)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = GlassIcons.Plus,
+            contentDescription = contentDescription,
+            tint = colors.onChipDark,
+            modifier = Modifier.size(26.dp),
         )
     }
 }
