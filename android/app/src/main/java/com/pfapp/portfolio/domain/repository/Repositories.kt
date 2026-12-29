@@ -188,8 +188,6 @@ data class CashAccount(
     val name: String,
     val balance: BigDecimal,
     val currency: String = "CNY",
-    /** 是否亲情卡条目：记账联动它时这笔支出算自己的、并在月报单列「其中亲情卡」小计 */
-    val isKinship: Boolean = false,
 )
 
 interface AssetRepository {

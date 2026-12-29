@@ -1,6 +1,7 @@
 package com.pfapp.portfolio.feature.cashbook
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
@@ -25,23 +26,31 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -53,14 +62,15 @@ import com.pfapp.portfolio.core.ui.components.AppCard
 import com.pfapp.portfolio.core.ui.components.AppSnackbarHost
 import com.pfapp.portfolio.core.ui.components.ConfirmDialog
 import com.pfapp.portfolio.core.ui.components.EmptyState
+import com.pfapp.portfolio.core.perf.obtainPerfLogger
 import com.pfapp.portfolio.core.ui.components.GlassHeaderScaffold
 import com.pfapp.portfolio.core.ui.components.GlassIcons
+import com.pfapp.portfolio.core.ui.components.GlassRefreshIndicator
 import com.pfapp.portfolio.core.ui.components.GlassScrollHeader
 import com.pfapp.portfolio.core.ui.components.HeaderIconButton
 import com.pfapp.portfolio.core.ui.components.HeaderPillButton
 import com.pfapp.portfolio.core.ui.theme.ChipLightBg
 import com.pfapp.portfolio.core.ui.theme.DownGreen
-import com.pfapp.portfolio.core.ui.theme.LocalAppColors
 import com.pfapp.portfolio.core.ui.theme.ObsidianType
 import com.pfapp.portfolio.core.ui.theme.TextPrimary
 import com.pfapp.portfolio.core.ui.theme.TextSecondary
@@ -77,6 +87,8 @@ import kotlinx.coroutines.launch
  * 布局与资产页/流水页同一套语言：玻璃卡片、克制的灰阶进度条、支出用正文黑、收入只用一点绿。
  * 记一笔是页头右侧的深色胶囊（Tab 页底部有悬浮导航栏，再堆一条底部 CTA 会显得笨重）。
  */
+@Suppress("DEPRECATION")
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun CashbookScreen(
     onOpenReport: (year: Int, month: Int) -> Unit,
@@ -109,7 +121,6 @@ fun CashbookScreen(
             showSheet = true
         }
     }
-
     Scaffold(
         snackbarHost = { AppSnackbarHost(snackbarHostState, bottomInset = 96.dp) },
         containerColor = Color.Transparent,
@@ -120,6 +131,40 @@ fun CashbookScreen(
             val scrolled by remember {
                 derivedStateOf {
                     listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+                }
+            }
+            // v1.48.14：与资产页同一套下拉优化——
+            // 1) 关闭 Compose 默认的拉伸 overscroll（Android 12+ 到顶继续下拉时整块滚动容器走 RuntimeShader 离屏拉伸，是「下拉比上滑更卡」的方向性开销）；
+            // 2) 到顶下拉改由 PullToRefreshBox 承接，只驱动轻量自绘指示器（GlassRefreshIndicator，无阴影层、只更新 layer）；
+            // 3) 松手刷新 = 静默重读本机 Room 流水/现金条目（不切整页 loading）。
+            val ptrState = rememberPullToRefreshState()
+            // 诊断日志开启时把滚动方向 / 下拉进度写进慢帧 tag=，用于区分「下拉 / 上滑」哪一侧更卡（只属于 tab:cashbook 场景）
+            val appContext = LocalContext.current.applicationContext
+            val perfLogger = remember(appContext) { appContext.obtainPerfLogger() }
+            if (perfLogger.enabled) {
+                LaunchedEffect(listState, ptrState) {
+                    var lastIndex = listState.firstVisibleItemIndex
+                    var lastOffset = listState.firstVisibleItemScrollOffset
+                    snapshotFlow {
+                        Triple(
+                            listState.firstVisibleItemIndex,
+                            listState.firstVisibleItemScrollOffset,
+                            ptrState.distanceFraction,
+                        )
+                    }.collect { (index, off, pull) ->
+                        val dir = when {
+                            index > lastIndex || (index == lastIndex && off > lastOffset) -> "up"
+                            index < lastIndex || (index == lastIndex && off < lastOffset) -> "down"
+                            else -> "idle"
+                        }
+                        lastIndex = index
+                        lastOffset = off
+                        val pullPct = (pull.coerceIn(0f, 1f) * 100f).toInt()
+                        perfLogger.setUiTag("dir=$dir idx=$index off=$off pull=$pullPct", ownerScene = "tab:cashbook")
+                    }
+                }
+                DisposableEffect(Unit) {
+                    onDispose { perfLogger.setUiTag("") }
                 }
             }
             GlassHeaderScaffold(
@@ -146,6 +191,20 @@ fun CashbookScreen(
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     return@GlassHeaderScaffold
                 }
+                CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+                    PullToRefreshBox(
+                        isRefreshing = state.refreshing,
+                        onRefresh = { vm.refresh() },
+                        state = ptrState,
+                        modifier = Modifier.fillMaxSize(),
+                        indicator = {
+                            GlassRefreshIndicator(
+                                state = ptrState,
+                                isRefreshing = state.refreshing,
+                                topInset = topInset,
+                            )
+                        },
+                    ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -191,8 +250,6 @@ fun CashbookScreen(
                                     group.items.forEachIndexed { index, tx ->
                                         CashRow(
                                             tx = tx,
-                                            kinshipLinked = !tx.cashItemId.isNullOrBlank() &&
-                                                tx.cashItemId in state.kinshipCashIds,
                                             onEdit = {
                                                 editing = tx
                                                 showSheet = true
@@ -224,6 +281,8 @@ fun CashbookScreen(
                     )
                 }
                 }
+                    }
+                }
             }
         }
     }
@@ -232,7 +291,6 @@ fun CashbookScreen(
         CashTxSheet(
             editing = editing,
             cashItems = state.cashItems,
-            linkCashDefault = state.linkCashDefault,
             saving = state.saving,
             allRows = vm.allRows(),
             lastCashItemId = state.lastCashItemId,
@@ -412,6 +470,8 @@ private fun ExpenseRankCard(
             Spacer(Modifier.height(6.dp))
             val total = stats.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.amount) }
             stats.take(4).forEach { stat ->
+                // 每个分类一个固定强调色：进度条 + 百分比同色，和下面明细行的图标色一一对应
+                val accent = CashCategoryIcons.color(stat.category)
                 Row(
                     Modifier.fillMaxWidth().height(32.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -431,7 +491,7 @@ private fun ExpenseRankCard(
                                 .fillMaxWidth(fraction)
                                 .fillMaxHeight()
                                 .background(
-                                    LocalAppColors.current.textPrimary.copy(alpha = 0.34f),
+                                    accent.copy(alpha = 0.9f),
                                     RoundedCornerShape(50),
                                 ),
                         )
@@ -440,7 +500,8 @@ private fun ExpenseRankCard(
                     Text(
                         "${stat.ratio}%",
                         fontSize = 11.sp,
-                        color = TextTertiary,
+                        fontWeight = FontWeight.Medium,
+                        color = accent,
                         textAlign = TextAlign.End,
                         modifier = Modifier.width(30.dp),
                     )
@@ -452,33 +513,32 @@ private fun ExpenseRankCard(
                         modifier = Modifier.width(58.dp),
                     )
                 }
-                // 归属脚注：家庭合计 + 其中亲情卡；右侧入口跳月报看完整「支出归属」
-                if (!ownership.isEmpty) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp, bottom = 7.dp)
-                            .height(0.6.dp)
-                            .background(com.pfapp.portfolio.core.ui.theme.DividerColor),
+            }
+            // 归属脚注：家庭合计（自己/家庭记账时已分好），整张卡只展示一行；右侧入口跳月报看完整「支出归属」
+            if (!ownership.isEmpty) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 7.dp)
+                        .height(0.6.dp)
+                        .background(com.pfapp.portfolio.core.ui.theme.DividerColor),
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "家庭 ¥" + MoneyFormatter.formatAmountInt(ownership.family),
+                        fontSize = 11.5.sp,
+                        color = TextSecondary,
+                        modifier = Modifier.weight(1f),
                     )
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "家庭 ¥" + MoneyFormatter.formatAmountInt(ownership.family) +
-                                " · 其中亲情卡 ¥" + MoneyFormatter.formatAmountInt(ownership.kinship),
-                            fontSize = 11.5.sp,
-                            color = TextSecondary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "按归属 ›",
-                            fontSize = 11.5.sp,
-                            color = TextTertiary,
-                            modifier = Modifier.clickable(onClick = onOpenReport).padding(4.dp),
-                        )
-                    }
+                    Text(
+                        text = "按归属 ›",
+                        fontSize = 11.5.sp,
+                        color = TextTertiary,
+                        modifier = Modifier.clickable(onClick = onOpenReport).padding(4.dp),
+                    )
                 }
             }
         }
@@ -510,23 +570,18 @@ private fun DateHeader(group: CashbookCalc.DateGroup) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CashRow(tx: CashbookCalc.Tx, kinshipLinked: Boolean, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun CashRow(tx: CashbookCalc.Tx, onEdit: () -> Unit, onDelete: () -> Unit) {
     // 老的收入「其他」按「其他收入」显示
     val catLabel = CashbookCalc.canonicalCategory(tx.direction, tx.category)
     val subtitle = buildList {
         add(CashbookCalc.directionLabel(tx.direction))
         add(catLabel)
-        if (!tx.isIncome) {
-            when {
-                CashbookCalc.canonicalTag(tx.tag) == CashbookCalc.TAG_FAMILY -> add("家庭")
-                kinshipLinked -> add("亲情卡")
-                // 普通现金联动沿用旧提示：只有写了备注（标题不是分类名）时才带「已联动现金」
-                !tx.note.isNullOrBlank() && !tx.cashItemId.isNullOrBlank() -> add("已联动现金")
-            }
-        } else if (!tx.note.isNullOrBlank() && !tx.cashItemId.isNullOrBlank()) {
-            add("已联动现金")
+        // 现金联动是默认行为，行内不再提示「已联动现金」，只在有归属时补「家庭」
+        if (!tx.isIncome && CashbookCalc.canonicalTag(tx.tag) == CashbookCalc.TAG_FAMILY) {
+            add("家庭")
         }
     }.joinToString(" · ")
+    val accent = CashCategoryIcons.color(catLabel)
     Row(
         Modifier
             .fillMaxWidth()
@@ -534,17 +589,17 @@ private fun CashRow(tx: CashbookCalc.Tx, kinshipLinked: Boolean, onEdit: () -> U
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 与「记一笔」面板同一套分类图标，一眼扫出钱花在哪
+        // 与「记一笔」面板同一套分类图标；图标与软底用分类色，一眼扫出钱花在哪一类
         Box(
             Modifier
                 .size(28.dp)
-                .background(LocalAppColors.current.iconSoftBg, CircleShape),
+                .background(CashCategoryIcons.softBg(accent), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = CashCategoryIcons.of(catLabel),
                 contentDescription = catLabel,
-                tint = TextSecondary,
+                tint = accent,
                 modifier = Modifier.size(15.dp),
             )
         }

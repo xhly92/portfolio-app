@@ -188,14 +188,6 @@ fun itemSubtitle(item: FamilyAssetItem): String? {
             }
             if (parts.isNotEmpty()) lines += parts.joinToString(" · ")
         }
-        FamilyAssetCategory.CASH -> {
-            // 亲情卡条目：副标题「亲情卡 · 尾号 8888」（卡号只露尾号，完整卡号只存本机）
-            if (item.isKinship) {
-                val digits = item.cardNo?.filter { it.isDigit() }.orEmpty()
-                val tail = if (digits.length >= 4) digits.takeLast(4) else item.cardNo?.trim().orEmpty()
-                lines += if (tail.isNotEmpty()) "亲情卡 · 尾号 $tail" else "亲情卡"
-            }
-        }
         else -> Unit
     }
     item.note?.takeIf { it.isNotBlank() }?.let { lines += it }
@@ -1089,9 +1081,6 @@ fun FamilyAssetEditSheet(
     var priceText by remember(initial?.id) {
         mutableStateOf(initial?.unitPrice?.stripTrailingZeros()?.toPlainString() ?: "")
     }
-    // 现金条目 · 亲情卡：父母刷卡、钱从这张卡扣；记账选它时支出算自己的
-    var isKinship by remember(initial?.id) { mutableStateOf(initial?.isKinship ?: false) }
-    var cardNo by remember(initial?.id) { mutableStateOf(initial?.cardNo ?: "") }
     var showDatePicker by remember { mutableStateOf(false) }
     var showStartPicker by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -1224,12 +1213,6 @@ fun FamilyAssetEditSheet(
                         metalForm = if (category == FamilyAssetCategory.METAL) metalForm else null,
                         grams = if (category == FamilyAssetCategory.METAL) gramsValue else null,
                         unitPrice = if (category == FamilyAssetCategory.METAL) priceValue else null,
-                        isKinship = category == FamilyAssetCategory.CASH && isKinship,
-                        cardNo = if (category == FamilyAssetCategory.CASH && isKinship) {
-                            cardNo.trim().ifEmpty { null }
-                        } else {
-                            null
-                        },
                     ),
                 )
             }
@@ -1399,57 +1382,6 @@ fun FamilyAssetEditSheet(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SmallPill("CNY 人民币", currency == "CNY") { currency = "CNY" }
                                 SmallPill("USD 美元", currency == "USD") { currency = "USD" }
-                            }
-
-                            // 现金 · 亲情卡：开关 + 绑定卡号（选填）
-                            if (category == FamilyAssetCategory.CASH) {
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 10.dp)
-                                        .height(0.6.dp)
-                                        .background(DividerColor),
-                                )
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("亲情卡", fontSize = 13.sp, color = TextPrimary)
-                                        Text(
-                                            "父母刷卡、钱从这张卡扣；记账时选它，支出算自己的",
-                                            fontSize = 11.sp,
-                                            color = TextTertiary,
-                                            lineHeight = 15.sp,
-                                        )
-                                    }
-                                    Switch(
-                                        checked = isKinship,
-                                        onCheckedChange = { isKinship = it },
-                                        colors = SwitchDefaults.colors(
-                                            checkedTrackColor = if (LocalAppColors.current.isDark) ChipSelectedBg else ChipDark,
-                                            checkedThumbColor = OnChipDark,
-                                        ),
-                                    )
-                                }
-                                if (isKinship) {
-                                    Spacer(Modifier.height(10.dp))
-                                    SheetField(
-                                        value = cardNo,
-                                        onValueChange = { input ->
-                                            cardNo = input.filter { it.isDigit() || it == ' ' }.take(32)
-                                        },
-                                        placeholder = "绑定卡号（选填）",
-                                        keyboardType = KeyboardType.Number,
-                                        maxLength = 32,
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        "只存在本机，列表只显示尾号",
-                                        fontSize = 11.sp,
-                                        color = TextTertiary,
-                                    )
-                                }
                             }
 
                             if (category == FamilyAssetCategory.FIXED) {

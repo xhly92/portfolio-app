@@ -50,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -69,6 +70,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pfapp.portfolio.BuildConfig
 import com.pfapp.portfolio.core.format.MoneyFormatter
@@ -311,23 +315,6 @@ fun SettingsScreen(onBack: (() -> Unit)? = null, vm: SettingsViewModel = hiltVie
                             )
                         }
                         SettingFootnote("开启后隐藏资讯洞察等非记账入口，持仓详情与资产详情不显示资讯区；数据与计算口径完全不变，随时可关。")
-                        SettingDivider(Modifier.padding(vertical = 6.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("收支联动现金", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
-                                Text("记一笔收支时，顺手加减资产页里的现金余额", fontSize = 11.sp, color = TextTertiary)
-                            }
-                            Switch(
-                                checked = state.cashbookLinkCash,
-                                onCheckedChange = vm::setCashbookLinkCash,
-                            )
-                        }
-                        SettingFootnote("这里是默认值：记一笔面板里的开关只影响当笔。关掉后只记账，不动家庭资产，余额你自己维护。")
                     }
                 }
                 }

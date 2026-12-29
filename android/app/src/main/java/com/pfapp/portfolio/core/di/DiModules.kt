@@ -135,6 +135,9 @@ object DatabaseModule {
             com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase.MIGRATION_4_5,
             com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase.MIGRATION_5_6,
             com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase.MIGRATION_6_7,
+            com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase.MIGRATION_7_8,
+            com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase.MIGRATION_8_9,
+            com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase.MIGRATION_9_10,
         ).build()
 }
 

@@ -557,8 +557,6 @@ class LocalStore @Inject constructor(
         metalForm: String?,
         grams: BigDecimal?,
         unitPrice: BigDecimal?,
-        isKinship: Boolean = false,
-        cardNo: String? = null,
     ): String = withContext(io) {
         val now = LocalFormat.nowIso()
         val targetId = id ?: java.util.UUID.randomUUID().toString()
@@ -580,8 +578,6 @@ class LocalStore @Inject constructor(
                     metalForm = metalForm,
                     grams = grams?.let { LocalFormat.money(it.toPlainString()) },
                     unitPrice = unitPrice?.let { LocalFormat.money(it.toPlainString()) },
-                    isKinship = category == "cash" && isKinship,
-                    cardNo = if (category == "cash" && isKinship) cardNo?.trim()?.takeIf { it.isNotEmpty() } else null,
                     createdAt = old?.createdAt ?: now,
                     updatedAt = now,
                 ),
@@ -604,8 +600,6 @@ class LocalStore @Inject constructor(
         val name: String,
         val balance: BigDecimal,
         val currency: String,
-        /** 是否亲情卡条目：记账选中它时，这笔支出在明细里带「亲情卡」、月报单列小计 */
-        val isKinship: Boolean = false,
     )
 
     /** 本机现金条目（资产页 category=cash），按创建时间；面板里默认选第一条。 */
@@ -618,7 +612,6 @@ class LocalStore @Inject constructor(
                     name = it.name.ifBlank { "现金" },
                     balance = it.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO,
                     currency = it.currency,
-                    isKinship = it.isKinship,
                 )
             }
     }

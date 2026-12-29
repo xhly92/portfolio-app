@@ -71,8 +71,6 @@ data class CalcFamilyItem(
     val metalForm: String? = null,
     val grams: BigDecimal? = null,
     val unitPrice: BigDecimal? = null,
-    val isKinship: Boolean = false,
-    val cardNo: String? = null,
     val updatedAt: String? = null,
 )
 
@@ -553,8 +551,6 @@ object LocalCalc {
                 metalForm = raw.metalForm?.let { MetalForm.fromKey(it) },
                 grams = raw.grams,
                 unitPrice = raw.unitPrice,
-                isKinship = raw.isKinship,
-                cardNo = raw.cardNo,
             )
         }
 

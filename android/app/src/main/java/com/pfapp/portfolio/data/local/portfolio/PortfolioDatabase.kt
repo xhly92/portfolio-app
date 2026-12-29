@@ -31,6 +31,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * v7（2026-12-29）：收益走势口径修复。`local_daily_snapshots` 补两列可空 ADD COLUMN
  * `netFlowCny` / `netFlowUsd`（采样同一时刻的台账累计净现金流）；旧口径快照（按北京时间记账日归属、
  * 缺累计净现金流，无法回算）在迁移时清空，曲线从下一个采样点重新攒。
+ *
+ * v8（2026-12-29）：通知栏自动记账（已下线）。新增待确认候选表 `local_pending_capture`。
+ *
+ * v9（2026-12-29）：移除亲情卡。`local_family_asset_items` 去掉 v5 加的 `isKinship` / `cardNo` 两列
+ * （SQLite 低版本不支持 DROP COLUMN，用建新表 → 搬数据 → 换名的重建方式，其余字段与数据原样保留）；
+ * 支出归属只看 `local_cash_tx.tag`（自己 / 家庭），不再有亲情卡小计。
+ *
+ * v10（2026-12-29）：下线通知栏自动记账，删掉 v8 的待确认候选表 `local_pending_capture`；
+ * 老表与数据不动。
  */
 @Database(
     entities = [
@@ -47,7 +56,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LocalCashTxEntity::class,
         LocalPortfolioCashTxEntity::class,
     ],
-    version = 7,
+    version = 10,
     exportSchema = true,
 )
 abstract class PortfolioDatabase : RoomDatabase() {
@@ -274,6 +283,105 @@ abstract class PortfolioDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `local_daily_snapshots` ADD COLUMN `netFlowCny` TEXT")
                 db.execSQL("ALTER TABLE `local_daily_snapshots` ADD COLUMN `netFlowUsd` TEXT")
                 db.execSQL("DELETE FROM `local_daily_snapshots`")
+            }
+        }
+
+        /** v7 → v8：只加一张通知待确认候选表（含 notificationKey 唯一索引），老表一个字段都不动。 */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_pending_capture` (
+                        `id` TEXT NOT NULL,
+                        `batchId` TEXT NOT NULL,
+                        `notificationKey` TEXT NOT NULL,
+                        `sourceKey` TEXT NOT NULL,
+                        `sourceLabel` TEXT NOT NULL,
+                        `title` TEXT,
+                        `rawText` TEXT,
+                        `amount` TEXT NOT NULL,
+                        `direction` TEXT NOT NULL,
+                        `merchant` TEXT,
+                        `category` TEXT NOT NULL,
+                        `postedAt` INTEGER NOT NULL,
+                        `txDate` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `mergedIntoId` TEXT,
+                        `mergedNote` TEXT,
+                        `duplicateHint` INTEGER NOT NULL,
+                        `cashTxId` TEXT,
+                        `createdAt` TEXT,
+                        `updatedAt` TEXT,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_local_pending_capture_notificationKey` " +
+                        "ON `local_pending_capture` (`notificationKey`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_local_pending_capture_status` " +
+                        "ON `local_pending_capture` (`status`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_local_pending_capture_batchId` " +
+                        "ON `local_pending_capture` (`batchId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_local_pending_capture_postedAt` " +
+                        "ON `local_pending_capture` (`postedAt`)",
+                )
+            }
+        }
+
+        /** v8 → v9：重建 `local_family_asset_items` 去掉亲情卡两列（`isKinship` / `cardNo`），其余字段与数据原样保留。 */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_family_asset_items_new` (
+                        `id` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `amount` TEXT NOT NULL,
+                        `currency` TEXT NOT NULL,
+                        `note` TEXT,
+                        `subType` TEXT,
+                        `annualRate` TEXT,
+                        `startDate` TEXT,
+                        `maturityDate` TEXT,
+                        `metalKind` TEXT,
+                        `metalForm` TEXT,
+                        `grams` TEXT,
+                        `unitPrice` TEXT,
+                        `createdAt` TEXT,
+                        `updatedAt` TEXT,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO `local_family_asset_items_new`
+                        (`id`, `category`, `name`, `amount`, `currency`, `note`, `subType`, `annualRate`,
+                         `startDate`, `maturityDate`, `metalKind`, `metalForm`, `grams`, `unitPrice`,
+                         `createdAt`, `updatedAt`)
+                    SELECT `id`, `category`, `name`, `amount`, `currency`, `note`, `subType`, `annualRate`,
+                           `startDate`, `maturityDate`, `metalKind`, `metalForm`, `grams`, `unitPrice`,
+                           `createdAt`, `updatedAt`
+                    FROM `local_family_asset_items`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `local_family_asset_items`")
+                db.execSQL("ALTER TABLE `local_family_asset_items_new` RENAME TO `local_family_asset_items`")
+            }
+        }
+
+        /** v9 → v10：下线通知栏自动记账，删除待确认候选表（其余老表与数据一个字段都不动）。 */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `local_pending_capture`")
             }
         }
     }

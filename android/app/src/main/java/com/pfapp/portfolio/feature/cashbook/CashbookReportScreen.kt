@@ -89,11 +89,9 @@ class CashbookReportViewModel @Inject constructor(
     fun load() {
         viewModelScope.launch {
             val txs = runCatching { repository.transactions() }.getOrDefault(emptyList())
-            val cash = runCatching { repository.cashItems() }.getOrDefault(emptyList())
-            val kinshipIds = cash.filter { it.isKinship }.map { it.id }.toSet()
             _rows.value = CashbookCalc.monthRows(txs, year, month)
             _report.value = CashbookCalc.report(txs, year, month)
-            _ownership.value = CashbookCalc.ownership(txs, year, month, kinshipIds)
+            _ownership.value = CashbookCalc.ownership(txs, year, month)
         }
     }
 }
@@ -286,6 +284,7 @@ private fun RankCard(title: String, stats: List<CashbookCalc.CategoryStat>, empt
             } else {
                 Spacer(Modifier.height(4.dp))
                 stats.forEach { stat ->
+                    val accent = CashCategoryIcons.color(stat.category)
                     Row(
                         Modifier.fillMaxWidth().height(32.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -299,7 +298,7 @@ private fun RankCard(title: String, stats: List<CashbookCalc.CategoryStat>, empt
                                     .fillMaxWidth((stat.ratio / 100f).coerceIn(0f, 1f))
                                     .fillMaxHeight()
                                     .background(
-                                        LocalAppColors.current.textPrimary.copy(alpha = 0.34f),
+                                        accent.copy(alpha = 0.9f),
                                         RoundedCornerShape(50),
                                     ),
                             )
@@ -308,7 +307,8 @@ private fun RankCard(title: String, stats: List<CashbookCalc.CategoryStat>, empt
                         Text(
                             "${stat.ratio}%",
                             fontSize = 11.sp,
-                            color = TextTertiary,
+                            fontWeight = FontWeight.Medium,
+                            color = accent,
                             textAlign = TextAlign.End,
                             modifier = Modifier.width(30.dp),
                         )
@@ -327,8 +327,7 @@ private fun RankCard(title: String, stats: List<CashbookCalc.CategoryStat>, empt
 }
 
 /**
- * 月报「支出归属」卡：自己 / 家庭两行（占比条 + 金额），自己下方小字单列「其中亲情卡」。
- * 口径：亲情卡小计只算归「自己」且联动了亲情卡现金条目的支出。
+ * 月报「支出归属」卡：自己 / 家庭两行（占比条 + 金额）。
  */
 @Composable
 private fun OwnershipCard(ownership: CashbookCalc.OwnershipSummary, groceryTotal: BigDecimal) {
@@ -357,15 +356,6 @@ private fun OwnershipCard(ownership: CashbookCalc.OwnershipSummary, groceryTotal
                     amount = ownership.self,
                     ratio = ownership.ratioOf(ownership.self),
                 )
-                if (ownership.kinshipCount > 0) {
-                    Text(
-                        text = "其中亲情卡 ¥" + MoneyFormatter.formatAmountInt(ownership.kinship) +
-                            "（${ownership.kinshipCount} 笔）",
-                        fontSize = 11.sp,
-                        color = TextTertiary,
-                        modifier = Modifier.padding(start = 62.dp, bottom = 3.dp),
-                    )
-                }
                 OwnershipRow(
                     label = "家庭",
                     amount = ownership.family,
@@ -377,7 +367,7 @@ private fun OwnershipCard(ownership: CashbookCalc.OwnershipSummary, groceryTotal
                     ""
                 }
                 Text(
-                    text = "家庭＝公共开销$grocery；亲情卡支出算「自己」",
+                    text = "家庭＝公共开销$grocery",
                     fontSize = 11.sp,
                     color = TextTertiary,
                     modifier = Modifier.padding(top = 4.dp),

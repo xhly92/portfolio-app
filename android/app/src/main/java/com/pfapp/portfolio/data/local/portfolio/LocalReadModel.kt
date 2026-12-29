@@ -148,8 +148,6 @@ class LocalReadModel @Inject constructor(
                 metalForm = it.metalForm,
                 grams = dec(it.grams),
                 unitPrice = dec(it.unitPrice),
-                isKinship = it.isKinship,
-                cardNo = it.cardNo,
                 updatedAt = it.updatedAt,
             )
         }

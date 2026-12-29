@@ -54,7 +54,7 @@ class CashbookRepositoryImpl @Inject constructor(
     }
 
     override suspend fun cashItems(): List<CashAccount> = withContext(io) {
-        localStore.cashItems().map { CashAccount(it.id, it.name, it.balance, it.currency, it.isKinship) }
+        localStore.cashItems().map { CashAccount(it.id, it.name, it.balance, it.currency) }
     }
 
     override suspend fun add(

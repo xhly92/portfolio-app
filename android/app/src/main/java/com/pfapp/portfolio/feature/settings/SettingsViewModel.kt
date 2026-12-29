@@ -1,5 +1,6 @@
 package com.pfapp.portfolio.feature.settings
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,6 +27,7 @@ import com.pfapp.portfolio.domain.model.AppSettings
 import com.pfapp.portfolio.domain.repository.MarketRepository
 import com.pfapp.portfolio.domain.repository.PortfolioRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,8 +51,6 @@ data class SettingsUiState(
     val appLockEnabled: Boolean = false,
     val appLockGraceSeconds: Int = 30,
     val minimalMode: Boolean = false,
-    /** 收支默认联动家庭现金 */
-    val cashbookLinkCash: Boolean = true,
     /** 诊断性能日志采集开关 */
     val perfLogEnabled: Boolean = false,
     val testing: Boolean = false,
@@ -146,7 +146,6 @@ class SettingsViewModel @Inject constructor(
                 appLockEnabled = s.appLockEnabled,
                 appLockGraceSeconds = s.appLockGraceSeconds,
                 minimalMode = s.minimalMode,
-                cashbookLinkCash = s.cashbookLinkCash,
                 perfLogEnabled = s.perfLogEnabled,
                 lastBackupAt = s.lastBackupAt,
                 lastDataModifiedAt = s.lastDataModifiedAt,
@@ -184,14 +183,6 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             settingsRepository.setMinimalMode(enabled)
             _messages.trySend(if (enabled) "已开启极简记账模式" else "已关闭极简记账模式")
-        }
-    }
-
-    /** 收支默认是否联动家庭现金 */
-    fun setCashbookLinkCash(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepository.setCashbookLinkCash(enabled)
-            _messages.trySend(if (enabled) "记收支会同步加减现金" else "记收支不动现金余额了")
         }
     }
 

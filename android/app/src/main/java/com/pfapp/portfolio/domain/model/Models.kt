@@ -227,8 +227,6 @@ data class AppSettings(
     val appLockGraceSeconds: Int = 30,
     /** 极简记账模式：首页不展示持仓动态 / AI 入口，持仓详情不展示资讯洞察，底栏去掉 AI */
     val minimalMode: Boolean = false,
-    /** 收支默认联动家庭现金（面板里仍可单笔临时关掉） */
-    val cashbookLinkCash: Boolean = true,
     /** 上次记账用过的现金条目 id：下次打开「记一笔」默认选中它（条目已删则回落到第一条） */
     val cashbookLastCashId: String? = null,
     /** 诊断性能日志采集开关（默认关） */
@@ -323,9 +321,6 @@ data class FamilyAssetItem(
     val metalForm: MetalForm? = null,
     val grams: BigDecimal? = null,
     val unitPrice: BigDecimal? = null,
-    // 现金 · 亲情卡
-    val isKinship: Boolean = false,
-    val cardNo: String? = null,
 ) {
     /** 固收条目的到期描述：「2027-12-24 · 还剩 1 年」 */
     val maturityLabel: String?
@@ -357,10 +352,6 @@ data class FamilyAssetDraft(
     val metalForm: MetalForm? = null,
     val grams: BigDecimal? = null,
     val unitPrice: BigDecimal? = null,
-    /** 现金条目：是否亲情卡（父母刷卡，钱从这张卡扣） */
-    val isKinship: Boolean = false,
-    /** 现金条目：亲情卡绑定卡号（选填） */
-    val cardNo: String? = null,
 )
 
 data class FamilyAssetCategorySummary(

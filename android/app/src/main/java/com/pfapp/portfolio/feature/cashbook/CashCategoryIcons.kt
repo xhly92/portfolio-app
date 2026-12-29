@@ -1,12 +1,15 @@
 package com.pfapp.portfolio.feature.cashbook
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
+import com.pfapp.portfolio.core.ui.theme.LocalAppColors
 
 /**
  * 收支分类图标（v1.43.0 起「记一笔」面板图标网格与明细行共用；v1.44.0 加「买菜」）。
@@ -67,4 +70,48 @@ object CashCategoryIcons {
         val key = if (category == "其他收入") "其他" else category
         return icons[key] ?: icons.getValue("其他")
     }
+
+    /**
+     * 分类强调色（深色模式基准色）：支出/收入列表的图标、支出构成的进度条与百分比共用同一色，
+     * 同一分类在首页和月报里颜色一致。色相按语义分配（餐饮橙、买菜绿、购物粉、交通蓝…），
+     * 相邻常见分类尽量拉开色相；未知分类回落到蓝灰。
+     */
+    private val categoryColors: Map<String, Color> = mapOf(
+        "餐饮" to Color(0xFFFF9F43),
+        "买菜" to Color(0xFF34D399),
+        "交通" to Color(0xFF4C9AFF),
+        "购物" to Color(0xFFFF6B9D),
+        "日用" to Color(0xFF2DD4BF),
+        "居住" to Color(0xFF8B8CF9),
+        "服饰" to Color(0xFFC084FC),
+        "数码" to Color(0xFF38BDF8),
+        "医疗" to Color(0xFFFF6B6B),
+        "教育" to Color(0xFFF5B544),
+        "娱乐" to Color(0xFFA78BFA),
+        "旅行" to Color(0xFFFF7A59),
+        "人情" to Color(0xFFFF7EB6),
+        "育儿" to Color(0xFFFFA07A),
+        "宠物" to Color(0xFF9BD65C),
+        "其他" to Color(0xFF94A3B8),
+        "工资" to Color(0xFF22C58B),
+        "奖金" to Color(0xFFF5B544),
+        "投资收益" to Color(0xFF22C58B),
+        "红包" to Color(0xFFFF5A5F),
+        "报销" to Color(0xFF4C9AFF),
+        "退款" to Color(0xFFF59E0B),
+        "兼职" to Color(0xFFA78BFA),
+    )
+
+    /** 分类强调色：深色模式直接用基准色；浅色模式往墨色压暗一档，保证白底小字/细线可读。 */
+    @Composable
+    fun color(category: String): Color {
+        val key = if (category == "其他收入") "其他" else category
+        val base = categoryColors[key] ?: categoryColors.getValue("其他")
+        return if (LocalAppColors.current.isDark) base else lerp(base, Color(0xFF12151A), 0.26f)
+    }
+
+    /** 分类图标的圆形软底：分类色低透明度铺底（深色略高一点，避免沉进卡片底色）。 */
+    @Composable
+    fun softBg(accent: Color): Color =
+        accent.copy(alpha = if (LocalAppColors.current.isDark) 0.18f else 0.13f)
 }

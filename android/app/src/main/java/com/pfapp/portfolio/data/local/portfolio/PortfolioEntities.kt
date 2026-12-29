@@ -106,10 +106,6 @@ data class LocalFamilyAssetItemEntity(
     val metalForm: String? = null,
     val grams: String? = null,
     val unitPrice: String? = null,
-    /** 是否「亲情卡」条目（仅现金有意义）：父母刷卡、钱从这张卡扣；记账选它时支出算自己的 */
-    val isKinship: Boolean = false,
-    /** 亲情卡绑定的卡号（选填，只存本机；列表只展示尾号） */
-    val cardNo: String? = null,
     val createdAt: String? = null,
     val updatedAt: String? = null,
 )

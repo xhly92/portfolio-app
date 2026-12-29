@@ -243,14 +243,14 @@ class CashbookCalcTest {
     }
 
     @Test
-    fun `ownership splits expense by tag and kinship only counts self expense linked to kinship cash`() {
+    fun `ownership splits expense by tag into self and family`() {
         val rows = listOf(
-            tx("s1", amount = "100", category = "餐饮", date = "2026-12-01", cashItemId = "kinship"),
-            tx("s2", amount = "50", category = "医疗", date = "2026-12-02", cashItemId = "kinship"),
+            tx("s1", amount = "100", category = "餐饮", date = "2026-12-01", cashItemId = "card"),
+            tx("s2", amount = "50", category = "医疗", date = "2026-12-02", cashItemId = "card"),
             tx("s3", amount = "20", category = "餐饮", date = "2026-12-03", cashItemId = "bank"),
             tx("s4", amount = "30", category = "餐饮", date = "2026-12-04"),
-            // 归家庭、哪怕联动亲情卡也不算「其中亲情卡」
-            tx("f1", amount = "200", category = "买菜", date = "2026-12-05", cashItemId = "kinship", tag = CashbookCalc.TAG_FAMILY),
+            // 归家庭：联动哪张现金都算家庭
+            tx("f1", amount = "200", category = "买菜", date = "2026-12-05", cashItemId = "card", tag = CashbookCalc.TAG_FAMILY),
             // 收入不参与归属
             tx("i1", direction = CashbookCalc.DIRECTION_INCOME, amount = "8000", category = "工资", date = "2026-12-10"),
             // 上个月的不算
@@ -258,19 +258,16 @@ class CashbookCalcTest {
             // 未知 tag 按「自己」
             tx("u1", amount = "10", category = "其他", date = "2026-12-06", tag = "WHATEVER"),
         )
-        val o = CashbookCalc.ownership(rows, 2026, 12, setOf("kinship"))
+        val o = CashbookCalc.ownership(rows, 2026, 12)
         assertEquals(BigDecimal("210"), o.self)
         assertEquals(5, o.selfCount)
         assertEquals(BigDecimal("200"), o.family)
         assertEquals(1, o.familyCount)
-        assertEquals(BigDecimal("150"), o.kinship)
-        assertEquals(2, o.kinshipCount)
         assertEquals(BigDecimal("410"), o.total)
         assertEquals(51, o.ratioOf(o.self))
         assertEquals(49, o.ratioOf(o.family))
-        // 没传亲情卡 id 集合：小计恒为 0；空月份 ratio 为 0
-        assertEquals(BigDecimal.ZERO, CashbookCalc.ownership(rows, 2026, 12).kinship)
-        assertEquals(0, CashbookCalc.ownership(emptyList(), 2026, 12, setOf("kinship")).ratioOf(o.self))
+        // 空月份 ratio 为 0
+        assertEquals(0, CashbookCalc.ownership(emptyList(), 2026, 12).ratioOf(o.self))
         assertEquals("自己", CashbookCalc.tagLabel(CashbookCalc.TAG_SELF))
         assertEquals("家庭", CashbookCalc.tagLabel(CashbookCalc.TAG_FAMILY))
         assertEquals(CashbookCalc.TAG_SELF, CashbookCalc.canonicalTag(null))

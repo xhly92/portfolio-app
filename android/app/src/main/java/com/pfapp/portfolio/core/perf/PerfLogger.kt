@@ -78,6 +78,10 @@ class PerfLogger @Inject constructor(
     @Volatile
     private var uiTag: String = ""
 
+    /** uiTag 的所属场景（如 tab:assets / tab:cashbook）：只有当前 scene 匹配时才写进慢帧日志，避免常驻 Tab 的旧 tag 串到别的页面 */
+    @Volatile
+    private var uiTagOwner: String = ""
+
     @Volatile
     private var sessionStartMs: Long = 0L
 
@@ -131,9 +135,16 @@ class PerfLogger @Inject constructor(
         log("SCENE $tag")
     }
 
-    /** 设置当前界面交互上下文（由滚动/下拉指示器每帧写入一个短字符串，只做一次 volatile 赋值，无状态订阅） */
-    fun setUiTag(tag: String) {
-        if (enabled) uiTag = tag
+    /**
+     * 设置当前界面交互上下文（由滚动/下拉指示器每帧写入一个短字符串，只做一次 volatile 赋值，无状态订阅）。
+     * [ownerScene] 指定该 tag 属于哪个场景（如 "tab:assets"）：只有 PerfLogger 当前 scene 与之相同才输出 tag，
+     * 因为底部 Tab 页面常驻不销毁，旧页面的 tag 否则会一直挂在别的页面的慢帧日志上。
+     */
+    fun setUiTag(tag: String, ownerScene: String = "") {
+        if (enabled) {
+            uiTagOwner = ownerScene
+            uiTag = tag
+        }
     }
 
     /** 记一条日志（任意线程可调） */
@@ -215,12 +226,15 @@ class PerfLogger @Inject constructor(
             val gpu = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) ms(FrameMetrics.GPU_DURATION) else 0f
             // 只记录明显偏慢的帧；正常帧不产生任何日志写入，避免采集本身影响流畅度
             if (total >= jankThresholdMs || gpu >= jankThresholdMs) {
-                val line = "SLOWFRAME scene=$scene total=${fmt1(total)} input=${fmt1(ms(FrameMetrics.INPUT_HANDLING_DURATION))} " +
+                val sc = scene
+                val tag = uiTag
+                val owner = uiTagOwner
+                val tagPart = if (tag.isNotEmpty() && (owner.isEmpty() || owner == sc)) " tag=$tag" else ""
+                val line = "SLOWFRAME scene=$sc total=${fmt1(total)} input=${fmt1(ms(FrameMetrics.INPUT_HANDLING_DURATION))} " +
                     "anim=${fmt1(ms(FrameMetrics.ANIMATION_DURATION))} layout=${fmt1(ms(FrameMetrics.LAYOUT_MEASURE_DURATION))} " +
                     "draw=${fmt1(ms(FrameMetrics.DRAW_DURATION))} sync=${fmt1(ms(FrameMetrics.SYNC_DURATION))} " +
                     "cmd=${fmt1(ms(FrameMetrics.COMMAND_ISSUE_DURATION))} swap=${fmt1(ms(FrameMetrics.SWAP_BUFFERS_DURATION))} " +
-                    "gpu=${fmt1(gpu)}" +
-                    (if (uiTag.isNotEmpty()) " tag=$uiTag" else "")
+                    "gpu=${fmt1(gpu)}" + tagPart
                 // 个别 ROM 会重复回调同一条慢帧数据，短时间内相同内容只记一次
                 val nowNs = SystemClock.elapsedRealtimeNanos()
                 if (line == lastSig && nowNs - lastSigAtNs < 5_000_000L) return@OnFrameMetricsAvailableListener

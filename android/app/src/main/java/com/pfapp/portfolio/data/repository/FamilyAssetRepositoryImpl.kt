@@ -156,8 +156,6 @@ class FamilyAssetRepositoryImpl @Inject constructor(
             metalForm = draft.metalForm?.key,
             grams = draft.grams,
             unitPrice = draft.unitPrice,
-            isKinship = draft.isKinship,
-            cardNo = draft.cardNo,
         )
         runCatching { settingsStore.markLocalDataOwned() }
         afterMutation()
@@ -180,8 +178,6 @@ class FamilyAssetRepositoryImpl @Inject constructor(
             metalForm = draft.metalForm?.key,
             grams = draft.grams,
             unitPrice = draft.unitPrice,
-            isKinship = draft.isKinship,
-            cardNo = draft.cardNo,
         )
         afterMutation()
         Unit

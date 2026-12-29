@@ -17,7 +17,7 @@ object CashbookCalc {
     const val DIRECTION_EXPENSE = "EXPENSE"
     const val DIRECTION_INCOME = "INCOME"
 
-    /** 支出归属：自己（默认）/ 家庭（公共开销）。亲情卡支出算「自己」，不算归属 */
+    /** 支出归属：自己（默认）/ 家庭（公共开销） */
     const val TAG_SELF = "SELF"
     const val TAG_FAMILY = "FAMILY"
 
@@ -132,17 +132,13 @@ object CashbookCalc {
      *
      * 口径：
      * - 只统计当月支出；收入不参与归属；
-     * - [self] / [family] 按 [Tx.tag] 分桶（未知值按自己算）；
-     * - [kinship] / [kinshipCount] = 归「自己」的支出里，联动了亲情卡现金条目（id 在 [ownership] 的
-     *   `kinshipCashIds` 里）的合计与笔数；未联动任何现金的支出不计入。
+     * - [self] / [family] 按 [Tx.tag] 分桶（未知值按自己算）。
      */
     data class OwnershipSummary(
         val self: BigDecimal = BigDecimal.ZERO,
         val selfCount: Int = 0,
         val family: BigDecimal = BigDecimal.ZERO,
         val familyCount: Int = 0,
-        val kinship: BigDecimal = BigDecimal.ZERO,
-        val kinshipCount: Int = 0,
     ) {
         val total: BigDecimal get() = self.add(family)
 
@@ -154,19 +150,16 @@ object CashbookCalc {
         val isEmpty: Boolean get() = selfCount == 0 && familyCount == 0
     }
 
-    /** 按归属统计某个月支出；[kinshipCashIds] 是资产页「亲情卡」现金条目的 id 集合。 */
+    /** 按归属统计某个月支出。 */
     fun ownership(
         txs: List<Tx>,
         year: Int,
         month: Int,
-        kinshipCashIds: Set<String> = emptySet(),
     ): OwnershipSummary {
         var self = BigDecimal.ZERO
         var selfCount = 0
         var family = BigDecimal.ZERO
         var familyCount = 0
-        var kinship = BigDecimal.ZERO
-        var kinshipCount = 0
         txs.forEach { tx ->
             if (tx.isIncome || !inMonth(tx.date, year, month)) return@forEach
             if (canonicalTag(tx.tag) == TAG_FAMILY) {
@@ -175,11 +168,6 @@ object CashbookCalc {
             } else {
                 self = self.add(tx.amount)
                 selfCount += 1
-                val cashId = tx.cashItemId
-                if (!cashId.isNullOrBlank() && cashId in kinshipCashIds) {
-                    kinship = kinship.add(tx.amount)
-                    kinshipCount += 1
-                }
             }
         }
         return OwnershipSummary(
@@ -187,8 +175,6 @@ object CashbookCalc {
             selfCount = selfCount,
             family = family,
             familyCount = familyCount,
-            kinship = kinship,
-            kinshipCount = kinshipCount,
         )
     }
 

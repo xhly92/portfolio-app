@@ -65,6 +65,7 @@ import com.pfapp.portfolio.core.ui.components.ErrorFull
 import com.pfapp.portfolio.core.ui.components.GlassCapsule
 import com.pfapp.portfolio.core.ui.components.GlassHeaderScaffold
 import com.pfapp.portfolio.core.ui.components.GlassIcons
+import com.pfapp.portfolio.core.ui.components.GlassRefreshIndicator
 import com.pfapp.portfolio.core.ui.components.GlassScrollHeader
 import com.pfapp.portfolio.core.ui.components.HeaderIconButton
 import com.pfapp.portfolio.core.ui.components.HeaderPillButton
@@ -133,7 +134,7 @@ fun FamilyAssetScreen(
                                 }
                                 lastOffset = offset
                                 val pullPct = (pull.coerceIn(0f, 1f) * 100f).toInt()
-                                perfLogger.setUiTag("dir=$dir off=$offset pull=$pullPct")
+                                perfLogger.setUiTag("dir=$dir off=$offset pull=$pullPct", ownerScene = "tab:assets")
                             }
                         }
                         DisposableEffect(Unit) {
@@ -193,7 +194,7 @@ fun FamilyAssetScreen(
                                     state = ptrState,
                                     modifier = Modifier.fillMaxSize(),
                                     indicator = {
-                                        AssetRefreshIndicator(
+                                        GlassRefreshIndicator(
                                             state = ptrState,
                                             isRefreshing = state.refreshing,
                                             topInset = topInset,
@@ -294,58 +295,5 @@ fun FamilyAssetScreen(
                 sheetTarget = null
             },
         )
-    }
-}
-
-/**
- * v1.48.13：资产页轻量下拉指示器。
- * M3 默认 Indicator 是带 6dp elevation 阴影的 Surface + Crossfade + 弧线箭头，下拉期间每帧平移/缩放带阴影的离屏层；
- * 这里只画一个 34dp 白底圆（无阴影层）+ 箭头 / 刷新菊花，位移、缩放、淡化全部在 graphicsLayer 里读取
- * distanceFraction（只更新 layer，不重组、不重绘文字），下拉跟手成本降到最低。
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun BoxScope.AssetRefreshIndicator(
-    state: PullToRefreshState,
-    isRefreshing: Boolean,
-    topInset: Dp,
-) {
-    Box(
-        modifier = Modifier
-            .align(Alignment.TopCenter)
-            .padding(top = topInset)
-            .size(34.dp)
-            .graphicsLayer {
-                val p = state.distanceFraction.coerceIn(0f, 1f)
-                // 从标题栏下沿探出：p=0 时缩在标题栏后面（alpha=0），p=1 时落在标题栏下方 24dp
-                translationY = (-40.dp).toPx() + p * 64.dp.toPx()
-                val s = 0.7f + 0.3f * p
-                scaleX = s
-                scaleY = s
-                alpha = if (isRefreshing) 1f else p
-            }
-            .clip(CircleShape)
-            .background(Color.White, CircleShape)
-            .border(0.5.dp, Color(0x220F172A), CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (isRefreshing) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                color = TextPrimary,
-                strokeWidth = 2.dp,
-            )
-        } else {
-            Icon(
-                imageVector = GlassIcons.ChevronDown,
-                contentDescription = null,
-                tint = TextSecondary,
-                modifier = Modifier
-                    .size(16.dp)
-                    .graphicsLayer {
-                        rotationZ = state.distanceFraction.coerceIn(0f, 1f) * 180f
-                    },
-            )
-        }
     }
 }

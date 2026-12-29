@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
 
 /** 个人业务库的读写入口。写侧统一用 REPLACE 语义（备份导入 = upsert）。 */
 @Dao

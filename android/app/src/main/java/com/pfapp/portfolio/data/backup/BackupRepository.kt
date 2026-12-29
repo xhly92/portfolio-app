@@ -516,8 +516,6 @@ class BackupRepository @Inject constructor(
                     metalForm = it.metalForm,
                     grams = it.grams,
                     unitPrice = it.unitPrice,
-                    isKinship = it.isKinship,
-                    cardNo = it.cardNo,
                     createdAt = it.createdAt,
                     updatedAt = it.updatedAt,
                 )
@@ -652,8 +650,6 @@ class BackupRepository @Inject constructor(
         metalForm = metalForm,
         grams = LocalFormat.moneyOpt(grams),
         unitPrice = LocalFormat.moneyOpt(unitPrice),
-        isKinship = isKinship,
-        cardNo = cardNo,
         createdAt = old?.createdAt ?: createdAt,
         updatedAt = updatedAt,
     )

@@ -81,7 +81,6 @@ import java.time.ZoneOffset
 fun CashTxSheet(
     editing: CashbookCalc.Tx?,
     cashItems: List<CashAccount>,
-    linkCashDefault: Boolean,
     saving: Boolean,
     allRows: List<CashbookCalc.Tx>,
     /** 上次记账用过的现金条目 id（设置里记着），打开面板时优先选中 */
@@ -98,14 +97,19 @@ fun CashTxSheet(
     ) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var direction by remember { mutableStateOf(editing?.direction ?: CashbookCalc.DIRECTION_EXPENSE) }
+    val initDirection = editing?.direction ?: CashbookCalc.DIRECTION_EXPENSE
+    var direction by remember { mutableStateOf(initDirection) }
     var amountText by remember {
-        mutableStateOf(editing?.amount?.takeIf { it.signum() > 0 }?.stripTrailingZeros()?.toPlainString() ?: "")
+        val initAmount = editing?.amount
+        mutableStateOf(initAmount?.takeIf { it.signum() > 0 }?.stripTrailingZeros()?.toPlainString() ?: "")
     }
     var category by remember {
         // 老数据兼容：v1.42.1 及以前的收入「其他」按新分类「其他收入」选中
         mutableStateOf(
-            CashbookCalc.canonicalCategory(direction, editing?.category ?: CashbookCalc.defaultCategory(direction)),
+            CashbookCalc.canonicalCategory(
+                initDirection,
+                editing?.category ?: CashbookCalc.defaultCategory(initDirection),
+            ),
         )
     }
     var date by remember { mutableStateOf(editing?.date ?: LocalDate.now()) }
@@ -120,7 +124,7 @@ fun CashTxSheet(
             },
         )
     }
-    // 扣款账户：null = 只记账（不动资产）；默认始终走资产联动，优先上次用过的卡（不再受旧「计入家庭现金」开关设置影响）
+    // 扣款账户：默认联动现金，优先上次用过的卡；null = 只记账（不动资产）
     var cashItemId by remember {
         mutableStateOf(
             when {
@@ -271,13 +275,14 @@ fun CashTxSheet(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = if (editing == null) "记一笔" else "编辑收支",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = if (editing == null) "记一笔" else "编辑收支",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                    )
+                }
                 Box(
                     Modifier.size(26.dp).background(ChipLightBg, CircleShape).clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center,
@@ -285,7 +290,6 @@ fun CashTxSheet(
                     Text("✕", fontSize = 12.sp, color = TextSecondary)
                 }
             }
-
             Column(
                 Modifier
                     .weight(1f)
@@ -608,16 +612,17 @@ private fun CashCategoryCell(
         modifier = modifier.clickable(onClick = onClick).padding(vertical = 1.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        val accent = CashCategoryIcons.color(category)
         Box(
             Modifier
                 .size(40.dp)
-                .background(if (selected) ChipDark else ChipLightBg, CircleShape),
+                .background(if (selected) ChipDark else CashCategoryIcons.softBg(accent), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = CashCategoryIcons.of(category),
                 contentDescription = category,
-                tint = if (selected) OnChipDark else TextSecondary,
+                tint = if (selected) OnChipDark else accent,
                 modifier = Modifier.size(20.dp),
             )
         }

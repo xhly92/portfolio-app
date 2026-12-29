@@ -35,16 +35,14 @@ data class CashbookUiState(
     val month: Int = LocalDate.now().monthValue,
     val loading: Boolean = true,
     val saving: Boolean = false,
+    /** 下拉刷新进行中（v1.48.14）：只驱动轻量刷新指示器，不切整页 loading */
+    val refreshing: Boolean = false,
     val report: CashbookCalc.MonthReport? = null,
     val rows: List<CashbookCalc.Tx> = emptyList(),
     val groups: List<CashbookCalc.DateGroup> = emptyList(),
     val cashItems: List<CashAccount> = emptyList(),
-    /** 当前「亲情卡」现金条目的 id 集合：明细行副标题带「亲情卡」、月报小计都靠它判断 */
-    val kinshipCashIds: Set<String> = emptySet(),
-    /** 当月支出归属汇总（自己 / 家庭 / 其中亲情卡） */
+    /** 当月支出归属汇总（自己 / 家庭） */
     val ownership: CashbookCalc.OwnershipSummary = CashbookCalc.OwnershipSummary(),
-    /** 设置里的默认值：记一笔面板打开时用它初始化开关 */
-    val linkCashDefault: Boolean = true,
     /** 上次记账用过的现金条目：面板打开时优先选中它 */
     val lastCashItemId: String? = null,
 ) {
@@ -70,8 +68,8 @@ data class CashbookUiState(
 /**
  * 收支页 ViewModel：全部数据来自本机 Room（`local_cash_tx` + 家庭现金条目），零网络请求。
  *
- * 写操作后自己重读一遍；同时订阅 DataChangeBus，感知其它页面的改动（比如在资产页把某张现金卡
- * 设为亲情卡 / 新增现金条目后切回收支页，现金 chips 与「亲情卡」小计要立刻更新）。
+ * 写操作后自己重读一遍；同时订阅 DataChangeBus，感知其它页面的改动（比如在资产页
+ * 新增现金条目后切回收支页，现金 chips 要立刻更新）。
  * 自己提交时 saving=true 会跳过事件触发的重复读取。
  */
 @HiltViewModel
@@ -95,15 +93,8 @@ class CashbookViewModel @Inject constructor(
         viewModelScope.launch {
             settingsRepository.settings.collect { s ->
                 if (!s.loaded) return@collect
-                if (_uiState.value.linkCashDefault != s.cashbookLinkCash ||
-                    _uiState.value.lastCashItemId != s.cashbookLastCashId
-                ) {
-                    _uiState.update {
-                        it.copy(
-                            linkCashDefault = s.cashbookLinkCash,
-                            lastCashItemId = s.cashbookLastCashId,
-                        )
-                    }
+                if (_uiState.value.lastCashItemId != s.cashbookLastCashId) {
+                    _uiState.update { it.copy(lastCashItemId = s.cashbookLastCashId) }
                 }
             }
         }
@@ -127,14 +118,13 @@ class CashbookViewModel @Inject constructor(
         txs: List<CashbookCalc.Tx>,
         year: Int,
         month: Int,
-        kinshipIds: Set<String>,
     ): MonthSlice {
         val rows = CashbookCalc.monthRows(txs, year, month)
         return MonthSlice(
             report = CashbookCalc.report(txs, year, month),
             rows = rows,
             groups = CashbookCalc.groupByDate(rows),
-            ownership = CashbookCalc.ownership(txs, year, month, kinshipIds),
+            ownership = CashbookCalc.ownership(txs, year, month),
         )
     }
 
@@ -144,17 +134,29 @@ class CashbookViewModel @Inject constructor(
         }
     }
 
+    /**
+     * v1.48.14 收支页下拉刷新：重读本机收支流水与现金条目（静默，不切整页 loading），读完收起刷新指示器。
+     * 数据本机 Room 读取消毫秒级，目的是像资产页一样让「到顶下拉」有跟手反馈，同时顺便校准一次数据。
+     */
+    fun refresh() {
+        if (_uiState.value.refreshing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(refreshing = true) }
+            perfLogger.traceSuspend("Cashbook.refresh") { loadInternal(silent = true) }
+            _uiState.update { it.copy(refreshing = false) }
+        }
+    }
+
     private suspend fun loadInternal(silent: Boolean) {
             if (!silent) _uiState.update { it.copy(loading = true) }
             val txs = runCatching { repository.transactions() }.getOrDefault(emptyList())
             val cash = runCatching { repository.cashItems() }.getOrDefault(emptyList())
-            val kinshipIds = cash.filter { it.isKinship }.map { it.id }.toSet()
             allTxs = txs
             val cur = _uiState.value
             // 业务汇总计算放后台线程，主线程只负责把结果写回界面状态
             val slice = withContext(Dispatchers.Default) {
                 perfLogger.trace("Cashbook.computeMonth") {
-                    computeMonth(txs, cur.year, cur.month, kinshipIds)
+                    computeMonth(txs, cur.year, cur.month)
                 }
             }
             _uiState.update { state ->
@@ -164,7 +166,6 @@ class CashbookViewModel @Inject constructor(
                     rows = slice.rows,
                     groups = slice.groups,
                     cashItems = cash,
-                    kinshipCashIds = kinshipIds,
                     ownership = slice.ownership,
                 )
             }
@@ -204,7 +205,7 @@ class CashbookViewModel @Inject constructor(
         val s = _uiState.value
         viewModelScope.launch {
             val slice = withContext(Dispatchers.Default) {
-                computeMonth(allTxs, s.year, s.month, s.kinshipCashIds)
+                computeMonth(allTxs, s.year, s.month)
             }
             _uiState.update {
                 it.copy(

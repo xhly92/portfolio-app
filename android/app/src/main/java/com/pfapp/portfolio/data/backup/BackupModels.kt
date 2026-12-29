@@ -126,10 +126,6 @@ data class BackupFamilyItem(
     @SerialName("metal_form") val metalForm: String? = null,
     val grams: String? = null,
     @SerialName("unit_price") val unitPrice: String? = null,
-    /** 亲情卡标记（v1.44.0 新增；老备份没有按 false） */
-    @SerialName("is_kinship") val isKinship: Boolean = false,
-    /** 亲情卡绑定卡号（选填；老备份没有按 null） */
-    @SerialName("card_no") val cardNo: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
 )
