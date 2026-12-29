@@ -16,6 +16,7 @@ import javax.inject.Singleton
  * 全部存进 Android Keystore 保护的 [EncryptedSharedPreferences]，绝不落明文。
  */
 data class AutoBackupConfig(
+    /** 每日自动备份（DailyGuardWorker 周期任务）总开关 */
     val enabled: Boolean = false,
     /** 自动备份加密密码（可空；配置了 WebDAV 时强烈建议填写） */
     val encryptionPassword: String = "",

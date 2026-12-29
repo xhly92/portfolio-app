@@ -558,94 +558,6 @@ data class PerformanceCurveOutDto(
     val estimated: Boolean = true,
 )
 
-// ---------- AI 诊断 ----------
-
-@Serializable
-data class AiRiskOutDto(
-    val level: String = "info",
-    val title: String = "",
-    val detail: String = "",
-)
-
-@Serializable
-data class AiSuggestionOutDto(
-    val stage: String? = null,
-    val title: String = "",
-    val detail: String = "",
-)
-
-@Serializable
-data class AiDimensionOutDto(
-    val id: String = "",
-    val name: String = "",
-    val score: Double = 0.0,
-    val weight: Double = 0.0,
-    val weighted: Double = 0.0,
-    val status: String = "",
-    val problems: String = "",
-    val basis: String = "",
-    @SerialName("info_gap") val infoGap: String = "",
-)
-
-@Serializable
-data class AiRiskItemOutDto(
-    val priority: String = "month",
-    val risk: String = "",
-    val impact: String = "",
-    val trigger: String = "",
-)
-
-@Serializable
-data class AiReportOutDto(
-    val id: String = "",
-    val headline: String = "",
-    val summary: String = "",
-    val overview: String = "",
-    @SerialName("total_score") val totalScore: Double? = null,
-    val grade: String? = null,
-    val dimensions: List<AiDimensionOutDto> = emptyList(),
-    @SerialName("risk_list") val riskList: List<AiRiskItemOutDto> = emptyList(),
-    @SerialName("info_gaps") val infoGaps: List<String> = emptyList(),
-    val risks: List<AiRiskOutDto> = emptyList(),
-    val suggestions: List<AiSuggestionOutDto> = emptyList(),
-    val watch: List<String> = emptyList(),
-    val disclaimer: String = "",
-    @SerialName("health_score") val healthScore: Int? = null,
-    @SerialName("prompt_version") val promptVersion: String = "",
-    val model: String = "",
-    @SerialName("created_at") val createdAt: String? = null,
-)
-
-@Serializable
-data class AiQuotaOutDto(
-    val limit: Int = 0, // 0 = 不限次数
-    val used: Int = 0,
-    val remaining: Int = 0,
-    @SerialName("resets_at") val resetsAt: String? = null,
-)
-
-@Serializable
-data class AiDiagnosisStateOutDto(
-    val enabled: Boolean = false,
-    val scope: String = "all",
-    @SerialName("portfolio_id") val portfolioId: String? = null,
-    @SerialName("portfolio_name") val portfolioName: String = "",
-    @SerialName("can_generate") val canGenerate: Boolean = false,
-    val reason: String? = null,
-    @SerialName("input_hash") val inputHash: String = "",
-    @SerialName("is_cached") val isCached: Boolean = false,
-    @SerialName("is_stale") val isStale: Boolean = false,
-    val report: AiReportOutDto? = null,
-    val quota: AiQuotaOutDto = AiQuotaOutDto(),
-)
-
-@Serializable
-data class AiDiagnosisGenerateInDto(
-    @SerialName("portfolio_id") val portfolioId: String? = null,
-    val force: Boolean = false,
-)
-// 注：v1.36.0 起不再调用旧的有状态生成接口，本 DTO 仅保留给备份/兼容代码引用。
-
 // ---------- 家庭净资产时间轴（日快照 / 区间序列 / 月度变化 / 补录） ----------
 
 @Serializable
@@ -721,27 +633,11 @@ data class NetWorthBackfillOutDto(
     val source: String = "manual",
 )
 
-// ---------- 无状态接口（本地化后：动态流 / AI 诊断只传 symbol_key 与脱敏比例） ----------
+// ---------- 无状态接口（本地化后：动态流只传 symbol_key） ----------
 
 @Serializable
 data class ContentFeedInDto(
     @SerialName("symbol_keys") val symbolKeys: List<String> = emptyList(),
     val limit: Int = 20,
     val offset: Int = 0,
-)
-
-@Serializable
-data class AiAnalyzeInDto(
-    val payload: JsonObject = JsonObject(emptyMap()),
-    val scope: String = "overview",
-)
-
-@Serializable
-data class AiAnalyzeOutDto(
-    val report: AiReportOutDto = AiReportOutDto(),
-    @SerialName("generated_at") val generatedAt: String? = null,
-    val model: String = "",
-    @SerialName("prompt_version") val promptVersion: String = "",
-    @SerialName("tokens_in") val tokensIn: Int = 0,
-    @SerialName("tokens_out") val tokensOut: Int = 0,
 )

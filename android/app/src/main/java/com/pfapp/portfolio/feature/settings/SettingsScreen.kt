@@ -1,6 +1,8 @@
 package com.pfapp.portfolio.feature.settings
 
 import com.pfapp.portfolio.core.ui.components.AppSnackbarHost
+import android.content.Intent
+import androidx.core.content.FileProvider
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -15,7 +17,10 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -68,6 +73,7 @@ import com.pfapp.portfolio.core.format.MoneyFormatter
 import com.pfapp.portfolio.core.ui.components.AppCard
 import com.pfapp.portfolio.core.ui.components.CompactSegmented
 import com.pfapp.portfolio.core.ui.components.GlassHeaderScaffold
+import com.pfapp.portfolio.core.ui.components.GlassScrollTracker
 import com.pfapp.portfolio.core.ui.components.GlassScrollHeader
 import com.pfapp.portfolio.core.ui.components.InfoRow
 import com.pfapp.portfolio.core.ui.components.PageHeader
@@ -108,6 +114,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
     val exportRequest by vm.exportRequest.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val activity = LocalContext.current as? FragmentActivity
+    val appContext = LocalContext.current.applicationContext
     val serverSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val autoBackupSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showServerSheet by remember { mutableStateOf(false) }
@@ -159,8 +166,8 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
         else -> DownGreen
     }
 
-    val scrollState = rememberScrollState()
-    val scrolled by remember { derivedStateOf { scrollState.value > 0 } }
+    val listState = rememberLazyListState()
+    val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
 
     Scaffold(
         snackbarHost = { AppSnackbarHost(snackbarHostState, bottomInset = 88.dp) },
@@ -187,18 +194,23 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                     }
                 },
             ) { topInset ->
-                Column(
+                // 设置页卡片较多：用 LazyColumn 只组合首屏可见卡片，减少首次进入设置页的首帧耗时
+                GlassScrollTracker(listState)
+                LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .imePadding()
-                        .verticalScroll(scrollState)
-                        .padding(top = topInset + 8.dp, bottom = 112.dp),
+                        .imePadding(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = topInset + 8.dp,
+                        bottom = 112.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
                 // ---------------- 外观与币种 ----------------
+                item {
                 AppCard {
                     Column {
                         SectionTitle("外观与币种")
@@ -241,8 +253,10 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                         SettingFootnote("总资产、市值等全部金额统一按所选币种折算。")
                     }
                 }
+                }
 
                 // ---------------- 行情与缓存 ----------------
+                item {
                 AppCard {
                     Column {
                         SectionTitle("行情与缓存")
@@ -262,8 +276,10 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                         SettingFootnote("平时行情按需轻量拉取；汇率每天第一次打开 App 自动刷新一次。")
                     }
                 }
+                }
 
                 // ---------------- 记账模式 ----------------
+                item {
                 AppCard {
                     Column {
                         SectionTitle("记账模式")
@@ -276,18 +292,37 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text("极简记账模式", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
-                                Text("只留账本：隐藏持仓动态、资讯洞察与 AI 入口", fontSize = 11.sp, color = TextTertiary)
+                                Text("只留账本：隐藏资讯洞察等非记账入口", fontSize = 11.sp, color = TextTertiary)
                             }
                             Switch(
                                 checked = state.minimalMode,
                                 onCheckedChange = vm::setMinimalMode,
                             )
                         }
-                        SettingFootnote("开启后首页不再加载新闻 / 社区 / 评级，持仓详情不显示资讯区，底栏去掉 AI；数据与计算口径完全不变，随时可关。")
+                        SettingFootnote("开启后隐藏资讯洞察等非记账入口，持仓详情与资产详情不显示资讯区；数据与计算口径完全不变，随时可关。")
+                        SettingDivider(Modifier.padding(vertical = 6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("收支联动现金", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                                Text("记一笔收支时，顺手加减资产页里的现金余额", fontSize = 11.sp, color = TextTertiary)
+                            }
+                            Switch(
+                                checked = state.cashbookLinkCash,
+                                onCheckedChange = vm::setCashbookLinkCash,
+                            )
+                        }
+                        SettingFootnote("这里是默认值：记一笔面板里的开关只影响当笔。关掉后只记账，不动家庭资产，余额你自己维护。")
                     }
+                }
                 }
 
                 // ---------------- 备份与恢复 ----------------
+                item {
                 AppCard {
                     Column {
                         SectionTitle("备份与恢复")
@@ -295,12 +330,12 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                         SettingStatRow(
                             label = "本机数据",
                             value = "${state.localCounts.portfolios} 组合 · ${state.localCounts.holdings} 持仓 · " +
-                                "${state.localCounts.familyItems} 项家庭资产",
+                                "${state.localCounts.familyItems} 项家庭资产 · ${state.localCounts.cashTx} 条收支",
                         )
                         SettingStatRow(
                             label = "历史记录",
                             value = "${state.localCounts.familyDays} 天资产点位 · " +
-                                "${state.localCounts.dailySnapshots} 条净值 · ${state.localCounts.aiReports} 份 AI 报告",
+                                "${state.localCounts.dailySnapshots} 条净值",
                         )
                         SettingStatRow(
                             label = "上次备份",
@@ -319,7 +354,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                         SettingDivider(Modifier.padding(vertical = 4.dp))
                         SettingActionRow(
                             title = "自动备份与云同步",
-                            subtitle = autoCfg.lastAutoBackupStatus ?: "定时备份到本机目录或 WebDAV（坚果云 / NAS）",
+                            subtitle = autoCfg.lastAutoBackupStatus ?: "改动后自动备份到本机目录或 WebDAV（坚果云 / NAS）",
                             meta = autoMeta,
                             metaColor = TextSecondary,
                             metaDot = autoDot,
@@ -357,12 +392,14 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                             }
                         }
                         SettingFootnote(
-                            "备份内含组合、成本、家庭资产、净值与 AI 报告，可加密（AES-256）后存网盘；密码遗忘无法找回。",
+                            "备份内含组合、成本、家庭资产、净值与收支，可加密（AES-256）后存网盘；密码遗忘无法找回。",
                         )
                     }
                 }
+                }
 
                 // ---------------- 安全与隐私 ----------------
+                item {
                 AppCard {
                     Column {
                         SectionTitle("安全与隐私")
@@ -410,8 +447,10 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                         SettingFootnote("开启后打开应用或回到前台需验证指纹、面容或系统锁屏密码，退到后台超过设定时间后自动重新上锁；截屏与录屏不受限制。")
                     }
                 }
+                }
 
                 // ---------------- 关于与连接 ----------------
+                item {
                 AppCard {
                     Column {
                         SectionTitle("关于与连接")
@@ -425,13 +464,57 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                             metaDot = connDot,
                             onClick = { showServerSheet = true },
                         )
+                        SettingDivider(Modifier.padding(vertical = 6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("诊断日志采集", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                                Text("记录切页、掉帧与初始化耗时，用于排查卡顿", fontSize = 11.sp, color = TextTertiary)
+                            }
+                            Switch(
+                                checked = state.perfLogEnabled,
+                                onCheckedChange = vm::setPerfLogEnabled,
+                            )
+                        }
+                        if (state.perfLogEnabled) {
+                            SettingDivider()
+                            SettingActionRow(
+                                title = "分享诊断日志",
+                                subtitle = "复现卡顿后，把最近一次采集的日志文件发给开发者",
+                                onClick = {
+                                    val file = vm.latestPerfLogFile()
+                                    if (file == null || !file.exists() || file.length() == 0L) {
+                                        vm.showMessage("暂无日志，先切几次 Tab 复现卡顿后再分享")
+                                    } else {
+                                        runCatching {
+                                            val uri = FileProvider.getUriForFile(
+                                                appContext,
+                                                appContext.packageName + ".fileprovider",
+                                                file,
+                                            )
+                                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_STREAM, uri)
+                                                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            activity?.startActivity(Intent.createChooser(intent, "分享诊断日志"))
+                                        }.onFailure { vm.showMessage("分享失败：${it.message}") }
+                                    }
+                                },
+                            )
+                        }
                         SettingFootnote(
-                            "健康分由确定性规则计算，AI 诊断基于本机脱敏数据生成，均不构成投资建议；行情来自公开数据源，可能有延迟。",
+                            "数据与统计均不构成投资建议；行情来自公开数据源，可能有延迟。",
                         )
                     }
                 }
-            }
-            }
+                }
+                }
             }
         }
 
@@ -505,7 +588,6 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                 holdings = preview.counts.holdings,
                 familyItems = preview.counts.familyItems,
                 dailySnapshots = preview.counts.dailySnapshots,
-                aiReports = preview.counts.aiReports,
                 busy = state.backupBusy,
                 onDismiss = vm::dismissImportPreview,
                 onOverwrite = { vm.confirmImport(ImportMode.OVERWRITE) },
@@ -704,7 +786,6 @@ private fun ImportPreviewDialog(
     holdings: Int,
     familyItems: Int,
     dailySnapshots: Int,
-    aiReports: Int,
     busy: Boolean,
     onDismiss: () -> Unit,
     onOverwrite: () -> Unit,
@@ -725,8 +806,7 @@ private fun ImportPreviewDialog(
                 InfoRow("持仓", "$holdings 条")
                 InfoRow("家庭资产", "$familyItems 项")
                 InfoRow("历史快照", "$dailySnapshots 条")
-                InfoRow("AI 报告", "$aiReports 份")
-                Spacer(Modifier.height(10.dp))
+               Spacer(Modifier.height(10.dp))
                 Text(
                     "覆盖恢复：先清空本机数据再写入（重装/换机推荐）。\n合并导入：按主键合并，冲突时保留较新的那条。\n两种方式都在单个事务里完成，失败会整笔回滚。",
                     fontSize = 11.sp,
@@ -829,7 +909,7 @@ private fun AutoBackupSheet(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text("每日自动备份", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                        Text("后台每天补采净值快照，并滚动保留最近 10 份", fontSize = 11.sp, color = TextTertiary)
+                        Text("后台每天补采净值快照，滚动保留最近 30 份自动备份", fontSize = 11.sp, color = TextTertiary)
                     }
                     Switch(
                         checked = cfg.enabled,

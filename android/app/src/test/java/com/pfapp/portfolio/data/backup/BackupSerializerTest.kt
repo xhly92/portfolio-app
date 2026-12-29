@@ -38,8 +38,10 @@ class BackupSerializerTest {
     @Test
     fun `checksum 与后端 python 算法一致`() {
         // 期望值由 backend 的 json.dumps(sort_keys=True, separators=(",",":"), ensure_ascii=False) + sha256 生成
+        // v1.42.0 起 BackupData 多了 cashbook_tx（默认空数组）；v1.44.5 起多了 portfolio_cash_tx（默认空数组），
+        // canonical JSON 随之变化，校验值同步更新
         assertEquals(
-            "sha256:fa1b954a6f8aa0be25743f9579ea44796cd44b494986452084876996aff55076",
+            "sha256:d8bde1432df050c8907e64cda81d325f3593ad884f9e4cb42376345d402354a8",
             BackupSerializer.sha256Of(fixture()),
         )
     }

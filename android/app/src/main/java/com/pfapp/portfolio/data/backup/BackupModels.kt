@@ -45,6 +45,10 @@ data class BackupData(
     // schema v2：交易流水台账 + 期初（v1 备份里没有这两个字段，反序列化按空列表兼容）
     val transactions: List<BackupTransaction> = emptyList(),
     @SerialName("ledger_openings") val ledgerOpenings: List<BackupLedgerOpening> = emptyList(),
+    /** 日常收支流水（现金记账一期；老备份里没有这个字段，按空列表兼容，schema_version 不用再升） */
+    @SerialName("cashbook_tx") val cashbookTx: List<BackupCashTx> = emptyList(),
+    /** 组合现金流水（v1.44.3 组合现金；老备份没有按空列表兼容） */
+    @SerialName("portfolio_cash_tx") val portfolioCashTx: List<BackupPortfolioCashTx> = emptyList(),
     val settings: BackupSettings = BackupSettings(),
 ) {
     fun isEmpty(): Boolean = portfolios.isEmpty() &&
@@ -52,7 +56,9 @@ data class BackupData(
         familyAssetItems.isEmpty() &&
         dailySnapshots.isEmpty() &&
         aiReports.isEmpty() &&
-        transactions.isEmpty()
+        transactions.isEmpty() &&
+        cashbookTx.isEmpty() &&
+        portfolioCashTx.isEmpty()
 }
 
 @Serializable
@@ -99,6 +105,9 @@ data class BackupDailySnapshot(
     @SerialName("total_cost_usd") val totalCostUsd: String = "0.000000",
     @SerialName("fx_rate_usdcny") val fxRateUsdCny: String = "0.000000",
     @SerialName("created_at") val createdAt: String? = null,
+    // v1.47.2（Room v7）：采样同一时刻的台账累计净现金流（CNY / USD）；老备份缺这两列 → 这些旧口径快照不导入、不进曲线
+    @SerialName("net_flow_cny") val netFlowCny: String? = null,
+    @SerialName("net_flow_usd") val netFlowUsd: String? = null,
 )
 
 @Serializable
@@ -117,6 +126,10 @@ data class BackupFamilyItem(
     @SerialName("metal_form") val metalForm: String? = null,
     val grams: String? = null,
     @SerialName("unit_price") val unitPrice: String? = null,
+    /** 亲情卡标记（v1.44.0 新增；老备份没有按 false） */
+    @SerialName("is_kinship") val isKinship: Boolean = false,
+    /** 亲情卡绑定卡号（选填；老备份没有按 null） */
+    @SerialName("card_no") val cardNo: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
 )
@@ -176,6 +189,25 @@ data class BackupTransaction(
     val currency: String = "CNY",
     val note: String? = null,
     val archived: Int = 0,
+    /** 分红去向 CASH / REINVEST（老备份没有按 null） */
+    @SerialName("dividend_mode") val dividendMode: String? = null,
+    /** 再投资配对（分红 ↔ 自动生成的买入共用） */
+    @SerialName("link_id") val linkId: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
+)
+
+/** 一笔组合现金流水（金额为原币种、恒正；kind = DIVIDEND / DEPOSIT / WITHDRAW）。 */
+@Serializable
+data class BackupPortfolioCashTx(
+    val id: String,
+    @SerialName("portfolio_id") val portfolioId: String,
+    val kind: String,
+    val amount: String = "0.000000",
+    val currency: String = "USD",
+    @SerialName("trade_date") val tradeDate: String,
+    val note: String? = null,
+    @SerialName("tx_id") val txId: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
 )
@@ -187,6 +219,22 @@ data class BackupLedgerOpening(
     @SerialName("open_quantity") val openQuantity: String = "0.000000",
     @SerialName("open_avg_cost") val openAvgCost: String = "0.000000",
     @SerialName("open_realized") val openRealized: String = "0.000000",
+    @SerialName("updated_at") val updatedAt: String? = null,
+)
+
+/** 一笔日常收支（`cash_item_id` 非空表示这笔联动过一条家庭现金条目）。 */
+@Serializable
+data class BackupCashTx(
+    val id: String,
+    val direction: String,
+    val amount: String = "0.000000",
+    val category: String,
+    @SerialName("tx_date") val txDate: String,
+    val note: String? = null,
+    @SerialName("cash_item_id") val cashItemId: String? = null,
+    /** 支出归属 SELF / FAMILY（v1.44.0 新增；老备份没有按 SELF） */
+    val tag: String = "SELF",
+    @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
 )
 

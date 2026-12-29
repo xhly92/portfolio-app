@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.room.withTransaction
 import com.pfapp.portfolio.BuildConfig
 import com.pfapp.portfolio.core.event.DataChangeBus
+import com.pfapp.portfolio.core.market.FxRates
 import com.pfapp.portfolio.core.network.PortfolioApi
 import com.pfapp.portfolio.core.settings.SettingsStore
 import com.pfapp.portfolio.data.local.IoDispatcher
@@ -13,13 +14,16 @@ import com.pfapp.portfolio.data.local.portfolio.LocalDataCounts
 import com.pfapp.portfolio.data.local.portfolio.LocalFormat
 import com.pfapp.portfolio.data.local.portfolio.LocalAiReportEntity
 import com.pfapp.portfolio.data.local.portfolio.LocalAssetEntity
+import com.pfapp.portfolio.data.local.portfolio.LocalCashTxEntity
 import com.pfapp.portfolio.data.local.portfolio.LocalDailySnapshotEntity
 import com.pfapp.portfolio.data.local.portfolio.LocalFamilyAssetItemEntity
 import com.pfapp.portfolio.data.local.portfolio.LocalFamilyMonthSnapshotEntity
 import com.pfapp.portfolio.data.local.portfolio.LocalFamilyNetWorthDailyEntity
 import com.pfapp.portfolio.data.local.portfolio.LocalHoldingEntity
 import com.pfapp.portfolio.data.local.portfolio.LocalLedgerOpeningEntity
+import com.pfapp.portfolio.data.local.portfolio.LocalPortfolioCashTxEntity
 import com.pfapp.portfolio.data.local.portfolio.LocalPortfolioEntity
+import com.pfapp.portfolio.data.local.portfolio.LocalSnapshots
 import com.pfapp.portfolio.data.local.portfolio.LocalTransactionEntity
 import com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -28,6 +32,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import retrofit2.HttpException
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -54,6 +59,7 @@ class BackupRepository @Inject constructor(
     private val db: PortfolioDatabase,
     private val api: PortfolioApi,
     private val payloadCache: PayloadCache,
+    private val localSnapshots: LocalSnapshots,
     private val dataChangeBus: DataChangeBus,
     private val settingsStore: SettingsStore,
     @IoDispatcher private val io: CoroutineDispatcher,
@@ -84,7 +90,8 @@ class BackupRepository @Inject constructor(
     }
 
     fun autoBackupFileName(encrypted: Boolean, now: Instant = Instant.now()): String {
-        val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm").withZone(ZoneId.systemDefault()).format(now)
+        // 精确到秒：改动即备份开启后一分钟内可能出多份，避免重名互相顶掉
+        val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault()).format(now)
         val ext = if (encrypted) "pfbackup" else "json"
         return "portfolio-auto-$stamp.$ext"
     }
@@ -203,6 +210,7 @@ class BackupRepository @Inject constructor(
                 dao.clearHoldings()
                 dao.clearTransactions()
                 dao.clearOpenings()
+                dao.clearPortfolioCashTxs()
                 dao.clearDailySnapshots()
                 dao.clearPortfolios()
                 dao.clearAssets()
@@ -216,6 +224,16 @@ class BackupRepository @Inject constructor(
         payloadCache.clear()
         // 导入完成即表示本机数据就是全部事实源，之后不再从服务端拉个人数据
         runCatching { settingsStore.markLocalDataOwned() }
+        // 导入（覆盖 / 合并）都是当天的一次改动：把今天这条净资产、组合净值点位刷成导入后的最新值
+        runCatching {
+            val fx = FxRates(
+                usdCny = settingsStore.lastFxUsdCny()?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
+                    ?: BigDecimal.ZERO,
+                hkdCny = settingsStore.lastFxHkdCny()?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
+                    ?: BigDecimal.ZERO,
+            )
+            localSnapshots.refreshToday(fx)
+        }
         dataChangeBus.notifyChanged()
         localCounts()
     }
@@ -294,11 +312,32 @@ class BackupRepository @Inject constructor(
                     currency = it.currency,
                     note = it.note,
                     archived = it.archived,
+                    dividendMode = it.dividendMode,
+                    linkId = it.linkId,
                     createdAt = it.createdAt,
                     updatedAt = it.updatedAt,
                 )
             }
         if (transactions.isNotEmpty()) dao.upsertTransactions(transactions)
+
+        // 3.5.1) 组合现金流水（老备份没有按空处理；只恢复属于本次组合列表里的行）
+        val portfolioCash = data.portfolioCashTx
+            .filter { it.portfolioId in portfolioIds }
+            .map {
+                LocalPortfolioCashTxEntity(
+                    id = it.id,
+                    portfolioId = it.portfolioId,
+                    kind = it.kind,
+                    amount = LocalFormat.money(it.amount),
+                    currency = it.currency.ifBlank { "USD" },
+                    tradeDate = it.tradeDate,
+                    note = it.note,
+                    txId = it.txId,
+                    createdAt = it.createdAt,
+                    updatedAt = it.updatedAt,
+                )
+            }
+        if (portfolioCash.isNotEmpty()) dao.upsertPortfolioCashTxs(portfolioCash)
 
         val openings = data.ledgerOpenings
             .filter { it.portfolioId in portfolioIds }
@@ -314,9 +353,28 @@ class BackupRepository @Inject constructor(
             }
         if (openings.isNotEmpty()) dao.upsertOpenings(openings)
 
+        // 3.6) 日常收支流水（老备份没有这一段，按空处理；条目里的现金联动 id 不校验，条目没了就只记账）
+        val cashTxs = data.cashbookTx.map {
+            LocalCashTxEntity(
+                id = it.id,
+                direction = it.direction,
+                amount = LocalFormat.money(it.amount),
+                category = it.category,
+                txDate = it.txDate,
+                note = it.note,
+                cashItemId = it.cashItemId,
+                tag = com.pfapp.portfolio.data.local.portfolio.CashbookCalc.canonicalTag(it.tag),
+                createdAt = it.createdAt,
+                updatedAt = it.updatedAt,
+            )
+        }
+        if (cashTxs.isNotEmpty()) dao.upsertCashTx(cashTxs)
+
         // 4) 组合日快照
+        // 只导入带累计净现金流的新口径快照；老备份里的旧口径快照（缺 netFlow 列）不混进新曲线
         val snapshots = data.dailySnapshots
             .filter { it.portfolioId in portfolioIds }
+            .filter { !it.netFlowCny.isNullOrBlank() && !it.netFlowUsd.isNullOrBlank() }
             .map {
                 LocalDailySnapshotEntity(
                     portfolioId = it.portfolioId,
@@ -327,6 +385,8 @@ class BackupRepository @Inject constructor(
                     totalCostUsd = LocalFormat.money(it.totalCostUsd),
                     fxRateUsdCny = LocalFormat.money(it.fxRateUsdCny),
                     createdAt = it.createdAt,
+                    netFlowCny = LocalFormat.money(it.netFlowCny),
+                    netFlowUsd = LocalFormat.money(it.netFlowUsd),
                 )
             }
         if (snapshots.isNotEmpty()) dao.upsertDailySnapshots(snapshots)
@@ -436,6 +496,8 @@ class BackupRepository @Inject constructor(
                     totalCostUsd = LocalFormat.money(it.totalCostUsd),
                     fxRateUsdCny = LocalFormat.money(it.fxRateUsdCny),
                     createdAt = it.createdAt,
+                    netFlowCny = it.netFlowCny?.let { v -> LocalFormat.money(v) },
+                    netFlowUsd = it.netFlowUsd?.let { v -> LocalFormat.money(v) },
                 )
             },
             familyAssetItems = dao.familyItems().map {
@@ -454,6 +516,8 @@ class BackupRepository @Inject constructor(
                     metalForm = it.metalForm,
                     grams = it.grams,
                     unitPrice = it.unitPrice,
+                    isKinship = it.isKinship,
+                    cardNo = it.cardNo,
                     createdAt = it.createdAt,
                     updatedAt = it.updatedAt,
                 )
@@ -513,6 +577,22 @@ class BackupRepository @Inject constructor(
                     currency = it.currency,
                     note = it.note,
                     archived = it.archived,
+                    dividendMode = it.dividendMode,
+                    linkId = it.linkId,
+                    createdAt = it.createdAt,
+                    updatedAt = it.updatedAt,
+                )
+            },
+            portfolioCashTx = dao.portfolioCashTxs().map {
+                BackupPortfolioCashTx(
+                    id = it.id,
+                    portfolioId = it.portfolioId,
+                    kind = it.kind,
+                    amount = LocalFormat.money(it.amount),
+                    currency = it.currency,
+                    tradeDate = it.tradeDate,
+                    note = it.note,
+                    txId = it.txId,
                     createdAt = it.createdAt,
                     updatedAt = it.updatedAt,
                 )
@@ -524,6 +604,20 @@ class BackupRepository @Inject constructor(
                     openQuantity = LocalFormat.money(it.openQuantity),
                     openAvgCost = LocalFormat.money(it.openAvgCost),
                     openRealized = LocalFormat.money(it.openRealized),
+                    updatedAt = it.updatedAt,
+                )
+            },
+            cashbookTx = dao.cashTx().map {
+                BackupCashTx(
+                    id = it.id,
+                    direction = it.direction,
+                    amount = LocalFormat.money(it.amount),
+                    category = it.category,
+                    txDate = it.txDate,
+                    note = it.note,
+                    cashItemId = it.cashItemId,
+                    tag = it.tag,
+                    createdAt = it.createdAt,
                     updatedAt = it.updatedAt,
                 )
             },
@@ -558,6 +652,8 @@ class BackupRepository @Inject constructor(
         metalForm = metalForm,
         grams = LocalFormat.moneyOpt(grams),
         unitPrice = LocalFormat.moneyOpt(unitPrice),
+        isKinship = isKinship,
+        cardNo = cardNo,
         createdAt = old?.createdAt ?: createdAt,
         updatedAt = updatedAt,
     )

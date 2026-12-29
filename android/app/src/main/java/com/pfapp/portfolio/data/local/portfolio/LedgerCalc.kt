@@ -49,14 +49,41 @@ object LedgerCalc {
 
     private fun q6(v: BigDecimal): BigDecimal = v.setScale(6, RoundingMode.HALF_UP)
 
-    /** 一条流水（已从库里解析成数值）。 */
+    /** 一条流水（已从库里解析成数值）。[date] 只用于疑似重复判断，重放本身不读它。 */
     data class Tx(
         val side: String,
         val quantity: BigDecimal = BigDecimal.ZERO,
         val price: BigDecimal = BigDecimal.ZERO,
         val amount: BigDecimal = BigDecimal.ZERO,
         val fee: BigDecimal = BigDecimal.ZERO,
+        val date: String = "",
     )
+
+    /**
+     * 疑似重复：同一天、同方向、同数量同价（分红 / 费用比金额，拆股比比例；买卖忽略费用——
+     * 费用差几块钱也值得提醒）。返回命中的下标，没有命中返回 -1。
+     * [excludeIndex] 用于「编辑这一笔」时把它自己排除掉。
+     */
+    fun duplicateIndex(
+        txs: List<Tx>,
+        date: String,
+        draft: Tx,
+        excludeIndex: Int = -1,
+    ): Int {
+        txs.forEachIndexed { i, t ->
+            if (i == excludeIndex) return@forEachIndexed
+            if (t.date != date || t.side != draft.side) return@forEachIndexed
+            val same = when (draft.side) {
+                SIDE_BUY, SIDE_SELL ->
+                    t.quantity.compareTo(draft.quantity) == 0 && t.price.compareTo(draft.price) == 0
+                SIDE_DIVIDEND, SIDE_FEE -> t.amount.compareTo(draft.amount) == 0
+                SIDE_SPLIT -> t.quantity.compareTo(draft.quantity) == 0
+                else -> false
+            }
+            if (same) return i
+        }
+        return -1
+    }
 
     /** 重放后的状态；`realized` 只含流水累计（不含期初），`cashFlow` 为现金影响（买入为负）。 */
     data class State(
@@ -264,8 +291,12 @@ object LedgerCalc {
 
     // ---------------- 剔除资金进出的收益曲线 ----------------
 
-    /** 资金流一行：`cashFlow` 已折到展示币种（买入为负、卖出/分红为正、拆股为 0）。 */
-    data class FlowRow(val tradeDate: String, val cashFlow: BigDecimal)
+    /**
+     * 一个采样点：`value` 是该日快照里的组合市值（展示币种），
+     * `cumFlow` 是**同一时刻**按台账算出的「累计净现金流」（买入为负、卖出/分红为正、费用为负，
+     * 已折到展示币种；已归档流水并入期初也算，期初哨兵行与拆股不算）。
+     */
+    data class CurveSnapshot(val date: String, val value: BigDecimal, val cumFlow: BigDecimal)
 
     /** 曲线上一个点：累计收益额 / 累计投入本金 / 收益率（%）。 */
     data class CurvePoint(
@@ -277,32 +308,26 @@ object LedgerCalc {
     /**
      * 剔除加减仓失真的累计收益曲线（券商口径：**累计收益 ÷ 累计投入本金**）。
      *
-     * - `values`：每天采样到的组合市值，按日期升序，**第一点即区间起点**；
-     * - `flows`：流水现金流，起点当天的流水已经体现在起点市值里，故只算 `> 起点日期` 的；
-     * - 当日累计投入本金 = 起点市值 − Σ现金流（买入使本金增加、卖出/分红使本金减少）；
+     * 每个快照点自带采样时刻的累计净现金流 [CurveSnapshot.cumFlow]，与市值同一时刻由同一份台账算出：
+     * - 当日累计投入本金 = 起点市值 − (当日累计净现金流 − 起点累计净现金流)；
+     *   （起点之前 / 当天已发生的资金进出本来就体现在起点市值里，用累计差相减自然抵消，不重复计入）
      * - 累计收益 = 当日市值 − 累计投入本金；收益率 = 累计收益 ÷ 累计投入本金。
      *
      * 这样「中途加仓」不会把市值抬高当成赚了，「途中取钱」也不会被当成亏了；
-     * 本金被取到 ≤0 时收益率记 0（不再伪造比例），收益额照实给。
+     * 补记 / 修改一笔历史流水只改变「今天」及以后的点（历史点是当时采样的 as-known 原样），
+     * 不再按流水的 `tradeDate` 去切历史点；本金被取到 ≤0 时收益率记 0（不再伪造比例），收益额照实给。
      */
-    fun adjustedCurve(values: List<Pair<String, BigDecimal>>, flows: List<FlowRow>): List<CurvePoint> {
-        if (values.isEmpty()) return emptyList()
-        val baseDate = values.first().first
-        val window = flows.filter { it.tradeDate > baseDate }.sortedBy { it.tradeDate }
-        var capital = values.first().second
-        var cursor = 0
-        val out = ArrayList<CurvePoint>(values.size)
-        values.forEach { (date, value) ->
-            while (cursor < window.size && window[cursor].tradeDate <= date) {
-                capital = capital.subtract(window[cursor].cashFlow, MC)
-                cursor++
-            }
-            val profit = value.subtract(capital, MC)
+    fun adjustedCurve(rows: List<CurveSnapshot>): List<CurvePoint> {
+        if (rows.isEmpty()) return emptyList()
+        val baseValue = rows.first().value
+        val baseFlow = rows.first().cumFlow
+        return rows.map { row ->
+            val capital = baseValue.subtract(row.cumFlow.subtract(baseFlow, MC), MC)
+            val profit = row.value.subtract(capital, MC)
             val pct = if (capital.signum() <= 0) BigDecimal.ZERO
             else profit.multiply(BigDecimal(100)).divide(capital, 2, RoundingMode.HALF_UP)
-            out += CurvePoint(profit = q6(profit), capital = q6(capital), returnPct = pct)
+            CurvePoint(profit = q6(profit), capital = q6(capital), returnPct = pct)
         }
-        return out
     }
 
     // ---------------- 流水区间统计（本月 / 今年 / 全部） ----------------

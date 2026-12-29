@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
@@ -853,6 +854,49 @@ private fun MonthlyChangesCard(
 
                         if (open) {
                             Spacer(Modifier.height(8.dp))
+                            // 方案二「波动拆解」：总变化 = 投入变化（存取钱 + 投资买卖净额）+ 市场波动（行情涨跌）
+                            val inputDelta = row.inputDelta
+                            val marketDelta = row.marketDelta
+                            if (inputDelta != null && marketDelta != null) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("投入变化", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary, modifier = Modifier.width(64.dp))
+                                    Text(
+                                        text = maskAmountIf(hidden, MoneyFormatter.formatWithSymbol(inputDelta, "CNY", signed = true)),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextPrimary,
+                                        modifier = Modifier.weight(1f),
+                                        textAlign = TextAlign.End,
+                                    )
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("市场波动", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary, modifier = Modifier.width(64.dp))
+                                    Text(
+                                        text = maskAmountIf(hidden, MoneyFormatter.formatWithSymbol(marketDelta, "CNY", signed = true)),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = pnl.colorFor(marketDelta),
+                                        modifier = Modifier.weight(1f),
+                                        textAlign = TextAlign.End,
+                                    )
+                                }
+                                Text(
+                                    text = "投入＝存钱/花钱与投资买卖净额；市场波动＝行情涨跌（含汇率）",
+                                    fontSize = 10.5.sp,
+                                    color = TextTertiary,
+                                )
+                                if (row.changeBy != null) {
+                                    Spacer(Modifier.height(6.dp))
+                                    HorizontalDivider(color = colors.dividerColor, thickness = 0.5.dp)
+                                    Spacer(Modifier.height(2.dp))
+                                }
+                            }
                             val by = row.changeBy
                             if (by == null) {
                                 Text(

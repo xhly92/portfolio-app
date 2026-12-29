@@ -16,6 +16,21 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *
  * v3（2026-12-27）：给上面两张表补 `portfolioId → local_portfolios.id` 的外键（ON DELETE CASCADE），
  * 删组合时由数据库带走流水与期初，不再留孤儿行被备份一直带下去（表结构只能重建，见 MIGRATION_2_3）。
+ *
+ * v4（2026-12-27）：新增日常收支流水 `local_cash_tx`（现金记账一期）。只加一张新表，不动任何老表，
+ * 升级后投资台账、家庭资产与看板数字完全不变；收支与投资流水互不进对方的统计。
+ *
+ * v5（2026-12-28）：日常收支加支出归属 `tag`（SELF/FAMILY，老记录默认 SELF）；家庭资产条目加
+ * `isKinship` 与 `cardNo`（亲情卡 + 绑定卡号，老条目默认非亲情卡）。都是不带外键的 ADD COLUMN，
+ * 不改任何已有数值。
+ *
+ * v6（2026-12-29）：投资组合自带现金。新增现金流水表 `local_portfolio_cash_tx`（组合级联删除），
+ * `local_transactions` 补 `dividendMode`（CASH/REINVEST）与 `linkId`（再投资配对）；
+ * 老分红流水按「现金到账」回填一条现金流水（净额 = 金额 − 费用，原币种），其余数字口径不变。
+ *
+ * v7（2026-12-29）：收益走势口径修复。`local_daily_snapshots` 补两列可空 ADD COLUMN
+ * `netFlowCny` / `netFlowUsd`（采样同一时刻的台账累计净现金流）；旧口径快照（按北京时间记账日归属、
+ * 缺累计净现金流，无法回算）在迁移时清空，曲线从下一个采样点重新攒。
  */
 @Database(
     entities = [
@@ -29,8 +44,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LocalAiReportEntity::class,
         LocalTransactionEntity::class,
         LocalLedgerOpeningEntity::class,
+        LocalCashTxEntity::class,
+        LocalPortfolioCashTxEntity::class,
     ],
-    version = 3,
+    version = 7,
     exportSchema = true,
 )
 abstract class PortfolioDatabase : RoomDatabase() {
@@ -152,6 +169,111 @@ abstract class PortfolioDatabase : RoomDatabase() {
                     "CREATE INDEX IF NOT EXISTS `index_local_ledger_openings_portfolioId` " +
                         "ON `local_ledger_openings` (`portfolioId`)",
                 )
+            }
+        }
+
+        /** v3 → v4：只加一张日常收支流水表（含按日期索引），老表一个字段都不动。 */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_cash_tx` (
+                        `id` TEXT NOT NULL,
+                        `direction` TEXT NOT NULL,
+                        `amount` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `txDate` TEXT NOT NULL,
+                        `note` TEXT,
+                        `cashItemId` TEXT,
+                        `createdAt` TEXT,
+                        `updatedAt` TEXT,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_local_cash_tx_txDate` ON `local_cash_tx` (`txDate`)",
+                )
+            }
+        }
+
+        /** v4 → v5：纯 ADD COLUMN（都有默认值），老收支归属默认「自己」，老资产条目默认非亲情卡。 */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `local_cash_tx` ADD COLUMN `tag` TEXT NOT NULL DEFAULT 'SELF'")
+                db.execSQL("ALTER TABLE `local_family_asset_items` ADD COLUMN `isKinship` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `local_family_asset_items` ADD COLUMN `cardNo` TEXT")
+            }
+        }
+
+        /**
+         * v5 → v6：组合现金。
+         *
+         * - `local_transactions` 加两列可空 ADD COLUMN：`dividendMode` / `linkId`；
+         * - 新建 `local_portfolio_cash_tx`（带 portfolioId 外键 CASCADE）；
+         * - **老分红流水按「现金到账」回填现金流水**（净额 = 金额 − 费用，保留原币种；余额在读取时按当天汇率折到组合基准币种），
+         *   这样已经记过的分红升级后就能在现金里看到；若其实当时是再投资的，在流水里编辑那笔分红改成「再投资」即可。
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `local_transactions` ADD COLUMN `dividendMode` TEXT")
+                db.execSQL("ALTER TABLE `local_transactions` ADD COLUMN `linkId` TEXT")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_portfolio_cash_tx` (
+                        `id` TEXT NOT NULL,
+                        `portfolioId` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `amount` TEXT NOT NULL,
+                        `currency` TEXT NOT NULL,
+                        `tradeDate` TEXT NOT NULL,
+                        `note` TEXT,
+                        `txId` TEXT,
+                        `createdAt` TEXT,
+                        `updatedAt` TEXT,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`portfolioId`) REFERENCES `local_portfolios`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_local_portfolio_cash_tx_portfolioId` " +
+                        "ON `local_portfolio_cash_tx` (`portfolioId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_local_portfolio_cash_tx_txId` " +
+                        "ON `local_portfolio_cash_tx` (`txId`)",
+                )
+                db.execSQL("UPDATE `local_transactions` SET `dividendMode` = 'CASH' WHERE `side` = 'DIVIDEND'")
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `local_portfolio_cash_tx`
+                        (`id`, `portfolioId`, `kind`, `amount`, `currency`, `tradeDate`, `note`, `txId`, `createdAt`, `updatedAt`)
+                    SELECT 'mig-' || `id`, `portfolioId`, 'DIVIDEND',
+                           printf('%.6f', CAST(`amount` AS REAL) - CAST(`fee` AS REAL)),
+                           `currency`, `tradeDate`, `symbolKey`, `id`, `createdAt`, `updatedAt`
+                    FROM `local_transactions`
+                    WHERE `side` = 'DIVIDEND' AND `archived` = 0
+                      AND (CAST(`amount` AS REAL) - CAST(`fee` AS REAL)) > 0
+                      AND `portfolioId` IN (SELECT `id` FROM `local_portfolios`)
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        /**
+         * v6 → v7：收益走势快照加「采样时刻累计净现金流」两列（可空 ADD COLUMN）。
+         *
+         * 旧快照（v6 及更早）按北京时间归属、且没有记下当时的累计净现金流，无法回算新口径；
+         * 迁移时清空快照表，等下一次采样（打开首页 / 改动即刷新 / 每日 Worker）按新口径重新攒，
+         * 不会把新旧两套口径混在一条曲线里。
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `local_daily_snapshots` ADD COLUMN `netFlowCny` TEXT")
+                db.execSQL("ALTER TABLE `local_daily_snapshots` ADD COLUMN `netFlowUsd` TEXT")
+                db.execSQL("DELETE FROM `local_daily_snapshots`")
             }
         }
     }

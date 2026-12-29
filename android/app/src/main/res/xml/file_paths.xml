@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path name="perf_logs_ext" path="perf_logs/" />
+    <files-path name="perf_logs_int" path="perf_logs/" />
+</paths>

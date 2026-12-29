@@ -4,6 +4,7 @@ import com.pfapp.portfolio.core.event.DataChangeBus
 import com.pfapp.portfolio.core.market.FxRates
 import com.pfapp.portfolio.core.settings.SettingsStore
 import com.pfapp.portfolio.data.local.IoDispatcher
+import com.pfapp.portfolio.data.local.portfolio.LocalSnapshots
 import com.pfapp.portfolio.data.local.portfolio.LocalStore
 import com.pfapp.portfolio.domain.model.TransactionDraft
 import com.pfapp.portfolio.domain.model.TransactionsPage
@@ -22,6 +23,7 @@ import javax.inject.Singleton
 class LedgerRepositoryImpl @Inject constructor(
     private val localStore: LocalStore,
     private val settingsStore: SettingsStore,
+    private val localSnapshots: LocalSnapshots,
     private val dataChangeBus: DataChangeBus,
     @IoDispatcher private val io: CoroutineDispatcher,
 ) : LedgerRepository {
@@ -65,7 +67,10 @@ class LedgerRepositoryImpl @Inject constructor(
                 assetName = assetName,
                 assetType = assetType,
                 assetPrice = assetPrice,
+                dividendMode = draft.dividendMode,
+                reinvestPrice = draft.reinvestPrice,
             )
+            runCatching { localSnapshots.refreshToday(fxRates()) }
             dataChangeBus.notifyChanged()
         }
 
@@ -80,18 +85,74 @@ class LedgerRepositoryImpl @Inject constructor(
             fee = draft.fee,
             note = draft.note,
             fx = fxRates(),
+            dividendMode = draft.dividendMode,
+            reinvestPrice = draft.reinvestPrice,
         )
+        runCatching { localSnapshots.refreshToday(fxRates()) }
         dataChangeBus.notifyChanged()
         if (!ok) throw com.pfapp.portfolio.core.network.AppError.NotFound("这笔流水已不存在，或被并入期初，不能修改")
     }
 
     override suspend fun deleteTransaction(id: String) = withContext(io) {
         localStore.deleteTransaction(id, fxRates())
+        runCatching { localSnapshots.refreshToday(fxRates()) }
         dataChangeBus.notifyChanged()
+    }
+
+    override suspend fun undoDeleteTransaction(id: String): Boolean = withContext(io) {
+        val ok = localStore.undoDeleteTransaction(id, fxRates())
+        if (ok) {
+            runCatching { localSnapshots.refreshToday(fxRates()) }
+            dataChangeBus.notifyChanged()
+        }
+        ok
     }
 
     override suspend fun setLedgerOpening(portfolioId: String, realized: BigDecimal) = withContext(io) {
         localStore.setPortfolioOpeningRealized(portfolioId, realized, fxRates())
+        runCatching { localSnapshots.refreshToday(fxRates()) }
         dataChangeBus.notifyChanged()
+    }
+
+    override suspend fun cashPage(portfolioId: String) = withContext(io) {
+        localStore.portfolioCashPage(portfolioId, fxRates())
+            ?: throw com.pfapp.portfolio.core.network.AppError.NotFound("组合不存在")
+    }
+
+    override suspend fun addCashEntry(
+        portfolioId: String,
+        kind: String,
+        amount: BigDecimal,
+        tradeDate: String,
+        note: String?,
+    ): String = withContext(io) {
+        val id = localStore.addManualCashTx(portfolioId, kind, amount, tradeDate, note, fxRates())
+        runCatching { localSnapshots.refreshToday(fxRates()) }
+        dataChangeBus.notifyChanged()
+        id
+    }
+
+    override suspend fun updateCashEntry(
+        id: String,
+        kind: String,
+        amount: BigDecimal,
+        tradeDate: String,
+        note: String?,
+    ): Boolean = withContext(io) {
+        val ok = localStore.updateManualCashTx(id, kind, amount, tradeDate, note, fxRates())
+        if (ok) {
+            runCatching { localSnapshots.refreshToday(fxRates()) }
+            dataChangeBus.notifyChanged()
+        }
+        ok
+    }
+
+    override suspend fun deleteCashEntry(id: String): Boolean = withContext(io) {
+        val ok = localStore.deleteManualCashTx(id)
+        if (ok) {
+            runCatching { localSnapshots.refreshToday(fxRates()) }
+            dataChangeBus.notifyChanged()
+        }
+        ok
     }
 }

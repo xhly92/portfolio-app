@@ -71,6 +71,8 @@ data class CalcFamilyItem(
     val metalForm: String? = null,
     val grams: BigDecimal? = null,
     val unitPrice: BigDecimal? = null,
+    val isKinship: Boolean = false,
+    val cardNo: String? = null,
     val updatedAt: String? = null,
 )
 
@@ -85,6 +87,8 @@ data class LocalCalcInput(
     val today: LocalDate = LocalDate.now(),
     /** 上个月最后一天的净资产（CNY），用于「较上月」环比；没有历史快照时为 null */
     val prevMonthNetWorthCny: BigDecimal? = null,
+    /** 各组合现金余额（组合基准币种，按现金流水实时汇总）；key = portfolioId */
+    val portfolioCash: Map<String, BigDecimal> = emptyMap(),
 )
 
 /**
@@ -201,7 +205,8 @@ object LocalCalc {
     ): List<Row> = holdings.map { h ->
         val asset = assetMap[h.symbolKey.uppercase()]
         val currency = currencyOf(h.symbolKey, asset)
-        val price = asset?.lastPrice ?: h.avgCost
+        // 没拿到最新价时先用昨收顶（比按成本价计市值合理得多，不会凭空造出大坑/大尖）；昨收也没有才退回成本价
+        val price = asset?.lastPrice ?: asset?.prevClose ?: h.avgCost
         val valueNative = h.quantity.multiply(price, MC)
         val prevClose = asset?.prevClose?.takeIf { it.signum() > 0 }
         val market = asset?.market?.takeIf { it.isNotBlank() } ?: h.symbolKey.substringBefore(':')
@@ -303,6 +308,7 @@ object LocalCalc {
         val fx = input.fx
         val rows = rowsOf(input.holdings.filter { it.portfolioId == portfolioId }, assetMap, display, fx)
         val realized = convert(pf.realizedPnl, pf.baseCurrency, display, fx)
+        val cash = convert(input.portfolioCash[pf.id] ?: BigDecimal.ZERO, pf.baseCurrency, display, fx)
 
         return buildSummary(
             portfolio = PortfolioInfo(
@@ -314,6 +320,7 @@ object LocalCalc {
             ),
             rows = rows,
             realized = realized,
+            cash = cash,
             display = display,
             fx = fx,
             holdingIdOf = { symbolKey -> "$symbolKey@${pf.id}" },
@@ -340,6 +347,9 @@ object LocalCalc {
         val realized = input.portfolios.fold(BigDecimal.ZERO) { acc, pf ->
             acc.add(convert(pf.realizedPnl, pf.baseCurrency, display, fx), MC)
         }
+        val cash = input.portfolios.fold(BigDecimal.ZERO) { acc, pf ->
+            acc.add(convert(input.portfolioCash[pf.id] ?: BigDecimal.ZERO, pf.baseCurrency, display, fx), MC)
+        }
         return buildSummary(
             portfolio = PortfolioInfo(
                 id = ALL_PORTFOLIO_ID,
@@ -350,6 +360,7 @@ object LocalCalc {
             ),
             rows = rows,
             realized = realized,
+            cash = cash,
             display = display,
             fx = fx,
             holdingIdOf = { null },
@@ -380,6 +391,7 @@ object LocalCalc {
         portfolio: PortfolioInfo,
         rows: List<Row>,
         realized: BigDecimal,
+        cash: BigDecimal = BigDecimal.ZERO,
         display: String,
         fx: FxRates,
         holdingIdOf: (String) -> String?,
@@ -471,6 +483,8 @@ object LocalCalc {
             // 组合昨收总市值：与「今日盈亏 ÷ 昨收市值」同分母，界面不再用「当前市值 − 今日盈亏」倒推
             prevValueDisplay = prevValueDisplay,
             realizedPnl = q2(realized),
+            // 组合现金（展示币种）：只参与「总资产净值（主数字）」，不进任何收益公式
+            cashBalance = q2(cash),
         )
     }
 
@@ -482,9 +496,15 @@ object LocalCalc {
         val cny = "CNY"
 
         val assetMap = input.assets.associateBy { it.symbolKey.uppercase() }
-        // 投资分类 = 全部组合的当前市值（离线用最后已知价），按人民币计
+        // 投资分类 = 全部组合的当前市值（离线用最后已知价）+ 各组合自带现金账户余额，按人民币计。
+        // 组合现金并入投资组合资产里，不在家庭资产「现金」分类下另立条目（不重复计算）。
         val investmentRows = rowsOf(input.holdings, assetMap, cny, fx)
-        val investmentValue = q2(investmentRows.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.valueDisplay, MC) })
+        val holdingsValueCny = investmentRows.fold(BigDecimal.ZERO) { acc, r -> acc.add(r.valueDisplay, MC) }
+        val portfolioCashCny = input.portfolios.fold(BigDecimal.ZERO) { acc, pf ->
+            val bal = input.portfolioCash[pf.id] ?: BigDecimal.ZERO
+            if (bal.signum() == 0) acc else acc.add(convert(bal, pf.baseCurrency, cny, fx), MC)
+        }
+        val investmentValue = q2(holdingsValueCny.add(portfolioCashCny, MC))
 
         val values = linkedMapOf(
             FamilyAssetCategory.CASH.key to BigDecimal.ZERO,
@@ -533,8 +553,14 @@ object LocalCalc {
                 metalForm = raw.metalForm?.let { MetalForm.fromKey(it) },
                 grams = raw.grams,
                 unitPrice = raw.unitPrice,
+                isKinship = raw.isKinship,
+                cardNo = raw.cardNo,
             )
         }
+
+        // 组合现金已并入「投资」分类的自动同步值，家庭资产里不再生成单独的现金镜像条目。
+        // 手动录入的条目照常保留。
+        val allItems = items
 
         val manualAssets = listOf(
             FamilyAssetCategory.CASH.key,
@@ -597,7 +623,7 @@ object LocalCalc {
             investmentValue = investmentValue,
             investmentPortfoliosCount = input.portfolios.size,
             categories = categories,
-            items = items,
+            items = allItems,
             hintBigAssetWithoutLiability = false,
             fixedWeightedRate = weightedRate,
             fixedAnnualInterest = annualInterest,

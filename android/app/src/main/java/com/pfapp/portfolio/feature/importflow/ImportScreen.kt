@@ -143,7 +143,14 @@ fun ImportScreen(
 
             val result = state.result
             if (result != null) {
-                PreviewCard(result = result)
+                PreviewCard(
+                    result = result,
+                    duplicateTxLines = state.duplicateTxLines,
+                    duplicateHoldingKeys = state.duplicateHoldingKeys,
+                    includeDuplicates = state.includeDuplicates,
+                    effectiveCount = state.effectiveCount,
+                    onToggleDuplicates = vm::toggleIncludeDuplicates,
+                )
                 if (state.failed.isNotEmpty()) {
                     AppCard {
                         Column {
@@ -155,10 +162,11 @@ fun ImportScreen(
                         }
                     }
                 }
-                if (state.importedHoldings + state.importedTxs > 0) {
+                if (state.importedHoldings + state.importedTxs > 0 || state.skippedDuplicates > 0) {
                     AppCard {
                         Text(
-                            text = "已导入 ${state.importedHoldings} 条持仓、${state.importedTxs} 笔流水",
+                            text = "已导入 ${state.importedHoldings} 条持仓、${state.importedTxs} 笔流水" +
+                                if (state.skippedDuplicates > 0) "，跳过 ${state.skippedDuplicates} 条疑似重复" else "",
                             fontSize = 13.sp,
                             color = TextSecondary,
                         )
@@ -168,7 +176,8 @@ fun ImportScreen(
                     text = when {
                         state.importing -> "正在写入…"
                         state.parsedCount == 0 -> "没有可导入的行"
-                        else -> "确认导入 ${state.parsedCount} 条"
+                        state.effectiveCount == 0 -> "全部疑似已存在（可勾选包含重复）"
+                        else -> "确认导入 ${state.effectiveCount} 条"
                     },
                     enabled = state.canImport,
                     onClick = vm::commit,
@@ -186,7 +195,16 @@ fun ImportScreen(
 }
 
 @Composable
-private fun PreviewCard(result: ImportParser.Result) {
+private fun PreviewCard(
+    result: ImportParser.Result,
+    duplicateTxLines: Set<Int>,
+    duplicateHoldingKeys: Set<String>,
+    includeDuplicates: Boolean,
+    effectiveCount: Int,
+    onToggleDuplicates: () -> Unit,
+) {
+    val dupCount = result.txs.count { it.line in duplicateTxLines } +
+        result.holdings.count { it.symbolKey in duplicateHoldingKeys }
     AppCard {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -198,20 +216,38 @@ private fun PreviewCard(result: ImportParser.Result) {
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = "可导入 ${result.total} 条" + if (result.errors.isNotEmpty()) " · 失败 ${result.errors.size} 行" else "",
+                    text = "可导入 $effectiveCount 条" + if (result.errors.isNotEmpty()) " · 失败 ${result.errors.size} 行" else "",
                     fontSize = 11.5.sp,
                     color = TextTertiary,
                 )
             }
+            if (dupCount > 0) {
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "$dupCount 条与库内已有记录完全相同，" + if (includeDuplicates) "将一并导入" else "默认跳过",
+                        fontSize = 11.5.sp,
+                        color = TextSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Pill(
+                        text = if (includeDuplicates) "跳过疑似重复" else "包含疑似重复",
+                        filled = includeDuplicates,
+                        onClick = onToggleDuplicates,
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
             result.holdings.forEach { row ->
+                val dup = row.symbolKey in duplicateHoldingKeys
+                val dim = dup && !includeDuplicates
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = "${row.symbolKey}  ${row.name.orEmpty()}",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
-                            color = TextPrimary,
+                            color = if (dim) TextTertiary else TextPrimary,
                             maxLines = 1,
                         )
                         Text(
@@ -220,24 +256,34 @@ private fun PreviewCard(result: ImportParser.Result) {
                             color = TextTertiary,
                         )
                     }
+                    if (dup) {
+                        Text("疑似已存在", fontSize = 10.5.sp, color = ErrorRed)
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Text(
                         text = "${MoneyFormatter.formatQuantity(row.quantity)} 股 @ ${MoneyFormatter.formatQuantity(row.avgCost)}",
                         fontSize = 12.sp,
-                        color = TextSecondary,
+                        color = if (dim) TextTertiary else TextSecondary,
                     )
                 }
             }
             result.txs.forEach { row ->
+                val dup = row.line in duplicateTxLines
+                val dim = dup && !includeDuplicates
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = "${row.tradeDate}  ${LedgerCalc.sideLabel(row.side)}  ${row.symbolKey}",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
-                            color = TextPrimary,
+                            color = if (dim) TextTertiary else TextPrimary,
                             maxLines = 1,
                         )
                         Text("第 ${row.line} 行", fontSize = 10.5.sp, color = TextTertiary)
+                    }
+                    if (dup) {
+                        Text("疑似已存在", fontSize = 10.5.sp, color = ErrorRed)
+                        Spacer(Modifier.width(6.dp))
                     }
                     Text(
                         text = when (row.side) {
@@ -247,7 +293,7 @@ private fun PreviewCard(result: ImportParser.Result) {
                             else -> MoneyFormatter.formatQuantity(row.amount)
                         },
                         fontSize = 12.sp,
-                        color = TextSecondary,
+                        color = if (dim) TextTertiary else TextSecondary,
                     )
                 }
             }

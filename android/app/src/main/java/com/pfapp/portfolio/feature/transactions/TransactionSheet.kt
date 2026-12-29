@@ -22,10 +22,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -57,6 +59,7 @@ import com.pfapp.portfolio.core.ui.theme.TextPrimary
 import com.pfapp.portfolio.core.ui.theme.TextSecondary
 import com.pfapp.portfolio.core.ui.theme.TextTertiary
 import com.pfapp.portfolio.data.local.portfolio.LedgerCalc
+import com.pfapp.portfolio.data.local.portfolio.PortfolioCashCalc
 import com.pfapp.portfolio.domain.model.AssetOption
 import com.pfapp.portfolio.domain.model.LedgerBook
 import com.pfapp.portfolio.domain.model.LedgerHolding
@@ -101,6 +104,10 @@ fun TransactionSheet(
     initialSymbolKey: String? = null,
     /** 搜索新标的（本机目录 + 腾讯联想 + 手填兜底）；null 表示不提供搜索 */
     onSearch: (suspend (String) -> List<AssetOption>)? = null,
+    /** 分红默认去向（「默认记住上次选择」由外部传入；编辑已有分红时以那一笔为准） */
+    initialDividendMode: String = PortfolioCashCalc.MODE_CASH,
+    /** 组合基准币种（现金到账 / 再投资提示用） */
+    baseCurrency: String = "USD",
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val initialSide = SIDE_KEYS.indexOf(presetSide).takeIf { it >= 0 }
@@ -144,6 +151,22 @@ fun TransactionSheet(
         )
     }
     var noteText by remember { mutableStateOf(editing?.note.orEmpty()) }
+    // 分红去向：现金到账 / 再投资（编辑已有分红时以那一笔为准，否则默认上次选择）
+    var dividendMode by remember {
+        mutableStateOf(
+            when {
+                editing != null && editing.side == LedgerCalc.SIDE_DIVIDEND ->
+                    if (editing.dividendMode == PortfolioCashCalc.MODE_REINVEST) PortfolioCashCalc.MODE_REINVEST else PortfolioCashCalc.MODE_CASH
+                else -> if (initialDividendMode == PortfolioCashCalc.MODE_REINVEST) PortfolioCashCalc.MODE_REINVEST else PortfolioCashCalc.MODE_CASH
+            },
+        )
+    }
+    // 分红再投资成交价（默认带出最新价，可改）
+    var reinvestPriceText by remember {
+        mutableStateOf(
+            editing?.reinvestPrice?.takeIf { it.signum() > 0 }?.stripTrailingZeros()?.toPlainString() ?: "",
+        )
+    }
 
     val side = SIDE_KEYS[sideIndex]
     // 可选标的 = 持仓 / 已清仓 ∩ 搜索结果（同一个标的只留一条，持仓信息优先）
@@ -184,11 +207,22 @@ fun TransactionSheet(
     val isTrade = side == LedgerCalc.SIDE_BUY || side == LedgerCalc.SIDE_SELL
     // 拆股：数量×比例、均价÷比例，不产生现金流与已实现（这一行的 「数量」框填的是比例）
     val isSplit = side == LedgerCalc.SIDE_SPLIT
+    val isDividend = side == LedgerCalc.SIDE_DIVIDEND
+    val isReinvest = isDividend && dividendMode == PortfolioCashCalc.MODE_REINVEST
     val qty = parsePositiveDecimal(qtyText)
     val price = parsePositiveDecimal(priceText)
     val amount = parsePositiveDecimal(amountText)
     val fee = parsePositiveDecimal(feeText) ?: BigDecimal.ZERO
+    // 再投资成交价：手填优先，没填用标的最新价兜底
+    val reinvestPrice: BigDecimal? =
+        if (isReinvest) parsePositiveDecimal(reinvestPriceText) ?: holding?.lastPrice?.takeIf { it.signum() > 0 } else null
+    // 分红净额（现金到账 / 再投资都按 金额 − 费用）
+    val dividendNet: BigDecimal = if (isDividend && amount != null) PortfolioCashCalc.dividendNet(amount, fee) else BigDecimal.ZERO
+    val reinvestQty: BigDecimal =
+        if (isReinvest) PortfolioCashCalc.reinvestQuantity(dividendNet, reinvestPrice ?: BigDecimal.ZERO) else BigDecimal.ZERO
     val dateValid = runCatching { LocalDate.parse(dateText.trim()) }.isSuccess
+    // 防手滑：成交日不能晚于今天（未来日期的流水会直接参与结算，把账算脏）
+    val dateNotFuture = runCatching { LocalDate.parse(dateText.trim()) <= LocalDate.now() }.getOrDefault(false)
     val splitRatioValid = !isSplit || (qty != null && LedgerCalc.isValidSplitRatio(qty))
 
     /** 改了数量 / 单价 → 总额跟着变（取 4 位有效小数，不制造一串零）。 */
@@ -221,6 +255,7 @@ fun TransactionSheet(
                 price = it.price,
                 amount = it.amount,
                 fee = it.fee,
+                date = it.tradeDate,
             )
         }
     }
@@ -273,12 +308,32 @@ fun TransactionSheet(
         availableQuantity != null && qty > availableQuantity
     // 拆股前必须真的持有：否则重放时数量为 0，拆股等于什么都没做
     val splitAllowed = !isSplit || (availableQuantity ?: BigDecimal.ZERO).signum() > 0
-    val canSubmit = symbolKey != null && dateValid && !submitting && !tooMuchToSell &&
+    val canSubmit = symbolKey != null && dateValid && dateNotFuture && !submitting && !tooMuchToSell &&
         splitRatioValid && splitAllowed && when (side) {
         LedgerCalc.SIDE_BUY, LedgerCalc.SIDE_SELL -> qty != null && price != null
         LedgerCalc.SIDE_SPLIT -> qty != null
+        LedgerCalc.SIDE_DIVIDEND -> amount != null && if (isReinvest) (reinvestPrice != null && reinvestQty.signum() > 0) else true
         else -> amount != null
     }
+
+    // 防手滑：同标的同日同向同量同价（分红/费用比金额）疑似重复，保存前弹一句确认；编辑时排除自己
+    val duplicateIndex = if (canSubmit && book != null) {
+        LedgerCalc.duplicateIndex(
+            txs = bookTxs,
+            date = dateText.trim(),
+            draft = LedgerCalc.Tx(
+                side = side,
+                quantity = if (isTrade || isSplit) qty ?: BigDecimal.ZERO else BigDecimal.ZERO,
+                price = if (isTrade) price ?: BigDecimal.ZERO else BigDecimal.ZERO,
+                amount = if (isTrade) BigDecimal.ZERO else amount ?: BigDecimal.ZERO,
+                fee = fee,
+            ),
+            excludeIndex = editingIndex,
+        )
+    } else {
+        -1
+    }
+    var showDuplicateConfirm by remember { mutableStateOf(false) }
 
     // 结算预览：有台账时把这一笔放进流水的正确位置整体重放（精确）；没有台账时以当前持仓为起点（近似）
     val preview = remember(side, symbolKey, qtyText, priceText, amountText, feeText, book, calcIndex, reinserted) {
@@ -326,11 +381,63 @@ fun TransactionSheet(
         }
     }
 
+    /** 真正提交（疑似重复确认通过后也走这里）。 */
+    fun performSubmit() {
+        val key = symbolKey ?: return
+        onSubmit(
+            key,
+            TransactionDraft(
+                side = side,
+                tradeDate = dateText.trim(),
+                quantity = if (isTrade || isSplit) qty ?: BigDecimal.ZERO else BigDecimal.ZERO,
+                price = if (isTrade) price ?: BigDecimal.ZERO else BigDecimal.ZERO,
+                amount = if (isTrade) BigDecimal.ZERO else amount ?: BigDecimal.ZERO,
+                fee = fee,
+                note = noteText.trim().takeIf { it.isNotEmpty() },
+                dividendMode = if (isDividend) dividendMode else null,
+                reinvestPrice = if (isReinvest) reinvestPrice else null,
+            ),
+            editing?.id,
+            // 只有「搜出来、还没入过库的新标的」才需要带元数据（持仓 / 已清仓标的库里已有正式名称与类型）
+            searchMeta[key]?.takeIf { editing == null && candidates.none { c -> c.symbolKey == key } },
+        )
+    }
+
+    if (showDuplicateConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDuplicateConfirm = false },
+            title = { Text("疑似重复记录", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    text = "${dateText.trim()} 已有一笔相同的${LedgerCalc.sideLabel(side)}（数量与价格一致）。" +
+                        "如果是手抖多点了一次，请返回检查；确实又成交了一笔相同的，再继续。",
+                    fontSize = 13.sp,
+                    color = TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDuplicateConfirm = false
+                    performSubmit()
+                }) { Text("仍要记录") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDuplicateConfirm = false }) { Text("返回检查") }
+            },
+        )
+    }
+
     if (showDatePicker) {
+        // 今天之后的日期在日历里直接置灰（与提交校验同一口径）
+        val todayEndMillis = LocalDate.now().plusDays(1)
+            .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() - 1
         val pickerState = rememberDatePickerState(
             initialSelectedDateMillis = runCatching {
                 LocalDate.parse(dateText.trim()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
             }.getOrNull() ?: System.currentTimeMillis(),
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis <= todayEndMillis
+            },
         )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
@@ -396,6 +503,45 @@ fun TransactionSheet(
                     onSelect = { sideIndex = it },
                 )
                 Spacer(Modifier.height(12.dp))
+
+                // 沿用上一笔：定投 / 频繁交易同一标的时，带入最近一笔的数量 / 价格 / 费用（日期保持今天）
+                val lastTx = book?.txs?.lastOrNull()
+                if (editing == null && lastTx != null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "最近一笔：${lastTx.tradeDate} ${LedgerCalc.sideLabel(lastTx.side)}",
+                            fontSize = 11.sp,
+                            color = TextTertiary,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "沿用上一笔",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .background(PageBg, RoundedCornerShape(6.dp))
+                                .border(0.5.dp, TextTertiary, RoundedCornerShape(6.dp))
+                                .clickable {
+                                    // 优先同方向的最近一笔；没有就用最近一笔（价格 / 数量仍有参考价值）
+                                    val src = book?.txs?.lastOrNull { it.side == side } ?: lastTx
+                                    qtyText = src.quantity.takeIf { it.signum() > 0 }
+                                        ?.stripTrailingZeros()?.toPlainString().orEmpty()
+                                    priceText = src.price.takeIf { it.signum() > 0 }
+                                        ?.stripTrailingZeros()?.toPlainString().orEmpty()
+                                    amountText = src.amount.takeIf { it.signum() > 0 }
+                                        ?.stripTrailingZeros()?.toPlainString().orEmpty()
+                                    feeText = src.fee.takeIf { it.signum() > 0 }
+                                        ?.stripTrailingZeros()?.toPlainString().orEmpty()
+                                    syncTotalFromPrice()
+                                }
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
 
                 SheetCardBox {
                     Column {
@@ -581,6 +727,68 @@ fun TransactionSheet(
                                 suffix = holding?.currency.orEmpty(),
                                 numeric = true,
                             )
+                            if (isDividend) {
+                                Spacer(Modifier.height(8.dp))
+                                // 去向：现金到账（进组合现金）/ 再投资（自动生成一笔配对的买入）
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .background(ChipLightBg, RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("去向", fontSize = 13.sp, color = TextSecondary)
+                                    Spacer(Modifier.width(10.dp))
+                                    Row(
+                                        Modifier.weight(1f).height(32.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        listOf(
+                                            PortfolioCashCalc.MODE_CASH to "现金到账",
+                                            PortfolioCashCalc.MODE_REINVEST to "再投资",
+                                        ).forEach { (key, label) ->
+                                            val selected = dividendMode == key
+                                            Box(
+                                                Modifier
+                                                    .weight(1f)
+                                                    .background(
+                                                        if (selected) PageBg else Color.Transparent,
+                                                        RoundedCornerShape(50),
+                                                    )
+                                                    .clickable {
+                                                        dividendMode = key
+                                                        if (key == PortfolioCashCalc.MODE_REINVEST && reinvestPriceText.isBlank()) {
+                                                            holding?.lastPrice?.takeIf { it.signum() > 0 }?.let {
+                                                                reinvestPriceText = it.stripTrailingZeros().toPlainString()
+                                                            }
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = if (selected) TextPrimary else TextSecondary,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (isReinvest) {
+                                    Spacer(Modifier.height(8.dp))
+                                    TxField(
+                                        label = "成交价",
+                                        value = reinvestPriceText,
+                                        onValueChange = { reinvestPriceText = sanitizeDecimalInput(it) },
+                                        placeholder = holding?.lastPrice?.let { "默认现价 ${it.stripTrailingZeros().toPlainString()}" } ?: "再投资成交价",
+                                        suffix = holding?.currency.orEmpty(),
+                                        numeric = true,
+                                    )
+                                }
+                            }
                         }
                         Spacer(Modifier.height(8.dp))
                         TxField(
@@ -603,7 +811,17 @@ fun TransactionSheet(
                         Text("结算后", fontSize = 11.sp, color = TextTertiary)
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            text = previewText(side, preview, holding?.currency ?: editing?.currency.orEmpty()),
+                            text = buildString {
+                                append(previewText(side, preview, holding?.currency ?: editing?.currency.orEmpty()))
+                                if (isDividend) {
+                                    val cur = holding?.currency ?: editing?.currency.orEmpty()
+                                    if (isReinvest) {
+                                        append("\n新增股数 ${MoneyFormatter.formatQuantity(reinvestQty)} 股（按 ${MoneyFormatter.formatWithSymbol(reinvestPrice ?: BigDecimal.ZERO, cur)} 买入，不现金到账）")
+                                    } else {
+                                        append("\n组合现金 +${MoneyFormatter.formatWithSymbol(dividendNet, cur)}")
+                                    }
+                                }
+                            },
                             fontSize = 12.5.sp,
                             color = if (tooMuchToSell) Color(0xFFD9534F) else TextSecondary,
                             lineHeight = 18.sp,
@@ -645,6 +863,13 @@ fun TransactionSheet(
                         color = Color(0xFFD9534F),
                         modifier = Modifier.padding(top = 6.dp),
                     )
+                } else if (!dateNotFuture) {
+                    Text(
+                        text = "成交日期不能晚于今天",
+                        fontSize = 12.sp,
+                        color = Color(0xFFD9534F),
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
                 }
                 Spacer(Modifier.height(16.dp))
             }
@@ -659,22 +884,8 @@ fun TransactionSheet(
                         RoundedCornerShape(50),
                     )
                     .clickable(enabled = canSubmit) {
-                        val key = symbolKey ?: return@clickable
-                        onSubmit(
-                            key,
-                            TransactionDraft(
-                                side = side,
-                                tradeDate = dateText.trim(),
-                                quantity = if (isTrade || isSplit) qty ?: BigDecimal.ZERO else BigDecimal.ZERO,
-                                price = if (isTrade) price ?: BigDecimal.ZERO else BigDecimal.ZERO,
-                                amount = if (isTrade) BigDecimal.ZERO else amount ?: BigDecimal.ZERO,
-                                fee = fee,
-                                note = noteText.trim().takeIf { it.isNotEmpty() },
-                            ),
-                            editing?.id,
-                            // 只有「搜出来、还没入过库的新标的」才需要带元数据（持仓 / 已清仓标的库里已有正式名称与类型）
-                            searchMeta[key]?.takeIf { editing == null && candidates.none { c -> c.symbolKey == key } },
-                        )
+                        // 疑似重复先弹确认，确认通过才真正提交
+                        if (duplicateIndex >= 0) showDuplicateConfirm = true else performSubmit()
                     },
                 contentAlignment = Alignment.Center,
             ) {

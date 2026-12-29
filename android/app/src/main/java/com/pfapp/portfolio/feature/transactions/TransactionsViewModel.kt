@@ -33,6 +33,15 @@ data class TransactionsUiState(
     /** 从持仓详情进来时只看这个标的；空 = 整个组合 */
     val symbolFilter: String = "",
     val errorMessage: String? = null,
+    /** 上次分红选的去向（面板默认记住）：CASH / REINVEST */
+    val dividendMode: String = com.pfapp.portfolio.data.local.portfolio.PortfolioCashCalc.MODE_CASH,
+)
+
+/** Snackbar 消息：可带一个动作按钮（目前只有「删除 → 撤销」用）。 */
+data class UiMessage(
+    val text: String,
+    val actionLabel: String? = null,
+    val onAction: (suspend () -> Unit)? = null,
 )
 
 @HiltViewModel
@@ -40,6 +49,7 @@ class TransactionsViewModel @Inject constructor(
     private val ledgerRepository: LedgerRepository,
     private val assetRepository: AssetRepository,
     private val dataChangeBus: DataChangeBus,
+    private val settingsStore: com.pfapp.portfolio.core.settings.SettingsStore,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -52,14 +62,24 @@ class TransactionsViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(TransactionsUiState(symbolFilter = symbolFilter))
     val uiState: StateFlow<TransactionsUiState> = _uiState.asStateFlow()
 
-    private val _messages = Channel<String>(Channel.BUFFERED)
-    val messages: Flow<String> = _messages.receiveAsFlow()
+    private val _messages = Channel<UiMessage>(Channel.BUFFERED)
+    val messages: Flow<UiMessage> = _messages.receiveAsFlow()
 
     init {
         reload()
         viewModelScope.launch {
+            val mode = runCatching { settingsStore.lastDividendMode() }
+                .getOrDefault(com.pfapp.portfolio.data.local.portfolio.PortfolioCashCalc.MODE_CASH)
+            _uiState.update { it.copy(dividendMode = mode) }
+        }
+        viewModelScope.launch {
             dataChangeBus.events.collect { reload(silent = true) }
         }
+    }
+
+    /** 只提示不写数据（例如点了分红再投资自动生成的买入行） */
+    fun hint(text: String) {
+        _messages.trySend(UiMessage(text))
     }
 
     fun reload(silent: Boolean = false) {
@@ -113,13 +133,17 @@ class TransactionsViewModel @Inject constructor(
                 } else {
                     ledgerRepository.updateTransaction(editingId, draft)
                 }
-                _messages.trySend(if (editingId == null) "已记录这笔${draft.sideLabel()}" else "已更新这笔流水")
+                if (draft.side == "DIVIDEND" && !draft.dividendMode.isNullOrBlank()) {
+                    runCatching { settingsStore.setDividendMode(draft.dividendMode) }
+                    _uiState.update { it.copy(dividendMode = draft.dividendMode ?: it.dividendMode) }
+                }
+                _messages.trySend(UiMessage(if (editingId == null) "已记录这笔${draft.sideLabel()}" else "已更新这笔流水"))
                 onDone()
                 reload(silent = true)
             } catch (e: AppError) {
-                _messages.trySend(e.userMessage())
+                _messages.trySend(UiMessage(e.userMessage()))
             } catch (e: Exception) {
-                _messages.trySend(e.message ?: "保存失败")
+                _messages.trySend(UiMessage(e.message ?: "保存失败"))
             } finally {
                 _uiState.update { it.copy(busy = false) }
             }
@@ -130,13 +154,30 @@ class TransactionsViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 ledgerRepository.deleteTransaction(id)
-                _messages.trySend("已删除，数字已按剩余流水重算")
+                _messages.trySend(
+                    UiMessage("已删除，数字已按剩余流水重算", actionLabel = "撤销") { undoDelete(id) },
+                )
                 reload(silent = true)
             } catch (e: AppError) {
-                _messages.trySend(e.userMessage())
+                _messages.trySend(UiMessage(e.userMessage()))
             } catch (e: Exception) {
-                _messages.trySend(e.message ?: "删除失败")
+                _messages.trySend(UiMessage(e.message ?: "删除失败"))
             }
+        }
+    }
+
+    /** Snackbar「撤销」：把刚删的那一笔原样插回（id / 排序不变）再重算；期间数据变过就提示手动补记。 */
+    suspend fun undoDelete(id: String) {
+        try {
+            val ok = ledgerRepository.undoDeleteTransaction(id)
+            _messages.trySend(
+                UiMessage(if (ok) "已撤销删除，数字已恢复" else "撤销不了：数据已变动，请手动补记这一笔"),
+            )
+            if (ok) reload(silent = true)
+        } catch (e: AppError) {
+            _messages.trySend(UiMessage(e.userMessage()))
+        } catch (e: Exception) {
+            _messages.trySend(UiMessage(e.message ?: "撤销失败"))
         }
     }
 
@@ -144,12 +185,12 @@ class TransactionsViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 ledgerRepository.setLedgerOpening(portfolioId, value)
-                _messages.trySend("期初已实现盈亏已更新")
+                _messages.trySend(UiMessage("期初已实现盈亏已更新"))
                 reload(silent = true)
             } catch (e: AppError) {
-                _messages.trySend(e.userMessage())
+                _messages.trySend(UiMessage(e.userMessage()))
             } catch (e: Exception) {
-                _messages.trySend(e.message ?: "保存失败")
+                _messages.trySend(UiMessage(e.message ?: "保存失败"))
             }
         }
     }

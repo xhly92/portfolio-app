@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>收支记账 一期 · 我的组合（深色）</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #07090C;
+    font-family: "Inter", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    padding: 22px 22px 26px 22px;
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+  }
+  .col { width: 390px; }
+  .col-label {
+    color: #6B7280; font-size: 12px; font-weight: 600; letter-spacing: 0.3px;
+    margin: 0 0 8px 4px;
+  }
+  .col-note {
+    color: #4B5563; font-size: 11px; line-height: 16px;
+    margin: 8px 4px 0 4px;
+  }
+  .frame {
+    width: 390px; height: 844px; border-radius: 30px; overflow: hidden;
+    position: relative; display: flex; flex-direction: column;
+  }
+
+  /* ---------------- 浅色 ---------------- */
+  .light { color: #12151A; background: #F4F6FA; }
+  .light {
+    background-image:
+      radial-gradient(520px 320px at 12% -6%, rgba(194,215,255,0.42) 0%, rgba(194,215,255,0) 62%),
+      radial-gradient(460px 300px at 96% 4%, rgba(255,210,184,0.34) 0%, rgba(255,210,184,0) 60%),
+      radial-gradient(520px 360px at 70% 96%, rgba(224,216,255,0.30) 0%, rgba(224,216,255,0) 66%);
+  }
+  .light .card {
+    background: rgba(255,255,255,0.72);
+    border: 1px solid rgba(255,255,255,0.92);
+    box-shadow: 0 6px 16px rgba(15,23,42,0.05), inset 0 1px 0 #FFFFFF;
+    backdrop-filter: blur(14px);
+  }
+  .light .hero {
+    background: linear-gradient(180deg, rgba(255,255,255,0.86) 0%, rgba(247,250,255,0.66) 100%);
+    border: 1px solid rgba(255,255,255,0.95);
+    box-shadow: 0 10px 24px rgba(15,23,42,0.06), inset 0 1px 0 #FFFFFF;
+  }
+  .light .divider { background: rgba(18,21,26,0.07); }
+  .light .txt-2 { color: #6B7280; }
+  .light .txt-3 { color: #A6ADB8; }
+  .light .chip { background: rgba(18,21,26,0.06); }
+  .light .seg { background: rgba(18,21,26,0.05); }
+  .light .seg .on { background: #FFFFFF; border: 1px solid rgba(18,21,26,0.10); box-shadow: 0 1px 3px rgba(18,21,26,0.10); }
+  .light .ic { background: rgba(18,21,26,0.055); }
+  .light .bar { background: rgba(18,21,26,0.07); }
+  .light .bar i { background: rgba(18,21,26,0.30); }
+  .light .cat-bar { background: rgba(18,21,26,0.07); }
+  .light .cat-bar i { background: rgba(18,21,26,0.34); }
+  .light .btn { background: #111827; color: #FFFFFF; }
+  .light .submit { background: #111827; color: #FFFFFF; }
+  .light .cta {
+    background: rgba(255,255,255,0.86); border: 0.5px solid rgba(255,255,255,0.9);
+    box-shadow: 0 6px 18px rgba(15,23,42,0.07);
+  }
+  .light .sheet { background: #F7F9FC; border-top: 1px solid rgba(255,255,255,0.9); }
+  .light .field { background: rgba(18,21,26,0.055); }
+  .light .sw { background: #111827; }
+  .light .sw b { background: #FFFFFF; }
+  .light .cat-on { background: #111827; color: #FFFFFF; }
+  .light .pos { color: #1FA971; }
+  .light .neg { color: #12151A; }
+  .light .dim-screen { background: rgba(18,21,26,0.16); }
+
+  /* ---------------- 深色 ---------------- */
+  .dark { background: #0B0E13; color: #F3F4F6; }
+  .dark .card { background: #14181F; border: 1px solid #2A313D; box-shadow: inset 0 1px 0 #3A4352; }
+  .dark .hero { background: linear-gradient(180deg, #171C25 0%, #10141B 100%); border: 1px solid #2A313D; box-shadow: inset 0 1px 0 #3A4352; }
+  .dark .divider { background: #232A35; }
+  .dark .txt-2 { color: #A1A8B3; }
+  .dark .txt-3 { color: #6B7280; }
+  .dark .chip { background: #1F2530; }
+  .dark .seg { background: #1F2530; }
+  .dark .seg .on { background: #2F3A49; border: 1px solid rgba(255,255,255,0.18); }
+  .dark .ic { background: #1F2530; }
+  .dark .bar { background: #232A35; }
+  .dark .bar i { background: #4B5563; }
+  .dark .cat-bar { background: #232A35; }
+  .dark .cat-bar i { background: #6B7280; }
+  .dark .btn { background: #333D4F; color: #F5F7FA; }
+  .dark .submit { background: #333D4F; color: #F5F7FA; }
+  .dark .cta { background: rgba(255,255,255,0.10); border: 0.5px solid rgba(255,255,255,0.16); }
+  .dark .sheet { background: #10141A; border-top: 1px solid rgba(255,255,255,0.08); }
+  .dark .field { background: #1F2530; }
+  .dark .sw { background: #C7CEDB; }
+  .dark .sw b { background: #10141A; }
+  .dark .cat-on { background: #46536B; color: #FFFFFF; border: 1px solid rgba(255,255,255,0.26); }
+  .dark .pos { color: #22C58B; }
+  .dark .neg { color: #F3F4F6; }
+  .dark .dim-screen { background: rgba(0,0,0,0.55); }
+
+  /* ---------------- 公共结构 ---------------- */
+  .header {
+    height: 58px; display: flex; align-items: center; padding: 0 18px; flex: none;
+    font-size: 22px; font-weight: 700; letter-spacing: -0.3px;
+  }
+  .header .back { font-size: 19px; margin-right: 10px; opacity: .75; }
+  .header .right { margin-left: auto; font-size: 12.5px; font-weight: 600; opacity: .7; }
+  .content { padding: 2px 16px 0 16px; display: flex; flex-direction: column; gap: 12px; }
+
+  .card { border-radius: 20px; padding: 13px 14px; }
+  .hero { border-radius: 22px; padding: 15px 16px; }
+  .card-title { font-size: 15px; font-weight: 600; letter-spacing: -0.1px; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .card-head .meta { font-size: 11.5px; font-weight: 500; }
+
+  .metrics { display: flex; align-items: flex-start; }
+  .metric { flex: 1; }
+  .metric .k { font-size: 11px; line-height: 15px; }
+  .metric .v { font-size: 15.5px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; letter-spacing: -0.2px; }
+  .metric-mid { width: 1px; height: 26px; margin: 4px 10px 0 10px; }
+
+  .row { height: 44px; display: flex; align-items: center; gap: 10px; }
+  .row .label { font-size: 13px; width: 62px; flex: none; }
+  .row .grow { flex: 1; min-width: 0; }
+  .row .sub { font-size: 11px; line-height: 15px; margin-top: 1px; }
+  .chev { font-size: 15px; opacity: .35; }
+  .divider { height: 1px; margin: 0 0; }
+
+  .seg {
+    display: flex; align-items: center; gap: 2px; padding: 2px;
+    border-radius: 999px; height: 32px; flex: none;
+  }
+  .seg span {
+    flex: 1; height: 28px; display: flex; align-items: center; justify-content: center;
+    font-size: 12.5px; font-weight: 500; border-radius: 999px; border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .seg .on { font-weight: 600; }
+
+  .hero-num { font-size: 34px; font-weight: 700; letter-spacing: -1px; font-variant-numeric: tabular-nums; margin-top: 3px; }
+  .hero-num .cur { font-size: 19px; font-weight: 600; margin-right: 3px; letter-spacing: 0; }
+  .k-label { font-size: 11.5px; }
+  .footnote { font-size: 11px; line-height: 16px; }
+
+  /* 月份切换 */
+  .monthbar { display: flex; align-items: center; justify-content: center; gap: 16px; }
+  .monthbar .ar { font-size: 15px; opacity: .4; }
+  .monthbar .m { font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* 分类进度条 */
+  .cat-row { display: flex; align-items: center; gap: 10px; height: 34px; }
+  .cat-name { font-size: 12.5px; width: 54px; flex: none; white-space: nowrap; }
+  .cat-bar { flex: 1; height: 6px; border-radius: 999px; overflow: hidden; }
+  .cat-bar i { display: block; height: 100%; border-radius: 999px; }
+  .cat-amt { font-size: 12.5px; font-variant-numeric: tabular-nums; width: 58px; text-align: right; flex: none; }
+  .cat-pct { font-size: 11px; width: 30px; text-align: right; flex: none; }
+
+  /* 明细 */
+  .date-label { font-size: 11.5px; padding: 4px 0 2px 2px; }
+  .tx { display: flex; align-items: center; gap: 10px; height: 50px; }
+  .ic {
+    width: 26px; height: 26px; border-radius: 9px; flex: none;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11.5px; font-weight: 600;
+  }
+  .tx .mid { flex: 1; min-width: 0; }
+  .tx .n { font-size: 13.5px; font-weight: 500; }
+  .tx .s { font-size: 11px; margin-top: 1px; }
+  .tx .amt { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .cta-wrap { padding: 10px 16px 16px 16px; margin-top: auto; flex: none; }
+  .cta {
+    height: 48px; border-radius: 999px; display: flex; align-items: center; justify-content: center;
+    font-size: 14px; font-weight: 600; letter-spacing: 1px;
+  }
+
+  /* 面板 */
+  .dim-screen { position: absolute; inset: 0; backdrop-filter: blur(2px); }
+  .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; border-radius: 24px 24px 0 0;
+    padding: 8px 16px 18px 16px;
+  }
+  .grab { width: 36px; height: 4px; border-radius: 999px; margin: 0 auto 10px auto; background: #A6ADB8; opacity: .5; }
+  .sheet-head { display: flex; align-items: center; margin-bottom: 12px; }
+  .sheet-head .t { font-size: 18px; font-weight: 700; }
+  .sheet-head .x { margin-left: auto; font-size: 12px; opacity: .5; }
+  .amount-box { padding: 2px 2px 3px 2px; display: flex; align-items: baseline; }
+  .amount-box .cur { font-size: 20px; font-weight: 600; margin-right: 4px; }
+  .amount-box .big { font-size: 38px; font-weight: 700; letter-spacing: -1.2px; font-variant-numeric: tabular-nums; }
+  .amount-box .caret { width: 2px; height: 30px; background: #12151A; margin-left: 3px; opacity: .8; }
+  .cat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .cat {
+    height: 34px; border-radius: 999px; display: flex; align-items: center; justify-content: center;
+    font-size: 12.5px; font-weight: 500;
+  }
+  .field {
+    height: 44px; border-radius: 12px; display: flex; align-items: center; padding: 0 12px; gap: 10px;
+    font-size: 13px;
+  }
+  .field .val { margin-left: auto; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  .field .hint { margin-left: auto; font-size: 11.5px; }
+  .sw { width: 44px; height: 26px; border-radius: 999px; position: relative; flex: none; }
+  .sw b { position: absolute; top: 3px; left: 21px; width: 20px; height: 20px; border-radius: 50%; display: block; }
+  .submit {
+    height: 48px; border-radius: 999px; display: flex; align-items: center; justify-content: center;
+    font-size: 14px; font-weight: 600; letter-spacing: 1px;
+  }
+
+  .note-line { display: flex; align-items: center; gap: 8px; font-size: 11.5px; margin-top: 2px; }
+  .tag { font-size: 10.5px; padding: 1px 6px; border-radius: 5px; }
+</style>
+</head>
+<body>
+
+  <!-- ========== 1. 资产页入口 ========== -->
+  <div class="col">
+    <div class="col-label">① 资产页 · 新增「本月收支」卡</div>
+    <div class="frame dark">
+      <div class="header">资产</div>
+      <div class="content">
+
+        <div class="hero">
+          <div class="k-label txt-2">家庭净资产</div>
+          <div class="hero-num"><span class="cur">¥</span>1,286,400</div>
+          <div class="note-line txt-2"><span class="pos">本月 +26,760</span><span class="txt-3">·</span><span>现金 ¥82,000</span></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">本月收支</div>
+            <div class="meta txt-3">12月 · 明细 ›</div>
+          </div>
+          <div class="metrics">
+            <div class="metric">
+              <div class="k txt-3">收入</div>
+              <div class="v pos">+38,000</div>
+            </div>
+            <div class="metric-mid divider"></div>
+            <div class="metric">
+              <div class="k txt-3">支出</div>
+              <div class="v neg">−11,240</div>
+            </div>
+            <div class="metric-mid divider"></div>
+            <div class="metric">
+              <div class="k txt-3">结余</div>
+              <div class="v">26,760</div>
+            </div>
+          </div>
+          <div class="divider" style="margin:10px 0 8px 0"></div>
+          <div class="note-line txt-3"><span>支出最多 · 餐饮 ¥3,180（28%）</span></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div class="card-title">分类明细</div><div class="meta txt-3">6 类</div></div>
+          <div class="row" style="height:32px"><div class="grow" style="font-size:13px">现金</div><div class="txt-2" style="font-size:13px;font-variant-numeric:tabular-nums">82,000</div></div>
+          <div class="row" style="height:32px"><div class="grow" style="font-size:13px">投资</div><div class="txt-2" style="font-size:13px;font-variant-numeric:tabular-nums">1,120,400</div></div>
+          <div class="row" style="height:32px"><div class="grow" style="font-size:13px">固收</div><div class="txt-2" style="font-size:13px;font-variant-numeric:tabular-nums">60,000</div></div>
+          <div class="row" style="height:32px"><div class="grow" style="font-size:13px">贵金属</div><div class="txt-2" style="font-size:13px;font-variant-numeric:tabular-nums">38,000</div></div>
+          <div class="row" style="height:32px"><div class="grow" style="font-size:13px">其他资产</div><div class="txt-2" style="font-size:13px;font-variant-numeric:tabular-nums">16,000</div></div>
+          <div class="row" style="height:32px"><div class="grow" style="font-size:13px">负债</div><div class="txt-2" style="font-size:13px;font-variant-numeric:tabular-nums">−30,000</div></div>
+        </div>
+
+        <div class="footnote txt-3" style="padding:0 4px">
+          「本月收支」的数字来自收支流水，不再手填；现金由记账自动加减，也可在设置里关掉联动。
+        </div>
+
+      </div>
+      <div style="height:12px"></div>
+    </div>
+    <div class="col-note">插在「家庭净资产」下方、「分类明细」上方；点整张卡进收支明细。</div>
+  </div>
+
+  <!-- ========== 2. 收支明细页 ========== -->
+  <div class="col">
+    <div class="col-label">② 收支明细页（新页面）</div>
+    <div class="frame dark">
+      <div class="header"><span class="back">‹</span>收支<span class="right">月报 ›</span></div>
+      <div class="content">
+
+        <div class="monthbar">
+          <span class="ar">‹</span><span class="m">2026年12月</span><span class="ar">›</span>
+        </div>
+
+        <div class="hero">
+          <div class="k-label txt-2">本月结余</div>
+          <div class="hero-num"><span class="cur">¥</span>26,760</div>
+          <div class="note-line txt-2"><span>收入 ¥38,000</span><span class="txt-3">·</span><span>支出 ¥11,240</span><span class="txt-3">·</span><span class="pos">较上月 +8.4%</span></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div class="card-title">支出构成</div><div class="meta txt-3">8 类 · 全部 ›</div></div>
+          <div class="cat-row">
+            <div class="cat-name">餐饮</div>
+            <div class="cat-bar"><i style="width:88%"></i></div>
+            <div class="cat-pct txt-3">28%</div>
+            <div class="cat-amt">3,180</div>
+          </div>
+          <div class="cat-row">
+            <div class="cat-name">居住</div>
+            <div class="cat-bar"><i style="width:78%"></i></div>
+            <div class="cat-pct txt-3">25%</div>
+            <div class="cat-amt">2,800</div>
+          </div>
+          <div class="cat-row">
+            <div class="cat-name">交通</div>
+            <div class="cat-bar"><i style="width:35%"></i></div>
+            <div class="cat-pct txt-3">11%</div>
+            <div class="cat-amt">1,240</div>
+          </div>
+          <div class="cat-row">
+            <div class="cat-name">购物</div>
+            <div class="cat-bar"><i style="width:28%"></i></div>
+            <div class="cat-pct txt-3">9%</div>
+            <div class="cat-amt">980</div>
+          </div>
+        </div>
+
+        <div class="date-label txt-3">12-27</div>
+        <div class="card" style="padding:2px 14px">
+          <div class="tx">
+            <div class="ic">餐</div>
+            <div class="mid"><div class="n">午饭</div><div class="s txt-3">招行储蓄卡</div></div>
+            <div class="amt neg">−38.00</div>
+          </div>
+          <div class="divider" style="margin-left:36px"></div>
+          <div class="tx">
+            <div class="ic">交</div>
+            <div class="mid"><div class="n">地铁</div><div class="s txt-3">招行储蓄卡</div></div>
+            <div class="amt neg">−7.00</div>
+          </div>
+          <div class="divider" style="margin-left:36px"></div>
+          <div class="tx">
+            <div class="ic">工</div>
+            <div class="mid"><div class="n">工资</div><div class="s txt-3">收入 · 招行储蓄卡</div></div>
+            <div class="amt pos">+30,000.00</div>
+          </div>
+        </div>
+
+        <div class="date-label txt-3">12-26</div>
+        <div class="card" style="padding:2px 14px">
+          <div class="tx">
+            <div class="ic">购</div>
+            <div class="mid"><div class="n">超市</div><div class="s txt-3">招行储蓄卡</div></div>
+            <div class="amt neg">−286.40</div>
+          </div>
+        </div>
+
+      </div>
+      <div class="cta-wrap"><div class="cta">＋ 记一笔</div></div>
+    </div>
+    <div class="col-note">月份可左右翻；点某笔进编辑，长按删除（Snackbar 可撤销，与投资流水同一套）。</div>
+  </div>
+
+  <!-- ========== 3. 记一笔面板 ========== -->
+  <div class="col">
+    <div class="col-label">③ 记一笔面板（收支版）</div>
+    <div class="frame dark">
+      <div class="header"><span class="back">‹</span>收支</div>
+      <div class="content">
+        <div class="monthbar"><span class="ar">‹</span><span class="m">2026年12月</span><span class="ar">›</span></div>
+        <div class="hero">
+          <div class="k-label txt-2">本月结余</div>
+          <div class="hero-num"><span class="cur">¥</span>26,760</div>
+        </div>
+      </div>
+      <div class="dim-screen"></div>
+      <div class="sheet">
+        <div class="grab"></div>
+        <div class="sheet-head"><div class="t">记一笔</div><div class="x">✕</div></div>
+
+        <div class="seg" style="width:100%;margin-bottom:2px">
+          <span class="on">支出</span><span>收入</span>
+        </div>
+
+        <div class="amount-box">
+          <span class="cur">¥</span><span class="big">128.00</span><span class="caret"></span>
+        </div>
+        <div class="note-line txt-3" style="margin:0 0 8px 2px">
+          <span>计入现金 · 招行储蓄卡</span><span>¥12,345</span><span>→</span><span>¥12,217</span>
+        </div>
+
+        <div class="cat-grid" style="margin-bottom:9px">
+          <div class="cat cat-on">餐饮</div>
+          <div class="cat chip">交通</div>
+          <div class="cat chip">购物</div>
+          <div class="cat chip">居住</div>
+          <div class="cat chip">医疗</div>
+          <div class="cat chip">教育</div>
+          <div class="cat chip">娱乐</div>
+          <div class="cat chip">其他</div>
+        </div>
+
+        <div class="field" style="height:38px;margin-bottom:6px"><span class="txt-2">日期</span><span class="val">2026-12-27</span><span class="hint txt-3">点选</span></div>
+        <div class="field" style="height:38px;margin-bottom:6px"><span class="txt-2">备注</span><span class="hint txt-3">可选，最多 50 字</span></div>
+
+        <div class="field" style="height:48px;margin-bottom:9px">
+          <div class="grow">
+            <div style="font-size:13px">计入家庭现金</div>
+            <div class="sub txt-3">记完后从「招行储蓄卡」扣减</div>
+          </div>
+          <div class="sw"><b></b></div>
+        </div>
+
+        <div class="submit">记 一 笔</div>
+      </div>
+    </div>
+    <div class="col-note">金额是主角（38sp）；分类默认选中「上次用过的」；开关关掉＝只记账不动资产。</div>
+  </div>
+
+  <!-- ========== 4. 月报 ========== -->
+  <div class="col">
+    <div class="col-label">④ 月报（月度小结）</div>
+    <div class="frame dark">
+      <div class="header"><span class="back">‹</span>月报<span class="right">导出 CSV</span></div>
+      <div class="content">
+        <div class="monthbar" style="margin-bottom:2px"><span class="ar">‹</span><span class="m">2026年12月</span><span class="ar">›</span></div>
+
+        <div class="card" style="padding:14px">
+          <div class="metrics">
+            <div class="metric">
+              <div class="k txt-3">收入</div>
+              <div class="v pos" style="font-size:17px">38,000</div>
+            </div>
+            <div class="metric-mid divider"></div>
+            <div class="metric">
+              <div class="k txt-3">支出</div>
+              <div class="v neg" style="font-size:17px">11,240</div>
+            </div>
+            <div class="metric-mid divider"></div>
+            <div class="metric">
+              <div class="k txt-3">结余</div>
+              <div class="v" style="font-size:17px">26,760</div>
+            </div>
+          </div>
+          <div class="divider" style="margin:10px 0 8px 0"></div>
+          <div class="note-line txt-3"><span>较上月：支出 +1,240（+12.4%）· 收入持平</span></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div class="card-title">支出构成</div><div class="meta txt-3">8 类</div></div>
+          <div class="cat-row">
+            <div class="cat-name">餐饮</div><div class="cat-bar"><i style="width:88%"></i></div>
+            <div class="cat-pct txt-3">28%</div><div class="cat-amt">3,180</div>
+          </div>
+          <div class="cat-row">
+            <div class="cat-name">居住</div><div class="cat-bar"><i style="width:78%"></i></div>
+            <div class="cat-pct txt-3">25%</div><div class="cat-amt">2,800</div>
+          </div>
+          <div class="cat-row">
+            <div class="cat-name">交通</div><div class="cat-bar"><i style="width:35%"></i></div>
+            <div class="cat-pct txt-3">11%</div><div class="cat-amt">1,240</div>
+          </div>
+          <div class="cat-row">
+            <div class="cat-name">购物</div><div class="cat-bar"><i style="width:28%"></i></div>
+            <div class="cat-pct txt-3">9%</div><div class="cat-amt">980</div>
+          </div>
+          <div class="cat-row">
+            <div class="cat-name">医疗</div><div class="cat-bar"><i style="width:22%"></i></div>
+            <div class="cat-pct txt-3">7%</div><div class="cat-amt">760</div>
+          </div>
+          <div class="cat-row">
+            <div class="cat-name">其他</div><div class="cat-bar"><i style="width:60%"></i></div>
+            <div class="cat-pct txt-3">20%</div><div class="cat-amt">2,280</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div class="card-title">收入构成</div><div class="meta txt-3">3 类</div></div>
+          <div class="cat-row">
+            <div class="cat-name">工资</div><div class="cat-bar"><i style="width:96%"></i></div>
+            <div class="cat-pct txt-3">79%</div><div class="cat-amt">30,000</div>
+          </div>
+          <div class="cat-row">
+            <div class="cat-name">投资收益</div><div class="cat-bar"><i style="width:25%"></i></div>
+            <div class="cat-pct txt-3">13%</div><div class="cat-amt">5,000</div>
+          </div>
+          <div class="cat-row">
+            <div class="cat-name">其他</div><div class="cat-bar"><i style="width:14%"></i></div>
+            <div class="cat-pct txt-3">8%</div><div class="cat-amt">3,000</div>
+          </div>
+        </div>
+
+        <div class="footnote txt-3">只统计日常收支；买卖、分红、手续费仍记在「流水」里，不计入本期收支。</div>
+      </div>
+    </div>
+    <div class="col-note">月报是收支页右上「月报 ›」的详情：分类排行 + 与上月对比 + CSV 导出。</div>
+  </div>
+
+</body>
+</html>

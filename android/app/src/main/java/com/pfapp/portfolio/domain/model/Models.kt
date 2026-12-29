@@ -149,8 +149,12 @@ data class PortfolioSummary(
     val generatedAt: Instant?,
     val prevValueDisplay: BigDecimal = BigDecimal.ZERO,
     val realizedPnl: BigDecimal = BigDecimal.ZERO,
+    /** 组合现金（展示币种）：只加进主数字「总资产净值」，不参与任何收益率公式 */
+    val cashBalance: BigDecimal = BigDecimal.ZERO,
 ) {
     val marketOpen: Boolean get() = marketStatus.any { it.isOpen }
+    /** 首页主数字：总资产净值 = 持仓市值 + 组合现金 */
+    val netAssetValue: BigDecimal get() = totalValue.add(cashBalance)
 }
 
 data class SnapshotPoint(
@@ -223,6 +227,12 @@ data class AppSettings(
     val appLockGraceSeconds: Int = 30,
     /** 极简记账模式：首页不展示持仓动态 / AI 入口，持仓详情不展示资讯洞察，底栏去掉 AI */
     val minimalMode: Boolean = false,
+    /** 收支默认联动家庭现金（面板里仍可单笔临时关掉） */
+    val cashbookLinkCash: Boolean = true,
+    /** 上次记账用过的现金条目 id：下次打开「记一笔」默认选中它（条目已删则回落到第一条） */
+    val cashbookLastCashId: String? = null,
+    /** 诊断性能日志采集开关（默认关） */
+    val perfLogEnabled: Boolean = false,
 ) {
     val configured: Boolean get() = baseUrl.isNotBlank() && hasToken
 }
@@ -313,6 +323,9 @@ data class FamilyAssetItem(
     val metalForm: MetalForm? = null,
     val grams: BigDecimal? = null,
     val unitPrice: BigDecimal? = null,
+    // 现金 · 亲情卡
+    val isKinship: Boolean = false,
+    val cardNo: String? = null,
 ) {
     /** 固收条目的到期描述：「2027-12-24 · 还剩 1 年」 */
     val maturityLabel: String?
@@ -344,6 +357,10 @@ data class FamilyAssetDraft(
     val metalForm: MetalForm? = null,
     val grams: BigDecimal? = null,
     val unitPrice: BigDecimal? = null,
+    /** 现金条目：是否亲情卡（父母刷卡，钱从这张卡扣） */
+    val isKinship: Boolean = false,
+    /** 现金条目：亲情卡绑定卡号（选填） */
+    val cardNo: String? = null,
 )
 
 data class FamilyAssetCategorySummary(
@@ -409,6 +426,10 @@ data class MonthlyChange(
     val deltaPct: BigDecimal?,
     val changeBy: Map<String, BigDecimal?>?,
     val source: String,
+    /** 投入变化（CNY）：非投资资产变化 − 负债变化 + 投资买卖净投入；null = 该期无法拆分（首期/缺分类快照） */
+    val inputDelta: BigDecimal? = null,
+    /** 市场波动（CNY）：总变化 − 投入变化（≈ 投资行情涨跌 + 汇率）；null = 无法拆分 */
+    val marketDelta: BigDecimal? = null,
 )
 
 data class FamilyAssetSummary(
@@ -560,6 +581,8 @@ data class PerformancePoint(
     val value: BigDecimal,
     /** 相对期初的区间收益率 % */
     val returnPct: BigDecimal,
+    /** 相对期初本金的累计收益金额（展示币种）= 市值 − 累计投入本金，与 [returnPct] 同口径（首页曲线气泡用） */
+    val profit: BigDecimal = BigDecimal.ZERO,
 )
 
 data class PerformanceCurve(
@@ -573,79 +596,4 @@ data class PerformanceCurve(
     val endDate: String,
     /** 按当前持仓回溯估算，不反映历史调仓 */
     val estimated: Boolean = true,
-)
-
-// ---------- AI 诊断 ----------
-
-data class AiRisk(
-    val level: String,
-    val title: String,
-    val detail: String,
-)
-
-data class AiSuggestion(
-    val title: String,
-    val detail: String,
-    val stage: String? = null, // now=立即可做 / step=逐步调整 / later=长期机制
-)
-
-data class AiDimension(
-    val id: String,
-    val name: String,
-    val score: Double,
-    val weight: Double,
-    val weighted: Double,
-    val status: String,
-    val problems: String,
-    val basis: String,
-    val infoGap: String,
-)
-
-data class AiRiskItem(
-    val priority: String, // immediate / month / quarter
-    val risk: String,
-    val impact: String,
-    val trigger: String,
-)
-
-data class AiReport(
-    val id: String,
-    val headline: String,
-    val summary: String,
-    val risks: List<AiRisk>,
-    val suggestions: List<AiSuggestion>,
-    val watch: List<String>,
-    val disclaimer: String,
-    val healthScore: Int?,
-    val model: String,
-    val createdAt: Instant?,
-    val overview: String = "",
-    val totalScore: Double? = null,
-    val grade: String? = null,
-    val dimensions: List<AiDimension> = emptyList(),
-    val riskList: List<AiRiskItem> = emptyList(),
-    val infoGaps: List<String> = emptyList(),
-)
-
-data class AiQuota(
-    val limit: Int,
-    val used: Int,
-    val remaining: Int,
-) {
-    /** limit<=0 表示服务端未限制次数 */
-    val unlimited: Boolean get() = limit <= 0
-
-    val canGenerate: Boolean get() = unlimited || remaining > 0
-}
-
-data class AiDiagnosisState(
-    val enabled: Boolean,
-    val scope: String,
-    val portfolioName: String,
-    val canGenerate: Boolean,
-    val reason: String?,
-    val isCached: Boolean,
-    val isStale: Boolean,
-    val report: AiReport?,
-    val quota: AiQuota,
 )

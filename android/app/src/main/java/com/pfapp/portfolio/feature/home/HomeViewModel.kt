@@ -5,15 +5,16 @@ import androidx.lifecycle.viewModelScope
 import com.pfapp.portfolio.core.event.DataChangeBus
 import com.pfapp.portfolio.core.network.AppError
 import com.pfapp.portfolio.core.network.userMessage
+import com.pfapp.portfolio.core.perf.PerfLogger
 import com.pfapp.portfolio.core.settings.SettingsRepository
 import com.pfapp.portfolio.data.local.portfolio.LocalCalc
 import com.pfapp.portfolio.domain.model.Allocation
 import com.pfapp.portfolio.domain.model.AppSettings
-import com.pfapp.portfolio.domain.model.FeedItem
 import com.pfapp.portfolio.domain.model.Fx
 import com.pfapp.portfolio.domain.model.Health
 import com.pfapp.portfolio.domain.model.HoldingBasic
 import com.pfapp.portfolio.domain.model.Overview
+import com.pfapp.portfolio.domain.model.PerformanceCurve
 import com.pfapp.portfolio.domain.model.PortfolioBrief
 import com.pfapp.portfolio.domain.model.PortfolioSummary
 import com.pfapp.portfolio.domain.model.TodayPnl
@@ -49,22 +50,26 @@ data class HomeUiState(
     val marketOpen: Boolean = false,
     val errorMessage: String? = null,
     val syncInterrupted: Boolean = false,
-    // 「持仓动态」流：与行情轮询解耦，只在进入页面 / 下拉刷新 / 重试时请求（5 分钟节流）
-    val feedItems: List<FeedItem> = emptyList(),
-    val feedLoading: Boolean = false,
-    val feedError: String? = null,
-    val feedLoadedAt: Long = 0L,
     // 已实现盈亏乐观更新覆盖值（展示币种）；保存成功后用服务端最新数据替换并清空
     val realizedPnlOverride: BigDecimal? = null,
     /** 选中「全部组合」聚合视角（只在本次进程内有效，不落盘，避免删组合后残留指向虚拟 id） */
     val allSelected: Boolean = false,
-    /** 极简记账模式：隐藏持仓动态 / AI 入口，只留账本 */
+    /** 极简记账模式：隐藏 AI 入口，只留账本 */
     val minimalMode: Boolean = false,
+    /** 首页收益走势卡：区间 week / month / quarter / year / all */
+    val curveRange: String = "month",
+    /** 首页收益走势卡的曲线（本机快照口径，已剔除加减仓） */
+    val curve: PerformanceCurve? = null,
+    val curveLoading: Boolean = false,
 ) {
     val hasContent: Boolean get() = overview != null || summary != null
     val holdings: List<HoldingBasic> get() = overview?.holdings ?: summary?.holdings ?: emptyList()
     val todayPnl: List<TodayPnl> get() = overview?.todayPnl ?: summary?.todayPnl ?: emptyList()
     val totalValue: BigDecimal get() = overview?.totalValue ?: summary?.totalValue ?: BigDecimal.ZERO
+    /** 组合现金（展示币种，仅单组合 / 全部组合的本地汇总带这个数） */
+    val cashBalance: BigDecimal get() = summary?.cashBalance ?: BigDecimal.ZERO
+    /** 主数字：总资产净值 = 持仓市值 + 组合现金（收益公式仍按持仓口径） */
+    val netAssetValue: BigDecimal get() = summary?.netAssetValue ?: totalValue
     val totalPnl: BigDecimal get() = overview?.totalPnl ?: summary?.totalPnl ?: BigDecimal.ZERO
     val totalPnlPct: BigDecimal get() = overview?.totalPnlPct ?: summary?.totalPnlPct ?: BigDecimal.ZERO
     val realizedPnl: BigDecimal get() = realizedPnlOverride ?: overview?.realizedPnl ?: summary?.realizedPnl ?: BigDecimal.ZERO
@@ -83,9 +88,6 @@ data class HomeUiState(
         allSelected && portfolios.isNotEmpty() -> LocalCalc.ALL_PORTFOLIO_ID
         else -> selectedPortfolioId ?: portfolios.firstOrNull()?.id
     }
-
-    /** 动态流的作用域：全部组合传 null（服务端按「全部」聚合），否则按组合 id */
-    val feedScopeId: String? get() = if (allSelected) null else effectivePortfolioId
 }
 
 @HiltViewModel
@@ -93,6 +95,7 @@ class HomeViewModel @Inject constructor(
     private val portfolioRepository: PortfolioRepository,
     private val settingsRepository: SettingsRepository,
     private val dataChangeBus: DataChangeBus,
+    private val perfLogger: PerfLogger,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -102,22 +105,31 @@ class HomeViewModel @Inject constructor(
     val messages: Flow<String> = _messages.receiveAsFlow()
 
     private var loadJob: Job? = null
-    private var feedJob: Job? = null
+    private var curveJob: Job? = null
     private var lastSettings = AppSettings()
     private var pollFailures = 0
 
     init {
+        perfLogger.log("HomeVM init")
         // v1.36.13 首页秒开：先用本机缓存把内容铺上（不发任何网络请求），网络回来后再静默替换
-        viewModelScope.launch { primeFromLocalCache() }
+        viewModelScope.launch { perfLogger.traceSuspend("Home.primeCache") { primeFromLocalCache() } }
         viewModelScope.launch {
             settingsRepository.settings.collect { s -> onSettings(s) }
         }
         viewModelScope.launch {
             dataChangeBus.events.collect {
-                // 持仓/组合被增删改：把动态流标记为过期，主数据拉完后自动重拉一次
-                feedJob?.cancel()
-                _uiState.update { it.copy(feedLoadedAt = 0L, feedLoading = false) }
+                // 持仓/组合被增删改：静默重拉一次主数据
                 load(showLoading = false, silent = true)
+            }
+        }
+        viewModelScope.launch {
+            // 行情刷新（资产页下拉等）：组合市值按新价重算，和资产页的总资产保持同步
+            dataChangeBus.quoteUpdates.collect {
+                val st = _uiState.value
+                // 自己发起的刷新 / 拉取正在跑时由那条链路收尾，避免中途取消重来（summary 内部刷价也会广播）
+                if (st.initialized && !st.refreshing && !st.loading && loadJob?.isActive != true) {
+                    load(showLoading = false, silent = true)
+                }
             }
         }
         viewModelScope.launch {
@@ -137,8 +149,7 @@ class HomeViewModel @Inject constructor(
         val cachedChips = runCatching { portfolioRepository.portfolios(s.currency) }.getOrNull()
         val pid = s.selectedPortfolioId ?: cachedChips?.firstOrNull()?.id ?: return
         val cachedSummary = runCatching { portfolioRepository.cachedSummary(pid, s.currency) }.getOrNull()
-        val cachedFeed = runCatching { portfolioRepository.cachedFeed(pid, FEED_LIMIT) }.getOrNull()
-        if (cachedSummary == null && cachedFeed == null) return
+        if (cachedSummary == null) return
         _uiState.update { st ->
             // 已经有内容（例如走到这里时网络已先回来）就别覆盖
             if (st.hasContent) st else st.copy(
@@ -153,8 +164,6 @@ class HomeViewModel @Inject constructor(
                 fromCache = false,
                 cacheSavedAt = 0L,
                 marketOpen = cachedSummary?.marketOpen ?: false,
-                feedItems = cachedFeed?.data?.items ?: st.feedItems,
-                feedLoadedAt = cachedFeed?.savedAt ?: st.feedLoadedAt,
             )
         }
     }
@@ -168,11 +177,9 @@ class HomeViewModel @Inject constructor(
             prev.currency != s.currency ||
             prev.hasToken != s.hasToken ||
             prev.selectedPortfolioId != s.selectedPortfolioId
-        val minimalTurnedOn = !prev.minimalMode && s.minimalMode
         _uiState.update {
             it.copy(
                 // 本地化之后首页只读本机库：没配服务器也照样出数字，所以这里恒为 false
-                // （服务端只在「持仓动态」这种非核心模块里用到，那里单独判断）
                 unconfigured = false,
                 displayCurrency = s.currency,
                 selectedPortfolioId = s.selectedPortfolioId,
@@ -180,15 +187,9 @@ class HomeViewModel @Inject constructor(
                 realizedPnlOverride = if (prev.selectedPortfolioId != s.selectedPortfolioId) null else it.realizedPnlOverride,
             )
         }
-        if (minimalTurnedOn) {
-            // 极简模式：连动态流一起停掉，不再为非核心模块打网络
-            feedJob?.cancel()
-            _uiState.update { it.copy(feedItems = emptyList(), feedLoading = false, feedError = null, feedLoadedAt = 0L) }
-        }
         if (relevantChanged) {
-            // 切换组合 / 切换展示币种：旧动态流不再适用，清空后随主数据拉取自动重拉
-            feedJob?.cancel()
-            _uiState.update { it.copy(feedItems = emptyList(), feedLoading = false, feedError = null, feedLoadedAt = 0L) }
+            // 切换组合 / 切换展示币种：旧曲线口径已不对，先清掉再按新口径重拉主数据（成功后 loadCurve）
+            _uiState.update { it.copy(curve = null) }
             load(showLoading = true, silent = false)
         }
     }
@@ -232,7 +233,9 @@ class HomeViewModel @Inject constructor(
                     }
                     return@launch
                 }
-                val res = portfolioRepository.summary(targetId, currency)
+                val res = perfLogger.traceSuspend("Home.summary") {
+                    portfolioRepository.summary(targetId, currency)
+                }
                 pollFailures = 0
                 _uiState.update {
                     it.copy(
@@ -242,8 +245,8 @@ class HomeViewModel @Inject constructor(
                         fromCache = res.fromCache, cacheSavedAt = res.savedAt, marketOpen = res.data.marketOpen,
                     )
                 }
-                // 首次拿到主数据（或动态流被标记过期）后补拉一次动态流；轮询不会触发（feedLoadedAt 非 0）
-                if (_uiState.value.feedLoadedAt == 0L) loadFeed(force = false)
+                // 首页「收益走势」卡：组合/币种/区间 任一变化都跟着刷新（本机快照 + 流水现金流口径）
+                loadCurve()
             } catch (e: AppError) {
                 if (silent) {
                     pollFailures++
@@ -262,83 +265,6 @@ class HomeViewModel @Inject constructor(
         val s = _uiState.value
         if (s.initialized && !s.loading && !s.refreshing) {
             load(showLoading = false, silent = true)
-            // 5 分钟节流：回首页时若动态流还很新就不再请求
-            loadFeed(force = false)
-        }
-    }
-
-    /**
-     * 拉取「持仓动态」流（新闻 / 评级 / 分红 / 风险）。
-     * 与 30s 行情轮询完全解耦；force=false 时同一份组合 + 币种 5 分钟内不重复请求。
-     */
-    fun loadFeed(force: Boolean) {
-        val s = _uiState.value
-        if (!s.initialized) return
-        // 极简记账模式：首页不展示动态，也完全不请求（省流量、省电、少一堆与记账无关的接口）
-        if (s.minimalMode) {
-            if (s.feedItems.isNotEmpty() || s.feedLoading || s.feedError != null) {
-                _uiState.update { it.copy(feedItems = emptyList(), feedLoading = false, feedError = null) }
-            }
-            return
-        }
-        // 持仓动态是**唯一**还需要服务端的模块（无状态接口去抓新闻 / 社区 / 评级）：
-        // 没配服务器时静默跳过，本机缓存照旧展示，不弹错误、不摆重试区。
-        if (!lastSettings.configured) {
-            _uiState.update { it.copy(feedLoading = false, feedError = null) }
-            return
-        }
-        // 「全部组合」用 null 作用域（服务端按全部持仓聚合）；单组合用自己的 id
-        val pid = s.feedScopeId ?: return
-        if (s.summary == null && !force) return
-        if (force) {
-            feedJob?.cancel()
-        } else {
-            if (s.feedLoading) return
-            if (s.feedLoadedAt > 0L && System.currentTimeMillis() - s.feedLoadedAt < FEED_TTL_MS) return
-        }
-        feedJob = viewModelScope.launch {
-            // 1) 本地缓存先顶上：进页面秒出上次的新闻/社区，不用干等网络（离网也能看）
-            if (_uiState.value.feedItems.isEmpty()) {
-                val cached = runCatching { portfolioRepository.cachedFeed(pid, FEED_LIMIT) }.getOrNull()
-                if (cached != null) {
-                    _uiState.update {
-                        if (it.feedItems.isEmpty()) it.copy(feedItems = cached.data.items, feedError = null) else it
-                    }
-                    // 缓存还新鲜（TTL 内）就不用再打网络
-                    if (!force && System.currentTimeMillis() - cached.savedAt < FEED_TTL_MS) {
-                        _uiState.update { it.copy(feedLoadedAt = cached.savedAt, feedLoading = false) }
-                        return@launch
-                    }
-                }
-            }
-            // 2) 后台刷新：只有当前还没有内容时才显示整块 loading，避免有缓存时页面跳动
-            _uiState.update { it.copy(feedLoading = it.feedItems.isEmpty(), feedError = null) }
-            try {
-                // 一次要 150 条：保证「社区」筛选能直接展示 50+ 条社区帖。
-                // 服务端单页上限 100，仓库层会自动按页拉齐，这里按业务需要写就行
-                val feed = portfolioRepository.feed(pid, s.displayCurrency, limit = FEED_LIMIT)
-                _uiState.update {
-                    it.copy(
-                        feedItems = feed.items,
-                        feedLoading = false,
-                        feedError = null,
-                        feedLoadedAt = System.currentTimeMillis(),
-                    )
-                }
-            } catch (e: AppError) {
-                if (e is AppError.Unauthorized) {
-                    _uiState.update { it.copy(feedLoading = false) }
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            feedLoading = false,
-                            // 已经有（缓存）内容时不要拿错误条把它顶掉
-                            feedError = if (it.feedItems.isEmpty()) e.userMessage() else null,
-                            feedLoadedAt = System.currentTimeMillis(),
-                        )
-                    }
-                }
-            }
         }
     }
 
@@ -347,13 +273,51 @@ class HomeViewModel @Inject constructor(
         val all = id == LocalCalc.ALL_PORTFOLIO_ID
         if (all && s.allSelected) return
         if (!all && !s.allSelected && id == s.selectedPortfolioId) return
-        _uiState.update { it.copy(realizedPnlOverride = null, allSelected = all) }
+        _uiState.update { it.copy(realizedPnlOverride = null, allSelected = all, curve = null) }
         // 「全部组合」是虚拟聚合视角，不写进设置（删组合后不会残留指向不存在的 id）
         if (!all) viewModelScope.launch { settingsRepository.setSelectedPortfolioId(id) }
         // 立即按新视角重拉（保留秒开的内容，不整页转圈）
-        feedJob?.cancel()
-        _uiState.update { it.copy(feedItems = emptyList(), feedLoading = false, feedError = null, feedLoadedAt = 0L) }
         load(showLoading = false, silent = true)
+    }
+
+    /**
+     * 首页「收益走势」卡：按当前组合视角（全部组合走聚合曲线）/ 展示币种 / 区间 读本机曲线。
+     * 失败静默（卡片保留空/旧曲线），不弹错——首页其他内容仍然可用。
+     */
+    private fun loadCurve() {
+        val st = _uiState.value
+        val targetId = st.effectivePortfolioId
+        if (targetId == null) {
+            _uiState.update { it.copy(curve = null, curveLoading = false) }
+            return
+        }
+        val pid = targetId.takeIf { it != LocalCalc.ALL_PORTFOLIO_ID }
+        val range = st.curveRange
+        val currency = st.displayCurrency
+        curveJob?.cancel()
+        curveJob = viewModelScope.launch {
+            if (_uiState.value.curve == null) _uiState.update { it.copy(curveLoading = true) }
+            try {
+                val curve = perfLogger.traceSuspend("Home.curve") {
+                    portfolioRepository.performanceCurve(pid, range, currency)
+                }
+                _uiState.update { cur ->
+                    // 防止切区间/切币种后旧响应把新状态覆盖
+                    if (cur.curveRange == range && cur.displayCurrency == currency) {
+                        cur.copy(curve = curve, curveLoading = false)
+                    } else cur
+                }
+            } catch (e: AppError) {
+                _uiState.update { it.copy(curveLoading = false) }
+            }
+        }
+    }
+
+    /** 首页收益走势卡切换区间（周 / 月 / 季 / 年 / 全部） */
+    fun selectCurveRange(range: String) {
+        if (_uiState.value.curveRange == range) return
+        _uiState.update { it.copy(curveRange = range) }
+        loadCurve()
     }
 
     /**
@@ -455,14 +419,13 @@ class HomeViewModel @Inject constructor(
                         errorMessage = null, syncInterrupted = false, initialized = true,
                     )
                 }
+                loadCurve()
                 _messages.trySend("已刷新")
             } catch (e: AppError) {
                 _messages.trySend(e.userMessage())
             } finally {
                 _uiState.update { it.copy(refreshing = false) }
             }
-            // 下拉刷新后同步刷新动态流（失败不打扰，保留旧内容）
-            loadFeed(force = true)
         }
     }
 
@@ -473,11 +436,4 @@ class HomeViewModel @Inject constructor(
         load(showLoading = false, silent = true)
     }
 
-    companion object {
-        /** 动态流一次要多少条：保证「社区」筛选能直接展示 50+ 条社区帖 */
-        private const val FEED_LIMIT = 150
-
-        /** 动态流新鲜期：10 分钟。命中本地缓存时直接展示、不打网络 */
-        private const val FEED_TTL_MS = 10 * 60 * 1000L
-    }
 }

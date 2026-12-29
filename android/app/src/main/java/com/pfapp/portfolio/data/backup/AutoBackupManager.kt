@@ -56,20 +56,30 @@ class AutoBackupManager @Inject constructor(
         configStore.update { it.copy(safTreeUri = null, safFolderLabel = null) }
     }
 
-    /** 执行一次自动备份（SAF 目录和/或 WebDAV）。 */
+    /** 「立即备份」按钮 / 每日 DailyGuardWorker 入口：受「每日自动备份」开关控制（force=true 跳过）。 */
     suspend fun runAutoBackup(force: Boolean = false): AutoBackupRunResult = withContext(io) {
         val config = configStore.current()
         if (!force && !config.enabled) {
             return@withContext AutoBackupRunResult(ok = false, summary = "自动备份未开启")
         }
+        runBackupOnce()
+    }
+
+    /** 「改动即备份」入口（AutoBackupScheduler 调用）：常开，只看是否配了备份目标，与每日开关无关。 */
+    suspend fun runAutoBackupForChange(): AutoBackupRunResult = withContext(io) {
+        runBackupOnce()
+    }
+
+    private suspend fun runBackupOnce(): AutoBackupRunResult {
+        val config = configStore.current()
         if (!config.hasAnyTarget) {
             val msg = "未设置备份目录或 WebDAV"
             configStore.recordResult(ok = false, status = msg)
-            return@withContext AutoBackupRunResult(ok = false, summary = msg, hadError = true)
+            return AutoBackupRunResult(ok = false, summary = msg, hadError = true)
         }
         val counts = backupRepository.localCounts()
         if (counts.isEmpty) {
-            return@withContext AutoBackupRunResult(ok = true, summary = "本机暂无数据，跳过自动备份")
+            return AutoBackupRunResult(ok = true, summary = "本机暂无数据，跳过自动备份")
         }
 
         val password = config.encryptionPassword.ifBlank { null }
@@ -80,7 +90,7 @@ class AutoBackupManager @Inject constructor(
         } catch (e: Exception) {
             val msg = "生成备份失败：${e.message ?: "未知错误"}"
             configStore.recordResult(ok = false, status = msg)
-            return@withContext AutoBackupRunResult(ok = false, summary = msg, hadError = true)
+            return AutoBackupRunResult(ok = false, summary = msg, hadError = true)
         }
 
         val parts = ArrayList<String>()
@@ -118,7 +128,7 @@ class AutoBackupManager @Inject constructor(
         if (anyOk) {
             runCatching { settingsRepository.markBackedUp(now) }
         }
-        AutoBackupRunResult(
+        return AutoBackupRunResult(
             ok = anyOk,
             summary = status,
             safSaved = safOk,
@@ -194,6 +204,7 @@ class AutoBackupManager @Inject constructor(
     }
 
     companion object {
-        const val MAX_KEEP_AUTO_BACKUPS = 10
+        /** 改动即备份开启后，一天内可能产生多份，保留数放宽到 30（手动备份仍绝不动） */
+        const val MAX_KEEP_AUTO_BACKUPS = 30
     }
 }

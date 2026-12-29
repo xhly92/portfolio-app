@@ -1,6 +1,5 @@
 package com.pfapp.portfolio
 
-import com.pfapp.portfolio.data.api.AiDiagnosisStateOutDto
 import com.pfapp.portfolio.data.api.OverviewOutDto
 import com.pfapp.portfolio.data.api.PerformanceCurveOutDto
 import com.pfapp.portfolio.data.mapper.toDomain
@@ -152,37 +151,5 @@ class DtoMapperTest {
         assertEquals("2026-12-15", dto.startDate)
         assertEquals("2026-12-22", dto.endDate)
         assertTrue(dto.estimated)
-    }
-
-    @Test
-    fun aiDiagnosis_mapsReportAndQuota() {
-        val dto = json.decodeFromString(
-            AiDiagnosisStateOutDto.serializer(),
-            """{"enabled":true,"scope":"portfolio","portfolio_id":"p1","portfolio_name":"美股长持",
-               "can_generate":true,"reason":null,"input_hash":"abc","is_cached":false,"is_stale":true,
-               "report":{"id":"r1","headline":"整体稳健","summary":"组合说明",
-                 "risks":[{"level":"red","title":"集中","detail":"英伟达 25.9%"}],
-                 "suggestions":[{"title":"降权重","detail":"降到 25% 以下"}],
-                 "watch":["科技行业"],"disclaimer":"不构成投资建议","health_score":80,
-                 "prompt_version":"ai-diag-v1","model":"glm-4.7-flash","created_at":"2026-12-22T07:30:00Z"},
-               "quota":{"limit":3,"used":1,"remaining":2,"resets_at":"2026-12-23T00:00:00+08:00"}}""".trimIndent(),
-        ).toDomain()
-        assertTrue(dto.enabled)
-        assertEquals("美股长持", dto.portfolioName)
-        assertTrue(dto.canGenerate)
-        assertTrue(dto.isStale)
-        assertFalse(dto.isCached)
-        val report = dto.report!!
-        assertEquals("整体稳健", report.headline)
-        assertEquals(80, report.healthScore)
-        assertEquals("glm-4.7-flash", report.model)
-        assertEquals(1, report.risks.size)
-        assertEquals("red", report.risks[0].level)
-        assertEquals("降权重", report.suggestions[0].title)
-        assertEquals(listOf("科技行业"), report.watch)
-        assertNotNull(report.createdAt)
-        assertEquals(3, dto.quota.limit)
-        assertEquals(1, dto.quota.used)
-        assertEquals(2, dto.quota.remaining)
     }
 }

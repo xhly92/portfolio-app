@@ -21,13 +21,57 @@ import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
+// ---------------- 快照日期归属 / 行情时间戳（纯函数，便于单测） ----------------
+
+/** 该标的是否有可用行情价（lastPrice > 0）；没有就视为缺价。 */
+internal fun hasQuote(asset: LocalAssetEntity?): Boolean =
+    asset?.lastPrice?.toBigDecimalOrNull()?.let { it.signum() > 0 } == true
+
+/**
+ * 快照归属日期 = 组合内各持仓「行情时间戳换算到该市场时区后的日期」的最大值，封顶北京时间今天；
+ * 一个都没时间戳时退回 [today]。美股收盘价（纽约 16:00）对应纽约当天；北京时间次日早上打开 App 仍归到纽约那一天。
+ */
+internal fun sessionDateOf(
+    holdings: List<LocalHoldingEntity>,
+    assets: Map<String, LocalAssetEntity>,
+    today: String,
+): String {
+    var latest: String? = null
+    holdings.forEach { h ->
+        val asset = assets[h.symbolKey.uppercase()] ?: return@forEach
+        val ts = parsePriceInstant(asset.priceTs) ?: return@forEach
+        val market = asset.market.takeIf { it.isNotBlank() } ?: h.symbolKey.substringBefore(':')
+        val day = ts.atZone(priceZone(market)).toLocalDate().toString()
+        if (latest == null || day > latest!!) latest = day
+    }
+    val picked = latest ?: return today
+    return if (picked > today) today else picked
+}
+
+private fun priceZone(market: String?): ZoneId = when (market?.trim()?.uppercase()) {
+    "US" -> ZoneId.of("America/New_York")
+    "HK" -> ZoneId.of("Asia/Hong_Kong")
+    else -> ZoneId.of("Asia/Shanghai")
+}
+
+private fun parsePriceInstant(ts: String?): java.time.Instant? {
+    val text = ts?.trim().orEmpty()
+    if (text.isEmpty()) return null
+    return runCatching { java.time.Instant.parse(text) }.getOrNull()
+        ?: runCatching { java.time.OffsetDateTime.parse(text).toInstant() }.getOrNull()
+}
+
 /**
  * 本地快照与趋势（阶段 5 收尾）：服务端定时任务下线后，净值/净资产的时间轴全部由手机自己采样。
  *
  * 采样口径：
- * - 每个组合每天一行 `local_daily_snapshots`（CNY / USD 两套计价一起存，切基准币种不用反算）；
+ * - 每个组合每个交易日一行 `local_daily_snapshots`（CNY / USD 两套计价一起存，切基准币种不用反算）；
+ *   日期按**行情所属交易日**归属（持仓行情时间戳换算到该市场时区后的日期，取组合内最大值、封顶北京时间今天），
+ *   美股北京时间深夜盘中采样与次日早收盘采样落到同一行，收盘自然覆盖盘中；
+ * - 每行同时记下采样时刻的台账「累计净现金流」（`netFlowCny / netFlowUsd`），收益曲线用它做累计差额；
  * - 家庭每天一行 `local_family_net_worth_daily`（含现金/固收/贵金属/投资四类的当日金额，供月度分类贡献）；
- * - 同一天重复采样会覆盖（盘中刷新价格后当日点位跟着最新价走），历史日期不会被动到；
+ * - 同一交易日重复采样会覆盖（盘中刷新价格后当日点位跟着最新价走），历史日期不会被动到；
+ * - 组合里有持仓取不到行情价（lastPrice 为空）时这一轮跳过该组合，不按成本价凑一行落盘；
  * - 采样由「打开 App 读一次首页/资产页」触发（见各 Repository 的 summary()），不需要 WorkManager 也能补齐当天。
  */
 @Singleton
@@ -48,27 +92,42 @@ class LocalSnapshots @Inject constructor(
 
     // ---------------- 采样 ----------------
 
-    /** 所有组合写一条当日净值快照（幂等：同日覆盖）。返回写入条数。 */
-    suspend fun samplePortfolios(fx: FxRates, date: String = today()): Int = withContext(io) {
+    /**
+     * 所有组合写一条净值快照（幂等：同一交易日覆盖）。返回写入条数。[force] 跳过 5 分钟节流（数据改动后立刻刷当天）。
+     *
+     * - 日期归属：按行情所属交易日（见 [sessionDateOf]），不再用「打开 App 的北京日期」；
+     * - 累计净现金流：与持仓市值同一时刻按台账算出（含已归档流水，除期初哨兵行、拆股），曲线用它做累计差额；
+     * - 缺价保护：组合里有持仓取不到行情价（lastPrice 为空）时跳过该组合，不按成本价凑一行落盘（避免假坑）。
+     */
+    suspend fun samplePortfolios(fx: FxRates, force: Boolean = false): Int = withContext(io) {
         val nowMs = System.currentTimeMillis()
-        if (date == today() && nowMs - lastPortfolioSampleAt < SAMPLE_INTERVAL_MS) return@withContext 0
+        if (!force && nowMs - lastPortfolioSampleAt < SAMPLE_INTERVAL_MS) return@withContext 0
         val portfolios = dao.portfolios()
         if (portfolios.isEmpty()) return@withContext 0
+        val holdingsByPortfolio = dao.holdings().groupBy { it.portfolioId }
+        val assets = dao.assets().associateBy { it.symbolKey.uppercase() }
         val cny = readModel.briefs("CNY", fx).associateBy { it.id }
         val usd = readModel.briefs("USD", fx).associateBy { it.id }
+        val flows = cumulativeFlows(fx)
+        val today = today()
         val now = LocalFormat.nowIso()
         val rows = portfolios.mapNotNull { p ->
+            val hs = holdingsByPortfolio[p.id].orEmpty()
+            if (hs.any { h -> !hasQuote(assets[h.symbolKey.uppercase()]) }) return@mapNotNull null
             val c = cny[p.id] ?: return@mapNotNull null
             val u = usd[p.id] ?: c
+            val flow = flows[p.id] ?: (BigDecimal.ZERO to BigDecimal.ZERO)
             LocalDailySnapshotEntity(
                 portfolioId = p.id,
-                snapshotDate = date,
+                snapshotDate = sessionDateOf(hs, assets, today),
                 totalValueCny = money(c.totalValue),
                 totalValueUsd = money(u.totalValue),
                 totalCostCny = money(c.totalCost),
                 totalCostUsd = money(u.totalCost),
                 fxRateUsdCny = money(fx.usdCny),
                 createdAt = now,
+                netFlowCny = money(flow.first),
+                netFlowUsd = money(flow.second),
             )
         }
         if (rows.isNotEmpty()) {
@@ -78,10 +137,37 @@ class LocalSnapshots @Inject constructor(
         rows.size
     }
 
-    /** 家庭净资产写一条当日点位 + 更新当月月度快照（幂等）。 */
-    suspend fun sampleFamily(fx: FxRates, date: String = today()): Boolean = withContext(io) {
+    /**
+     * 每个组合截至当前台账的累计净现金流（CNY / USD 两套）。
+     * 买入为负、卖出/分红为正、费用为负、拆股为 0；**已归档（并入期初）的流水照样计入**，只排除期初哨兵行。
+     */
+    private suspend fun cumulativeFlows(fx: FxRates): Map<String, Pair<BigDecimal, BigDecimal>> {
+        val out = HashMap<String, Pair<BigDecimal, BigDecimal>>()
+        dao.transactions().forEach { row ->
+            if (row.symbolKey == LedgerCalc.PORTFOLIO_OPENING) return@forEach
+            val cash = LedgerCalc.cashFlowOf(
+                LedgerCalc.Tx(
+                    side = row.side,
+                    quantity = dec(row.quantity),
+                    price = dec(row.price),
+                    amount = dec(row.amount),
+                    fee = dec(row.fee),
+                ),
+            )
+            if (cash.signum() == 0) return@forEach
+            val cur = row.currency.ifBlank { "CNY" }
+            val cny = LedgerCalc.convert(cash, cur, "CNY", fx)
+            val usd = LedgerCalc.convert(cash, cur, "USD", fx)
+            val prev = out[row.portfolioId] ?: (BigDecimal.ZERO to BigDecimal.ZERO)
+            out[row.portfolioId] = prev.first.add(cny) to prev.second.add(usd)
+        }
+        return out
+    }
+
+    /** 家庭净资产写一条当日点位 + 更新当月月度快照（幂等）。[force] 跳过 5 分钟节流（数据改动后立刻刷当天）。 */
+    suspend fun sampleFamily(fx: FxRates, date: String = today(), force: Boolean = false): Boolean = withContext(io) {
         val nowMs = System.currentTimeMillis()
-        if (date == today() && nowMs - lastFamilySampleAt < SAMPLE_INTERVAL_MS) return@withContext false
+        if (!force && date == today() && nowMs - lastFamilySampleAt < SAMPLE_INTERVAL_MS) return@withContext false
         val summary = readModel.familySummary(fx, allowEmpty = true) ?: return@withContext false
         val now = LocalFormat.nowIso()
         fun category(key: String): String? =
@@ -121,15 +207,28 @@ class LocalSnapshots @Inject constructor(
         true
     }
 
+    /**
+     * 当天任意一笔个人数据有改动（持仓 / 流水 / 家庭资产条目 / 收支联动现金 / 批量导入 / 恢复备份）后立刻调用：
+     * 不受 5 分钟节流限制，把「今天」的净资产点位与各组合当日净值刷成改动后的最新值（同日覆盖，历史点不动）。
+     */
+    suspend fun refreshToday(fx: FxRates) {
+        runCatching { sampleFamily(fx, force = true) }
+        runCatching { samplePortfolios(fx, force = true) }
+    }
+
     // ---------------- 组合：快照 / 收益曲线 ----------------
 
-    /** 组合净值快照（最近 [days] 天，按日期升序；币种按展示币种取对应列）。 */
+    /**
+     * 组合净值快照（最近 [days] 天，按日期升序；币种按展示币种取对应列）。
+     * 快照按行情交易日归属，美股盘前打开时「最新一行」可能是纽约的昨天，所以向前多取一天再截最近 [days] 行。
+     */
     suspend fun portfolioSnapshots(portfolioId: String, days: Int, currency: String): List<SnapshotPoint> =
         withContext(io) {
-            val from = LocalDate.now(zone).minusDays(days.toLong().coerceAtLeast(1) - 1)
+            val from = LocalDate.now(zone).minusDays(days.toLong().coerceAtLeast(1)).toString()
             dao.dailySnapshots()
-                .filter { it.portfolioId == portfolioId && it.snapshotDate >= from.toString() }
+                .filter { it.portfolioId == portfolioId && it.snapshotDate >= from }
                 .sortedBy { it.snapshotDate }
+                .takeLast(days.coerceAtLeast(1))
                 .map { row ->
                     val value = dec(if (currency.uppercase() == "USD") row.totalValueUsd else row.totalValueCny)
                     val cost = dec(if (currency.uppercase() == "USD") row.totalCostUsd else row.totalCostCny)
@@ -145,10 +244,11 @@ class LocalSnapshots @Inject constructor(
         }
 
     /**
-     * 组合收益曲线：本机采样到的每天市值 + 本机流水现金流，算出**剔除加减仓失真**的累计收益曲线
+     * 组合收益曲线：本机采样到的每个交易日市值 + 采样时刻的台账累计净现金流，算出**剔除加减仓失真**的累计收益曲线
      * （口径见 [LedgerCalc.adjustedCurve]：累计收益 ÷ 累计投入本金，中途加仓不会虚高）。
      * `portfolioId == null` 时把全部组合按日期加总（首页「全部资产」视角）。
-     * 区间：week=7 天、month=30 天、quarter=90 天、year=365 天（本机只有日频快照，没有分时，故不提供「日」档）。
+     * 区间：week=7 天、month=30 天、quarter=90 天、year=365 天、all=全部本机采样点（首页曲线卡「全部」档）。
+     * 缺 `netFlow` 的旧口径行（v6 及更早 / 老备份恢复）不参与，避免新旧口径混在一条曲线里。
      */
     suspend fun portfolioCurve(
         portfolioId: String?,
@@ -157,52 +257,40 @@ class LocalSnapshots @Inject constructor(
         fx: FxRates,
     ): PerformanceCurve =
         withContext(io) {
-            val days = when (range) {
+            val days: Int? = when (range) {
                 "week" -> 7
                 "quarter" -> 90
                 "year" -> 365
+                "all" -> null
                 else -> 30
             }
-            val from = LocalDate.now(zone).minusDays(days.toLong() - 1).toString()
+            val from: String? = days?.let { LocalDate.now(zone).minusDays(it.toLong() - 1).toString() }
             val usd = currency.uppercase() == "USD"
             val rows = dao.dailySnapshots()
-                .filter { it.snapshotDate >= from && (portfolioId == null || it.portfolioId == portfolioId) }
+                .filter { (from == null || it.snapshotDate >= from) && (portfolioId == null || it.portfolioId == portfolioId) }
+                .filter { it.netFlowCny != null && it.netFlowUsd != null }
                 .groupBy { it.snapshotDate }
                 .toSortedMap()
-            val values = rows.map { (date, items) ->
-                date to items.fold(BigDecimal.ZERO) { acc, row ->
-                    acc.add(dec(if (usd) row.totalValueUsd else row.totalValueCny))
-                }
+            val snaps = rows.map { (date, items) ->
+                LedgerCalc.CurveSnapshot(
+                    date = date,
+                    value = items.fold(BigDecimal.ZERO) { acc, row ->
+                        acc.add(dec(if (usd) row.totalValueUsd else row.totalValueCny))
+                    },
+                    cumFlow = items.fold(BigDecimal.ZERO) { acc, row ->
+                        acc.add(dec(if (usd) row.netFlowUsd else row.netFlowCny))
+                    },
+                )
             }
-            if (values.isEmpty()) return@withContext emptyCurve(range, currency)
+            if (snaps.isEmpty()) return@withContext emptyCurve(range, currency)
 
-            // 流水现金流（折到展示币种）：已归档的并入期初、期初快照哨兵行、拆股都不算资金进出
-            val flows = dao.transactions()
-                .filter { it.archived == 0 && it.symbolKey != LedgerCalc.PORTFOLIO_OPENING }
-                .filter { portfolioId == null || it.portfolioId == portfolioId }
-                .mapNotNull { row ->
-                    val cash = LedgerCalc.cashFlowOf(
-                        LedgerCalc.Tx(
-                            side = row.side,
-                            quantity = dec(row.quantity),
-                            price = dec(row.price),
-                            amount = dec(row.amount),
-                            fee = dec(row.fee),
-                        ),
-                    )
-                    if (cash.signum() == 0) return@mapNotNull null
-                    LedgerCalc.FlowRow(
-                        tradeDate = row.tradeDate,
-                        cashFlow = LedgerCalc.convert(cash, row.currency, currency, fx),
-                    )
-                }
-
-            val adjusted = LedgerCalc.adjustedCurve(values, flows)
-            val points = values.mapIndexed { index, (date, value) ->
+            val adjusted = LedgerCalc.adjustedCurve(snaps)
+            val points = snaps.mapIndexed { index, snap ->
                 PerformancePoint(
-                    label = date,
-                    value = q2(value),
+                    label = snap.date,
+                    value = q2(snap.value),
                     returnPct = adjusted[index].returnPct,
+                    profit = q2(adjusted[index].profit),
                 )
             }
             val last = adjusted.last()
@@ -210,11 +298,11 @@ class LocalSnapshots @Inject constructor(
                 range = range,
                 currency = currency.uppercase(),
                 points = points,
-                baseValue = q2(values.first().second),
+                baseValue = q2(snaps.first().value),
                 rangeReturn = q2(last.profit),
                 rangeReturnPct = last.returnPct,
-                startDate = values.first().first,
-                endDate = values.last().first,
+                startDate = snaps.first().date,
+                endDate = snaps.last().date,
                 estimated = false,
             )
         }
@@ -317,12 +405,26 @@ class LocalSnapshots @Inject constructor(
         )
     }
 
-    /** 每月一行：月末净值 + 环比 + 四类资产贡献（来自每日采样里存下的分类金额）。 */
-    suspend fun monthlyChanges(months: Int): List<MonthlyChange> = withContext(io) {
+    /** 每行：月末净值 + 环比 + 四类资产贡献（来自每日采样里存下的分类金额），以及「投入变化 / 市场波动」拆解。 */
+    suspend fun monthlyChanges(months: Int, fx: FxRates): List<MonthlyChange> = withContext(io) {
         val rows = dao.familyDays().sortedBy { it.tradeDate }
         val byMonth = rows.groupBy { it.tradeDate.take(7) }.toSortedMap()
             .mapValues { (_, list) -> list.last() }
             .toSortedMap()
+        // 投资买卖净投入（CNY）：只认 BUY（+投入）/ SELL（−投入），分红与费用算市场收益/损耗。
+        // 已归档（手改/删持仓并入期初）的买卖流水照样是真实资金进出，不再按 archived 过滤。
+        val investTxs = dao.transactions()
+            .filter { it.symbolKey != LedgerCalc.PORTFOLIO_OPENING && it.side in setOf(LedgerCalc.SIDE_BUY, LedgerCalc.SIDE_SELL) }
+            .map { row ->
+                val cash = LedgerCalc.cashFlowOf(
+                    LedgerCalc.Tx(side = row.side, quantity = dec(row.quantity), price = dec(row.price), amount = dec(row.amount), fee = dec(row.fee)),
+                )
+                Triple(
+                    row.tradeDate,
+                    row.currency,
+                    cash.negate(), // 买入现金流为负 → 取反为正投入；卖出为正 → 取反为负投入（取出）
+                )
+            }
         val keys = byMonth.keys.toList().takeLast(months.coerceAtLeast(1))
         keys.mapIndexed { index, month ->
             val row = byMonth.getValue(month)
@@ -331,6 +433,28 @@ class LocalSnapshots @Inject constructor(
             val prev = prevKey?.let { byMonth[it] }
             val net = dec(row.netWorth)
             val delta = prev?.let { net.subtract(dec(it.netWorth)) }
+            /* 拆解：投入变化 = 非投资资产变化 − 负债变化 + 投资买卖净投入；市场波动 = 总变化 − 投入变化 */
+            var inputDelta: BigDecimal? = null
+            var marketDelta: BigDecimal? = null
+            if (prev != null && delta != null &&
+                listOf(
+                    row.cashValue, row.fixedValue, row.metalValue, row.investValue,
+                    prev.cashValue, prev.fixedValue, prev.metalValue, prev.investValue,
+                ).all { !it.isNullOrBlank() }
+            ) {
+                val nonInvestDelta = dec(row.cashValue).subtract(dec(prev.cashValue))
+                    .add(dec(row.fixedValue).subtract(dec(prev.fixedValue)))
+                    .add(dec(row.metalValue).subtract(dec(prev.metalValue)))
+                val liabDelta = dec(row.totalLiabilities).subtract(dec(prev.totalLiabilities))
+                val netInvested = investTxs
+                    .filter { it.first > prev.tradeDate && it.first <= row.tradeDate }
+                    .fold(BigDecimal.ZERO) { acc, (_, currency, cnyValue) ->
+                        acc.add(LedgerCalc.convert(cnyValue, currency, "CNY", fx))
+                    }
+                val input = q2(nonInvestDelta.subtract(liabDelta).add(netInvested))
+                inputDelta = input
+                marketDelta = q2(delta.subtract(input))
+            }
             MonthlyChange(
                 month = month,
                 date = row.tradeDate,
@@ -348,6 +472,8 @@ class LocalSnapshots @Inject constructor(
                     )
                 },
                 source = row.source,
+                inputDelta = inputDelta,
+                marketDelta = marketDelta,
             )
         }
     }

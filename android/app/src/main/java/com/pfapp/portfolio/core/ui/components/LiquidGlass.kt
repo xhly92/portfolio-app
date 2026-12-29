@@ -5,8 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.lazy.LazyListState
@@ -16,6 +15,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +65,14 @@ class GlassScrollState {
     var velocity: Float by mutableFloatStateOf(0f)
         private set
 
+    /** 列表是否正在惯性/手指滚动中：用于滚动期间暂停实时背景模糊，停止后恢复 */
+    var isScrolling: Boolean by mutableStateOf(false)
+        private set
+
+    fun updateScrolling(active: Boolean) {
+        if (isScrolling != active) isScrolling = active
+    }
+
     fun onFrame(deltaPx: Float) {
         val d = deltaPx.coerceIn(-180f, 180f)
         val cur = velocity
@@ -73,13 +81,14 @@ class GlassScrollState {
             cur != 0f -> cur * 0.78f
             else -> 0f
         }
-        // 量化到 0.5px/帧：速度变化很小的时候不写 State，避免全屏所有玻璃每帧重绘
-        val quantized = if (abs(next) < 0.5f) 0f else (kotlin.math.round(next * 2f) / 2f)
+        // 量化到 1px/帧：低速滚动时速度变化不足 1px 就不写 State，避免全屏所有玻璃高频重绘
+        val quantized = if (abs(next) < 0.5f) 0f else kotlin.math.round(next)
         if (quantized != cur) velocity = quantized
     }
 
     fun reset() {
         velocity = 0f
+        updateScrolling(false)
     }
 }
 
@@ -87,8 +96,8 @@ val LocalGlassScrollState = staticCompositionLocalOf { GlassScrollState() }
 
 /**
  * 把 LazyColumn 的滚动状态同步给 [LocalGlassScrollState]。
- * v1.20.1：恢复滑动迎光，但滚动速度只按 ~20Hz 采样（每 48ms 汇总一次位移并写入），
- * 滚动停止立即复位；相比以前逐帧写入/逐帧重绘所有玻璃，重绘频率降到约 1/3。
+ * v1.48.6：采样频率从 ~20Hz 降到 ~10Hz（每 96ms 汇总一次位移并写入），滚动迎光仍然可见，
+ * 但所有玻璃卡片与底部 Dock 因速度变化触发的重绘次数再减半；滚动停止立即复位。
  */
 @Composable
 fun GlassScrollTracker(
@@ -101,6 +110,7 @@ fun GlassScrollTracker(
                 scrollState.reset()
                 return@collectLatest
             }
+            scrollState.updateScrolling(true)
             var lastIndex = listState.firstVisibleItemIndex
             var lastOffset = listState.firstVisibleItemScrollOffset
             var acc = 0f
@@ -120,7 +130,7 @@ fun GlassScrollTracker(
                         lastIndex = idx
                         lastOffset = off
                     }
-                    if (frames > 0 && (lastEmit == 0L || now - lastEmit >= 48_000_000L)) {
+                    if (frames > 0 && (lastEmit == 0L || now - lastEmit >= 96_000_000L)) {
                         scrollState.onFrame(acc / frames)
                         acc = 0f
                         frames = 0
@@ -132,6 +142,44 @@ fun GlassScrollTracker(
     }
     DisposableEffect(scrollState) {
         onDispose { scrollState.reset() }
+    }
+}
+
+/** 普通可滚动 Column（verticalScroll）的滚动状态跟踪：只同步是否滚动与滚动速度，供 Haze 降级与 Dock 迎光使用 */
+@Composable
+fun GlassScrollTracker(
+    scrollState: ScrollState,
+    glassScrollState: GlassScrollState = LocalGlassScrollState.current,
+) {
+    LaunchedEffect(scrollState, glassScrollState) {
+        snapshotFlow { scrollState.isScrollInProgress }.collectLatest { scrolling ->
+            if (!scrolling) {
+                glassScrollState.reset()
+                return@collectLatest
+            }
+            glassScrollState.updateScrolling(true)
+            var lastVal = scrollState.value
+            var acc = 0f
+            var frames = 0
+            var lastEmit = 0L
+            while (true) {
+                withFrameNanos { now ->
+                    val v = scrollState.value
+                    acc += (lastVal - v).toFloat()
+                    lastVal = v
+                    frames++
+                    if (lastEmit == 0L || now - lastEmit >= 96_000_000L) {
+                        glassScrollState.onFrame(acc / frames)
+                        acc = 0f
+                        frames = 0
+                        lastEmit = now
+                    }
+                }
+            }
+        }
+    }
+    DisposableEffect(glassScrollState) {
+        onDispose { glassScrollState.reset() }
     }
 }
 
@@ -147,12 +195,12 @@ internal class LiquidGlassDynamics(
 internal fun rememberLiquidGlassDynamics(trackTouch: Boolean): LiquidGlassDynamics {
     val touch = remember { LiquidTouchState() }
     val tilt = rememberDeviceTilt()
-    // 按压弹簧：低阻尼 → 松手时轻微过冲回弹，模拟液态「果冻」手感
-    val press = animateFloatAsState(
-        targetValue = if (trackTouch && touch.pressed) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.42f, stiffness = 320f),
-        label = "liquidPress",
-    )
+    // v1.48.10：按压态不再用 animateFloatAsState（弹簧动画）——手指刚按下、还没判定是点击还是滑动时
+// 就会触发整张卡片重组并启动弹簧动画，慢帧日志里每次起滑都有 anim=6~10ms 的尖峰。
+// 改为 derivedStateOf 只在绘制阶段读取 pressed：按下立即显示压暗反馈，起滑取消只重绘一次，不重组、不起动画。
+    val press: State<Float> = remember(trackTouch, touch) {
+        derivedStateOf { if (trackTouch && touch.pressed) 1f else 0f }
+    }
     return remember(touch, tilt, press) {
         LiquidGlassDynamics(touch = touch, tilt = tilt, press = press)
     }
@@ -228,8 +276,13 @@ internal fun Modifier.liquidTouch(state: LiquidTouchState): Modifier = this.poin
         while (true) {
             val event = awaitPointerEvent()
             val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            state.position = change.position
             if (!change.pressed) break
+            // 手指移动超过触摸阈值说明是列表滚动而不是点击：立刻取消按压态，
+            // 不再逐帧写触点位置，避免滚动过程中触发卡片按压弹簧动画与重绘
+            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                break
+            }
+            state.position = change.position
         }
         state.pressed = false
     }

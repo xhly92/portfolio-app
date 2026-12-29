@@ -26,7 +26,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -602,11 +601,10 @@ fun SettingDivider(modifier: Modifier = Modifier) {
 }
 
 /**
- * 全局统一的提示条宿主（替代裸 [SnackbarHost]）。
+ * 全局统一的提示宿主：只浮一行提示文字，不带底色 / 圆角卡片 / 描边。
  *
- * Material3 默认 Snackbar 用 inverseSurface 上色，深色模式会变成一整块浅白底，
- * 在深色页面上很刺眼、叠上底部悬浮导航栏后还看不清字。这里改用应用自己的 token：
- * 卡片底色 + 正文色 + 14dp 圆角 + 细描边，并按 [bottomInset] 抬到悬浮 Dock 之上。
+ * 之前用了 Material3 [Snackbar] 卡片底，用户反馈「不要背景，就提示字就行」；
+ * 这里改用纯文字（带极轻阴影保证压在任何背景上都看得清），有动作（撤销 / 再记一笔）时在文字右侧并排一个可点的动作字。
  */
 @Composable
 fun AppSnackbarHost(
@@ -615,25 +613,42 @@ fun AppSnackbarHost(
     bottomInset: Dp = 20.dp,
 ) {
     val colors = LocalAppColors.current
+    val textShadow = androidx.compose.ui.graphics.Shadow(
+        color = Color.Black.copy(alpha = if (colors.isDark) 0.55f else 0.35f),
+        offset = androidx.compose.ui.geometry.Offset(0f, 1f),
+        blurRadius = 6f,
+    )
     SnackbarHost(
         hostState = hostState,
-        modifier = modifier.padding(start = 16.dp, end = 16.dp, bottom = bottomInset),
+        modifier = modifier.padding(start = 24.dp, end = 24.dp, bottom = bottomInset),
     ) { data ->
-        Snackbar(
-            snackbarData = data,
-            containerColor = if (colors.isDark) colors.chipLightBg else colors.surface,
-            contentColor = colors.textPrimary,
-            actionColor = colors.textPrimary,
-            dismissActionContentColor = colors.textSecondary,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(
-                    width = 1.dp,
-                    color = if (colors.isDark) colors.cardBorder else colors.dividerColor,
-                    shape = RoundedCornerShape(14.dp),
-                ),
-        )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = data.visuals.message,
+                color = colors.textPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                style = androidx.compose.ui.text.TextStyle(shadow = textShadow),
+            )
+            data.visuals.actionLabel?.let { label ->
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = label,
+                    color = colors.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = androidx.compose.ui.text.TextStyle(shadow = textShadow),
+                    modifier = Modifier
+                        .clickable { data.performAction() }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+        }
     }
 }
 

@@ -2,10 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- AI 诊断生成期间跑前台服务：退到后台后进程不被冻结、不被掐后台网络 -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <!-- Android 13+ 展示生成进度通知；不授权也能生成，只是看不见通知 -->
+    <!-- Android 13+ 通知权限：到期提醒等通知需要 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- allowBackup=false：个人业务库不走系统隐性云备份，统一以主动导出 / 自动备份为唯一权威（docs/15, docs/16） -->
@@ -30,10 +27,16 @@
             </intent-filter>
         </activity>
 
-        <service
-            android:name=".feature.aidiagnosis.AiDiagnosisService"
+        <!-- 诊断日志分享：仅暴露应用专属 perf_logs 目录 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>

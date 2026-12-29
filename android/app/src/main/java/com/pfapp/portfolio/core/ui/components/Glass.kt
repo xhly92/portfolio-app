@@ -34,9 +34,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -132,8 +134,13 @@ fun AmbientAuroraBackground(modifier: Modifier = Modifier) {
     }
 }
 
-/** 页面内容层 Haze 源：悬浮 Dock / 吸顶玻璃标题栏模糊「从下面滚过去的内容」 */
-val LocalContentHazeState = staticCompositionLocalOf<HazeState?> { null }
+/**
+ * 页面内容层 Haze 源：悬浮 Dock / 吸顶玻璃标题栏模糊「从下面滚过去的内容」。
+ * 用普通 compositionLocalOf（非 static）：切 Tab 时外层会把本值换成新 Tab 的 HazeState，
+ * static 版本会导致整棵子树（所有保活页面）在每次切换时全量重组，这正是切页卡顿的来源之一；
+ * 普通版本只让真正读取它的节点（Dock / 吸顶栏 / haze 源）参与重组。
+ */
+val LocalContentHazeState = compositionLocalOf<HazeState?> { null }
 /**
  * 把当前节点（列表本体）标记为「页面内容层」Haze 源：只挂在滚动列表上，吸顶标题栏与悬浮 Dock 是它的兄弟分支
  * （Haze 硬约束：haze 源与 hazeChild 节点不能互为祖先 / 后代）。仅 API 31+ 且存在 contentHaze 时生效。
@@ -141,11 +148,12 @@ val LocalContentHazeState = staticCompositionLocalOf<HazeState?> { null }
 @Composable
 fun Modifier.glassContentHazeSource(): Modifier {
     val contentHaze = LocalContentHazeState.current
-    return if (contentHaze != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        this.haze(contentHaze)
-    } else {
-        this
-    }
+    if (contentHaze == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return this
+    // v1.48.11：Haze 源改为常驻挂载，不再随滚动增删节点。v1.48.8~10 在起滑/停滑瞬间切换修饰符链，
+    // 会触发整个列表节点的修饰符重建与重绘，日志里每次起滑都有 40ms+ 的尖峰，正是「一起手就顿一下」的来源。
+    // 滚动期间的降级改由三个 hazeChild 的 blurEnabled=false 完成（节点属性更新，无结构性重建）：
+    // 停止实时模糊后，源节点每帧只剩一次离屏图层记录，成本远低于模糊本身。
+    return this.haze(contentHaze)
 }
 
 /**
@@ -162,7 +170,6 @@ fun Modifier.glassEdge(
     tilt: Offset = Offset.Zero,
 ): Modifier {
     val colors = LocalAppColors.current
-    val scrollState = LocalGlassScrollState.current
     return this.drawBehind {
         drawLiquidGlassOverlay(
             colors = colors,
@@ -170,7 +177,8 @@ fun Modifier.glassEdge(
             press = press,
             touch = touch,
             tilt = Offset.Zero,
-            scrollVelocity = scrollState.velocity,
+            // 固定 0：避免每个胶囊/分段控件读取滚动速度后在滚动时每 96ms 重绘一次
+            scrollVelocity = 0f,
             strength = strength,
         )
     }
@@ -231,6 +239,7 @@ fun GlassScrollHeader(
 ) {
     val colors = LocalAppColors.current
     val contentHaze = LocalContentHazeState.current
+    val scrollState = LocalGlassScrollState.current
     val animProgress = rememberFrameAnim(
         target = if (scrolled) 1f else 0f,
         durationMillis = 200,
@@ -254,6 +263,8 @@ fun GlassScrollHeader(
             state = contentHaze,
             style = hazeStyle,
         ) {
+            // 滚动中暂停实时模糊，仅保留标题栏自身的渐隐底色，避免每帧重新模糊整屏内容
+            blurEnabled = !scrollState.isScrolling
             alpha = activeProgress.coerceIn(0f, 1f)
             mask = Brush.verticalGradient(
                 0.0f to Color.Black.copy(alpha = maxBlur),
@@ -401,6 +412,7 @@ fun GlassBottomScrim(
     maxBlur: Float = 0.45f,
 ) {
     val colors = LocalAppColors.current
+    val scrollState = LocalGlassScrollState.current
     val hazeStyle = remember(blurRadius) {
         HazeStyle(
             blurRadius = blurRadius,
@@ -414,6 +426,8 @@ fun GlassBottomScrim(
             state = contentHaze,
             style = hazeStyle,
         ) {
+            // 滚动中暂停底部实时模糊，保留原有的背景色渐隐羽化
+            blurEnabled = !scrollState.isScrolling
             mask = Brush.verticalGradient(
                 0.0f to Color.Transparent,
                 0.35f to Color.Black.copy(alpha = maxBlur * 0.35f),
@@ -483,34 +497,45 @@ fun LiquidGlassCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalAppColors.current
-    val scrollState = LocalGlassScrollState.current
     val shape = RoundedCornerShape(corner)
     val interactive = onClick != null
     val interactionSource = remember { MutableInteractionSource() }
     val liquid = rememberLiquidGlassDynamics(trackTouch = interactive)
     // v1.20.0 纯白 Coolapk 风格：卡片主体就是白色（Hero 仅极浅的上下渐变），玻璃感只在边缘高光 / 折射与按压反馈
-    val fill: Brush = if (hero) {
-        Brush.verticalGradient(listOf(colors.glassHeroTop, colors.glassHeroBottom))
-    } else {
-        SolidColor(colors.glassCard)
+    // v1.48.6：卡片底色/边线 Brush 按主题颜色缓存，列表滚动反复重组时不再每次新建渐变对象
+    val fill: Brush = remember(hero, colors.glassHeroTop, colors.glassHeroBottom, colors.glassCard) {
+        if (hero) {
+            Brush.verticalGradient(listOf(colors.glassHeroTop, colors.glassHeroBottom))
+        } else {
+            SolidColor(colors.glassCard)
+        }
     }
     // 顶部也必须有一条可见的卡片边线（之前顶部是纯白，白底上看不到上边框）
-    val borderBrush: Brush = Brush.verticalGradient(
-        listOf(colors.cardBorderTop, colors.cardBorderMid, colors.cardBorder),
-    )
+    val borderBrush: Brush = remember(colors.cardBorderTop, colors.cardBorderMid, colors.cardBorder) {
+        Brush.verticalGradient(
+            listOf(colors.cardBorderTop, colors.cardBorderMid, colors.cardBorder),
+        )
+    }
     val hPad = contentPaddingHorizontal ?: contentPadding
     val vPad = contentPaddingVertical ?: (contentPadding / 2)
 
     Column(
         modifier = modifier
-            // 保留玻璃观感（v1.20.1）：静态边缘玻璃 + 按压反馈 + 节流后的滑动迎光；
-            // 不再给每张卡片挂 graphicsLayer，也移除了读取传感器 / 逐帧刷新速度的旧实现。
-            .shadow(
-                elevation = if (hero) 6.dp else 3.dp,
-                shape = shape,
-                clip = false,
-                ambientColor = Color(0x0A17233A),
-                spotColor = Color(0x0D17233A),
+            // 保留玻璃观感（v1.48.8）：静态边缘玻璃 + 按压反馈；
+            // 只有 Hero 主卡保留投影，普通列表卡去掉 elevation 阴影减少每个滚动帧的合成层开销；
+            // 卡片不再读取滚动速度（滑动迎光只保留在底部 Dock 与胶囊上），避免滚动时成片重绘。
+            .then(
+                if (hero) {
+                    Modifier.shadow(
+                        elevation = 6.dp,
+                        shape = shape,
+                        clip = false,
+                        ambientColor = Color(0x0A17233A),
+                        spotColor = Color(0x0D17233A),
+                    )
+                } else {
+                    Modifier
+                },
             )
             .clip(shape)
             .background(fill, shape)
@@ -521,7 +546,9 @@ fun LiquidGlassCard(
                     press = if (interactive) liquid.press.value else 0f,
                     touch = if (interactive && liquid.touch.pressed) liquid.touch.position else null,
                     tilt = Offset.Zero,
-                    scrollVelocity = scrollState.velocity,
+                    // 列表卡片不随滚动速度重绘：慢帧日志显示每次速度采样都会让可见的每张卡片
+                    // 同时重跑玻璃叠层，滚动期间持续产生 20~30ms 的主线程绘制尖峰
+                    scrollVelocity = 0f,
                     strength = if (hero) 0.95f else 0.80f,
                 )
             }
@@ -607,7 +634,10 @@ fun FloatingGlassBottomNav(
         Modifier.hazeChild(
             state = contentHaze,
             style = hazeStyle,
-        )
+        ) {
+            // 滚动中暂停 Dock 实时模糊，停止后再恢复磨砂玻璃背景
+            blurEnabled = !scrollState.isScrolling
+        }
     } else {
         Modifier
     }
@@ -677,7 +707,9 @@ fun FloatingGlassBottomNav(
                     press = 0f,
                     touch = null,
                     tilt = Offset.Zero,
-                    scrollVelocity = scrollState.velocity,
+                    // v1.48.11：Dock 不再读取滚动速度（滚动迎光一并移除），
+                    // 避免滚动期间每 96ms 让整个 Dock 重绘一次；Dock 只保留按压/切 Tab 动态。
+                    scrollVelocity = 0f,
                     strength = if (colors.isDark) 0.50f else 0.45f,
                 )
             }
@@ -914,7 +946,24 @@ object GlassIcons {
         }
     }
 
-    /** AI 诊断：星芒 */
+    /** 收支：账本外框 + 一进一出两个箭头 */
+    val Cashbook: ImageVector by lazy {
+        strokeIcon("GlassCashbook") {
+            pencilPath {
+                moveTo(6.5f, 3.5f); lineTo(17.5f, 3.5f)
+                quadTo(20f, 3.5f, 20f, 6f); lineTo(20f, 18f)
+                quadTo(20f, 20.5f, 17.5f, 20.5f); lineTo(6.5f, 20.5f)
+                quadTo(4f, 20.5f, 4f, 18f); lineTo(4f, 6f)
+                quadTo(4f, 3.5f, 6.5f, 3.5f); close()
+                moveTo(9f, 16.5f); lineTo(9f, 9.5f)
+                moveTo(6.8f, 11.7f); lineTo(9f, 9.5f); lineTo(11.2f, 11.7f)
+                moveTo(15f, 7.5f); lineTo(15f, 14.5f)
+                moveTo(12.8f, 12.3f); lineTo(15f, 14.5f); lineTo(17.2f, 12.3f)
+            }
+        }
+    }
+
+    /** 星芒图标（保留给后续功能复用） */
     val Sparkle: ImageVector by lazy {
         strokeIcon("GlassSparkle") {
             pencilPath {
@@ -1027,6 +1076,39 @@ object GlassIcons {
         strokeIcon("GlassCheck") {
             pencilPath {
                 moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f)
+            }
+        }
+    }
+
+    /** 齿轮（首页 Hero 卡右上「管理」） */
+    val Gear: ImageVector by lazy {
+        strokeIcon("GlassGear") {
+            pencilPath {
+                moveTo(18.5f, 12f)
+                arcTo(6.5f, 6.5f, 0f, false, true, 5.5f, 12f)
+                arcTo(6.5f, 6.5f, 0f, false, true, 18.5f, 12f)
+                close()
+                moveTo(14.6f, 12f)
+                arcTo(2.6f, 2.6f, 0f, false, true, 9.4f, 12f)
+                arcTo(2.6f, 2.6f, 0f, false, true, 14.6f, 12f)
+                close()
+                moveTo(12f, 3.2f); lineTo(12f, 5.5f)
+                moveTo(12f, 18.5f); lineTo(12f, 20.8f)
+                moveTo(3.2f, 12f); lineTo(5.5f, 12f)
+                moveTo(18.5f, 12f); lineTo(20.8f, 12f)
+                moveTo(5.8f, 5.8f); lineTo(7.4f, 7.4f)
+                moveTo(16.6f, 16.6f); lineTo(18.2f, 18.2f)
+                moveTo(18.2f, 5.8f); lineTo(16.6f, 7.4f)
+                moveTo(7.4f, 16.6f); lineTo(5.8f, 18.2f)
+            }
+        }
+    }
+
+    /** 右箭头（首页「已剔除加减仓 ›」「明细 ›」） */
+    val ChevronRight: ImageVector by lazy {
+        strokeIcon("GlassChevronRight") {
+            pencilPath {
+                moveTo(9.5f, 6f); lineTo(15.5f, 12f); lineTo(9.5f, 18f)
             }
         }
     }

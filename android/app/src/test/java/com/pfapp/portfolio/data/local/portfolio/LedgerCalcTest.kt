@@ -240,14 +240,17 @@ class LedgerCalcTest {
 
     // ---------------- 剔除加减仓失真的收益曲线 ----------------
 
-    private fun flow(date: String, cash: String) = LedgerCalc.FlowRow(date, d(cash))
+    private fun snap(date: String, value: String, cumFlow: String) =
+        LedgerCalc.CurveSnapshot(date, d(value), d(cumFlow))
 
     @Test
     fun `中途加仓不会被算成赚了`() {
-        // 起点 1000，当天涨到 1100；第二天又买入 1000，市值变 2100
-        val values = listOf("2026-12-01" to d("1000"), "2026-12-02" to d("2100"))
-        val flows = listOf(flow("2026-12-02", "-1000"))
-        val pts = LedgerCalc.adjustedCurve(values, flows)
+        // 起点 1000（累计净现金流 -1000）；第二天又买入 1000，市值变 2100
+        val rows = listOf(
+            snap("2026-12-01", "1000", "-1000"),
+            snap("2026-12-02", "2100", "-2000"),
+        )
+        val pts = LedgerCalc.adjustedCurve(rows)
         assertEquals(0, pts[0].capital.compareTo(d("1000")))
         assertEquals(0, pts[0].returnPct.compareTo(BigDecimal.ZERO))
         // 本金 2000，收益 100 → 5%，而不是 (2100-1000)/1000 = 110%
@@ -258,9 +261,12 @@ class LedgerCalcTest {
 
     @Test
     fun `途中取钱不会被算成亏损`() {
-        val values = listOf("2026-12-01" to d("1000"), "2026-12-05" to d("900"))
-        // 卖掉 300（现金流入 300）：本金 1000-300=700，市值 900 → 赚 200
-        val pts = LedgerCalc.adjustedCurve(values, listOf(flow("2026-12-05", "300")))
+        // 起点 1000；卖掉 300（现金流入 300）：本金 1000-300=700，市值 900 → 赚 200
+        val rows = listOf(
+            snap("2026-12-01", "1000", "-1000"),
+            snap("2026-12-05", "900", "-700"),
+        )
+        val pts = LedgerCalc.adjustedCurve(rows)
         assertEquals(0, pts[1].capital.compareTo(d("700")))
         assertEquals(0, pts[1].profit.compareTo(d("200")))
         assertEquals(0, pts[1].returnPct.compareTo(d("28.57")))
@@ -268,20 +274,72 @@ class LedgerCalcTest {
 
     @Test
     fun `起点当天的流水已经在起点市值里 不重复计入本金`() {
-        val values = listOf("2026-12-01" to d("1000"), "2026-12-02" to d("1000"))
-        val pts = LedgerCalc.adjustedCurve(values, listOf(flow("2026-12-01", "-1000")))
+        val rows = listOf(
+            snap("2026-12-01", "1000", "-1000"),
+            snap("2026-12-02", "1000", "-1000"),
+        )
+        val pts = LedgerCalc.adjustedCurve(rows)
         assertEquals(0, pts[1].capital.compareTo(d("1000")))
         assertEquals(0, pts[1].returnPct.compareTo(BigDecimal.ZERO))
     }
 
     @Test
     fun `本金被取空时收益率记 0 且不造出无穷大`() {
-        val values = listOf("2026-12-01" to d("1000"), "2026-12-03" to d("0"))
-        val pts = LedgerCalc.adjustedCurve(values, listOf(flow("2026-12-02", "1000")))
+        val rows = listOf(
+            snap("2026-12-01", "1000", "-1000"),
+            snap("2026-12-03", "0", "0"),
+        )
+        val pts = LedgerCalc.adjustedCurve(rows)
         assertEquals(0, pts[1].capital.signum())
         assertEquals(0, pts[1].returnPct.compareTo(BigDecimal.ZERO))
     }
 
+    @Test
+    fun `空仓起点之后才买入 不算收益 之后涨的才算`() {
+        val rows = listOf(
+            snap("2026-12-01", "0", "0"),
+            snap("2026-12-02", "1000", "-1000"),
+            snap("2026-12-03", "1100", "-1000"),
+        )
+        val pts = LedgerCalc.adjustedCurve(rows)
+        assertEquals(0, pts[1].capital.compareTo(d("1000")))
+        assertEquals(0, pts[1].profit.compareTo(BigDecimal.ZERO))
+        assertEquals(0, pts[1].returnPct.compareTo(BigDecimal.ZERO))
+        assertEquals(0, pts[2].capital.compareTo(d("1000")))
+        assertEquals(0, pts[2].profit.compareTo(d("100")))
+        assertEquals(0, pts[2].returnPct.compareTo(d("10")))
+    }
+
+    @Test
+    fun `补记历史流水只影响当天及以后的点 不改写历史点`() {
+        // 12-02 当时只买过 1000（as-known）；12-03 补记了一笔属于 12-01 的买入 500，今天市值 1600
+        val rows = listOf(
+            snap("2026-12-01", "1000", "-1000"),
+            snap("2026-12-02", "1050", "-1000"),
+            snap("2026-12-03", "1600", "-1500"),
+        )
+        val pts = LedgerCalc.adjustedCurve(rows)
+        // 历史点保持当时口径：本金 1000、收益 50、5%
+        assertEquals(0, pts[1].capital.compareTo(d("1000")))
+        assertEquals(0, pts[1].profit.compareTo(d("50")))
+        assertEquals(0, pts[1].returnPct.compareTo(d("5")))
+        // 今天：本金 1000 + 500 = 1500，收益 100 → 6.67%
+        assertEquals(0, pts[2].capital.compareTo(d("1500")))
+        assertEquals(0, pts[2].profit.compareTo(d("100")))
+        assertEquals(0, pts[2].returnPct.compareTo(d("6.67")))
+    }
+
+    @Test
+    fun `已归档流水的净现金流照样计入本金`() {
+        // 手改/删持仓时流水被归档并入期初（archived=1），累计净现金流仍然包含它 → 不会被当成白赚
+        val rows = listOf(
+            snap("2026-12-01", "1000", "-1000"),
+            snap("2026-12-02", "2100", "-2000"),
+        )
+        val pts = LedgerCalc.adjustedCurve(rows)
+        assertEquals(0, pts[1].capital.compareTo(d("2000")))
+        assertEquals(0, pts[1].returnPct.compareTo(d("5")))
+    }
     @Test
     fun `区间统计按日期前缀切分 分红与费用分别累加`() {
         val rows = listOf(
@@ -332,5 +390,47 @@ class LedgerCalcTest {
         assertEquals(0, LedgerCalc.availableQuantity(d("0"), d("0"), txs, beforeIndex = 1).compareTo(d("100")))
         // 卖出改到买入之前（下标 0）：可卖 0
         assertEquals(0, LedgerCalc.availableQuantity(d("0"), d("0"), txs, beforeIndex = 0).signum())
+    }
+
+    @Test
+    fun `疑似重复：同日同向同量同价命中 数值口径不同也算`() {
+        val txs = listOf(
+            empty.buy("100", "10").copy(date = "2026-12-20"),
+            empty.sell("40", "12").copy(date = "2026-12-21"),
+        )
+        // 2.0 与 2.00 这种小数位差异不影响判断
+        val draft = empty.buy("100.000000", "10.00").copy(date = "2026-12-20")
+        assertEquals(0, LedgerCalc.duplicateIndex(txs, "2026-12-20", draft))
+        // 日期不同 / 方向不同 / 数量不同都不算重复
+        assertEquals(-1, LedgerCalc.duplicateIndex(txs, "2026-12-21", draft))
+        assertEquals(-1, LedgerCalc.duplicateIndex(txs, "2026-12-20", draft.copy(side = LedgerCalc.SIDE_SELL)))
+        assertEquals(-1, LedgerCalc.duplicateIndex(txs, "2026-12-20", draft.copy(quantity = d("101"))))
+        // 买卖忽略费用差异：费用差几块钱也值得提醒
+        assertEquals(0, LedgerCalc.duplicateIndex(txs, "2026-12-20", draft.copy(fee = d("5"))))
+    }
+
+    @Test
+    fun `疑似重复：编辑时排除自己 分红费用比金额 拆股比比例`() {
+        val txs = listOf(
+            empty.buy("100", "10").copy(date = "2026-12-20"),
+            empty.dividend("120").copy(date = "2026-12-21"),
+            LedgerCalc.Tx(side = LedgerCalc.SIDE_SPLIT, quantity = d("2"), date = "2026-12-22"),
+        )
+        // 编辑第 0 笔（内容没改）：排除自己后不算重复
+        assertEquals(-1, LedgerCalc.duplicateIndex(txs, "2026-12-20", txs[0], excludeIndex = 0))
+        // 新记一笔和它一样：命中
+        assertEquals(0, LedgerCalc.duplicateIndex(txs, "2026-12-20", txs[0]))
+        // 分红比金额（数量价格都是 0 也不误判）
+        assertEquals(1, LedgerCalc.duplicateIndex(txs, "2026-12-21", empty.dividend("120.00")))
+        assertEquals(-1, LedgerCalc.duplicateIndex(txs, "2026-12-21", empty.dividend("121")))
+        // 拆股比比例
+        assertEquals(
+            2,
+            LedgerCalc.duplicateIndex(txs, "2026-12-22", LedgerCalc.Tx(side = LedgerCalc.SIDE_SPLIT, quantity = d("2.0"))),
+        )
+        assertEquals(
+            -1,
+            LedgerCalc.duplicateIndex(txs, "2026-12-22", LedgerCalc.Tx(side = LedgerCalc.SIDE_SPLIT, quantity = d("0.5"))),
+        )
     }
 }

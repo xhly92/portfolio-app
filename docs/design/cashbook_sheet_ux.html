@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>记一笔 · 分类两行 + 左右滑动 · 我的组合</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #07090C;
+    font-family: "Inter", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    padding: 20px 22px 26px 22px;
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+  }
+  .col { width: 390px; }
+  .col-label { color: #9CA3AF; font-size: 12px; font-weight: 700; letter-spacing: .3px; margin: 0 0 8px 4px; }
+  .col-note { color: #6B7280; font-size: 11px; line-height: 16px; margin: 8px 4px 0 4px; }
+  .frame {
+    width: 390px; height: 844px; border-radius: 30px; overflow: hidden;
+    position: relative; display: flex; flex-direction: column;
+  }
+
+  /* ---------------- 浅色 ---------------- */
+  .light { color: #12151A; background: #F4F6FA; }
+  .light {
+    background-image:
+      radial-gradient(520px 320px at 12% -6%, rgba(194,215,255,0.42) 0%, rgba(194,215,255,0) 62%),
+      radial-gradient(460px 300px at 96% 4%, rgba(255,210,184,0.34) 0%, rgba(255,210,184,0) 60%);
+  }
+  .light .txt-2 { color: #6B7280; }
+  .light .txt-3 { color: #A6ADB8; }
+  .light .seg { background: rgba(18,21,26,0.05); }
+  .light .seg .on { background: #FFFFFF; border: 1px solid rgba(18,21,26,0.10); box-shadow: 0 1px 3px rgba(18,21,26,0.10); }
+  .light .circ { background: rgba(18,21,26,0.06); color: #6B7280; }
+  .light .catcell.on .circ { background: #111827; color: #FFFFFF; }
+  .light .catcell.on .cname { color: #12151A; }
+  .light .submit { background: #111827; color: #FFFFFF; }
+  .light .sheet { background: #F7F9FC; border-top: 1px solid rgba(255,255,255,0.9); box-shadow: 0 -12px 30px rgba(15,23,42,0.10); }
+  .light .field { background: rgba(18,21,26,0.055); }
+  .light .sw { background: #111827; }
+  .light .sw b { background: #FFFFFF; }
+  .light .dim-screen { background: rgba(18,21,26,0.16); }
+  .light .own-seg { background: rgba(18,21,26,0.05); }
+  .light .own-seg .on { background: #FFFFFF; border: 1px solid rgba(18,21,26,0.10); box-shadow: 0 1px 3px rgba(18,21,26,0.10); }
+  .light .cashchip { background: rgba(18,21,26,0.055); }
+  .light .cashchip.on { background: #FFFFFF; border: 1px solid rgba(18,21,26,0.10); box-shadow: 0 1px 3px rgba(18,21,26,0.10); }
+  .light .dot { background: rgba(18,21,26,0.20); }
+  .light .dot.on { background: #12151A; }
+
+  /* ---------------- 深色 ---------------- */
+  .dark { background: #0B0E13; color: #F3F4F6; }
+  .dark .txt-2 { color: #A1A8B3; }
+  .dark .txt-3 { color: #6B7280; }
+  .dark .seg { background: #1F2530; }
+  .dark .seg .on { background: #2F3A49; border: 1px solid rgba(255,255,255,0.18); }
+  .dark .circ { background: #1F2530; color: #A1A8B3; }
+  .dark .catcell.on .circ { background: #46536B; color: #FFFFFF; border: 1px solid rgba(255,255,255,0.26); }
+  .dark .catcell.on .cname { color: #F3F4F6; }
+  .dark .submit { background: #333D4F; color: #F5F7FA; }
+  .dark .sheet { background: #10141A; border-top: 1px solid rgba(255,255,255,0.08); box-shadow: 0 -12px 30px rgba(0,0,0,0.45); }
+  .dark .field { background: #1F2530; }
+  .dark .sw { background: #C7CEDB; }
+  .dark .sw b { background: #10141A; }
+  .dark .dim-screen { background: rgba(0,0,0,0.55); }
+  .dark .own-seg { background: #1F2530; }
+  .dark .own-seg .on { background: #46536B; color: #FFFFFF; border: 1px solid rgba(255,255,255,0.26); }
+  .dark .cashchip { background: #1F2530; }
+  .dark .cashchip.on { background: #2F3A49; border: 1px solid rgba(255,255,255,0.18); }
+  .dark .dot { background: rgba(255,255,255,0.20); }
+  .dark .dot.on { background: #F3F4F6; }
+
+  /* ---------------- 公共 ---------------- */
+  .header {
+    height: 58px; display: flex; align-items: center; padding: 0 18px; flex: none;
+    font-size: 22px; font-weight: 700; letter-spacing: -0.3px;
+  }
+  .header .right { margin-left: auto; font-size: 12.5px; font-weight: 600; opacity: .7; }
+  .content { padding: 2px 16px 0 16px; display: flex; flex-direction: column; gap: 10px; }
+  .monthbar { display: flex; align-items: center; justify-content: center; gap: 16px; }
+  .monthbar .ar { font-size: 15px; opacity: .4; }
+  .monthbar .m { font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .dim-screen { position: absolute; inset: 0; backdrop-filter: blur(2px); }
+
+  /* 弹框：固定 92% 屏高 */
+  .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    height: 92%; border-radius: 24px 24px 0 0;
+    display: flex; flex-direction: column;
+  }
+  .grab { width: 36px; height: 4px; border-radius: 999px; margin: 8px auto 0 auto; background: #A6ADB8; opacity: .5; flex: none; }
+  .sheet-head { display: flex; align-items: center; padding: 8px 16px; flex: none; }
+  .sheet-head .t { font-size: 18px; font-weight: 700; }
+  .sheet-head .x {
+    margin-left: auto; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    font-size: 12px; opacity: .55;
+  }
+  .light .sheet-head .x { background: rgba(18,21,26,0.06); }
+  .dark .sheet-head .x { background: #1F2530; }
+
+  .sheet-body { flex: 1; min-height: 0; padding: 0 16px; position: relative; }
+
+  .seg { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; height: 34px; flex: none; }
+  .seg span { flex: 1; height: 30px; display: flex; align-items: center; justify-content: center; font-size: 12.5px; font-weight: 500; border-radius: 999px; border: 1px solid transparent; }
+  .seg .on { font-weight: 600; }
+
+  .amount-box { padding: 9px 2px 0 2px; display: flex; align-items: baseline; }
+  .amount-box .cur { font-size: 20px; font-weight: 600; margin-right: 4px; }
+  .amount-box .big { font-size: 32px; font-weight: 700; letter-spacing: -1px; font-variant-numeric: tabular-nums; }
+  .amount-box .zero { color: #A6ADB8; }
+  .preview { font-size: 11.5px; padding: 4px 2px 8px 2px; }
+
+  /* 分类只有 2 行（4 列 × 2 行一页），横向滑动翻页 */
+  .catgrid { display: grid; grid-template-columns: repeat(4, 1fr); row-gap: 8px; column-gap: 4px; }
+  .catcell { display: flex; flex-direction: column; align-items: center; padding: 1px 0; }
+  .circ { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+  .circ svg { width: 20px; height: 20px; display: block; }
+  .cname { font-size: 10.5px; margin-top: 4px; line-height: 13px; }
+  .catcell.on .cname { font-weight: 600; }
+
+  .dots { display: flex; align-items: center; justify-content: center; gap: 6px; padding-top: 8px; }
+  .dots .dot { width: 5px; height: 5px; border-radius: 999px; display: block; opacity: .45; }
+  .dots .dot.on { width: 14px; opacity: 1; }
+
+  .ownblock { margin-top: 8px; border-radius: 12px; padding: 8px 12px; }
+  .light .ownblock { background: rgba(18,21,26,0.055); }
+  .dark .ownblock { background: #1F2530; }
+  .ownrow { display: flex; align-items: center; gap: 10px; }
+  .ownrow .lb { font-size: 13px; flex: none; }
+  .own-seg { margin-left: auto; display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; height: 30px; width: 112px; }
+  .own-seg span { flex: 1; height: 26px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 500; border-radius: 999px; border: 1px solid transparent; }
+  .own-seg .on { font-weight: 600; }
+  .own-hint { font-size: 11px; margin-top: 4px; line-height: 15px; }
+
+  .field { height: 42px; border-radius: 12px; display: flex; align-items: center; padding: 0 12px; gap: 10px; font-size: 13px; }
+  .field .val { margin-left: auto; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  .field .hint { margin-left: auto; font-size: 11.5px; }
+  .field .sub { font-size: 11px; line-height: 15px; margin-top: 1px; }
+  .sw { width: 44px; height: 26px; border-radius: 999px; position: relative; flex: none; }
+  .sw b { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; display: block; }
+
+  .cashchips { display: flex; gap: 8px; margin-top: 8px; }
+  .cashchip { flex: 1; height: 32px; border-radius: 999px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 500; border: 1px solid transparent; }
+  .cashchip.on { font-weight: 600; }
+
+  .sheet-footer { flex: none; padding: 10px 16px 0 16px; }
+  .submit {
+    height: 48px; border-radius: 999px; display: flex; align-items: center; justify-content: center;
+    font-size: 14px; font-weight: 600;
+  }
+  .home-ind { height: 12px; display: flex; align-items: center; justify-content: center; flex: none; margin-top: 8px; margin-bottom: 4px; }
+  .home-ind i { width: 110px; height: 4px; border-radius: 999px; background: rgba(128,128,128,.45); display: block; }
+</style>
+</head>
+<body>
+
+  <!-- ========== ① 支出第 1 页（浅色） ========== -->
+  <div class="col">
+    <div class="col-label">① 支出 · 第 1 页（8 类，浅色）</div>
+    <div class="frame light">
+      <div class="header">收支 <span class="right">月报 · ＋ 记一笔</span></div>
+      <div class="content">
+        <div class="monthbar"><span class="ar">‹</span><span class="m">2026年12月</span><span class="ar">›</span></div>
+      </div>
+      <div class="dim-screen"></div>
+
+      <div class="sheet">
+        <div class="grab"></div>
+        <div class="sheet-head"><div class="t">记一笔</div><div class="x">✕</div></div>
+
+        <div class="sheet-body">
+          <div class="seg"><span class="on">支出</span><span>收入</span></div>
+
+          <div class="amount-box"><span class="cur">¥</span><span class="big">86.50</span></div>
+          <div class="preview txt-3">计入现金 · 招商银行 ¥12,345 → ¥12,258.50</div>
+
+          <div class="catgrid" data-sel="餐饮" data-cats="page1"></div>
+          <div class="dots"><i class="dot on"></i><i class="dot"></i></div>
+
+          <div class="ownblock">
+            <div class="ownrow">
+              <span class="lb txt-2">这笔算谁的</span>
+              <div class="own-seg"><span class="on">自己</span><span>家庭</span></div>
+            </div>
+            <div class="own-hint txt-3">默认「自己」：亲情卡刷的也是你自己的支出</div>
+          </div>
+
+          <div style="height:8px"></div>
+          <div class="field"><span class="txt-2">日期</span><span class="val">2026-12-29</span><span class="hint txt-3">点选</span></div>
+          <div style="height:8px"></div>
+          <div class="field"><span class="txt-2">备注</span><span class="hint txt-3">可选，最多 50 字</span></div>
+          <div style="height:8px"></div>
+          <div class="field" style="height:56px">
+            <div style="flex:1;min-width:0">
+              <div style="font-size:13px">计入家庭现金</div>
+              <div class="sub txt-3">记完后从「招商银行」自动加减</div>
+            </div>
+            <div class="sw"><b></b></div>
+          </div>
+          <div class="cashchips">
+            <span class="cashchip">老婆兴业银行</span><span class="cashchip">兴业银行</span><span class="cashchip on">招商银行</span>
+          </div>
+        </div>
+
+        <div class="sheet-footer">
+          <div class="submit">保 存</div>
+        </div>
+        <div class="home-ind"><i></i></div>
+      </div>
+    </div>
+    <div class="col-note">分类区只占 2 行（4 列 × 2 行 = 8 个/页）；第 1 页：餐饮 → 数码。下方小点提示还有第 2 页，整块左右滑翻页。</div>
+  </div>
+
+  <!-- ========== ② 支出第 2 页（浅色，左滑后） ========== -->
+  <div class="col">
+    <div class="col-label">② 支出 · 左滑到第 2 页（剩下 8 类，浅色）</div>
+    <div class="frame light">
+      <div class="header">收支 <span class="right">月报 · ＋ 记一笔</span></div>
+      <div class="content">
+        <div class="monthbar"><span class="ar">‹</span><span class="m">2026年12月</span><span class="ar">›</span></div>
+      </div>
+      <div class="dim-screen"></div>
+
+      <div class="sheet">
+        <div class="grab"></div>
+        <div class="sheet-head"><div class="t">记一笔</div><div class="x">✕</div></div>
+
+        <div class="sheet-body">
+          <div class="seg"><span class="on">支出</span><span>收入</span></div>
+
+          <div class="amount-box"><span class="cur">¥</span><span class="big">86.50</span></div>
+          <div class="preview txt-3">计入现金 · 招商银行 ¥12,345 → ¥12,258.50</div>
+
+          <div class="catgrid" data-sel="医疗" data-cats="page2"></div>
+          <div class="dots"><i class="dot"></i><i class="dot on"></i></div>
+
+          <div class="ownblock">
+            <div class="ownrow">
+              <span class="lb txt-2">这笔算谁的</span>
+              <div class="own-seg"><span class="on">自己</span><span>家庭</span></div>
+            </div>
+            <div class="own-hint txt-3">默认「自己」：亲情卡刷的也是你自己的支出</div>
+          </div>
+
+          <div style="height:8px"></div>
+          <div class="field"><span class="txt-2">日期</span><span class="val">2026-12-29</span><span class="hint txt-3">点选</span></div>
+          <div style="height:8px"></div>
+          <div class="field"><span class="txt-2">备注</span><span class="hint txt-3">可选，最多 50 字</span></div>
+          <div style="height:8px"></div>
+          <div class="field" style="height:56px">
+            <div style="flex:1;min-width:0">
+              <div style="font-size:13px">计入家庭现金</div>
+              <div class="sub txt-3">记完后从「招商银行」自动加减</div>
+            </div>
+            <div class="sw"><b></b></div>
+          </div>
+          <div class="cashchips">
+            <span class="cashchip">老婆兴业银行</span><span class="cashchip">兴业银行</span><span class="cashchip on">招商银行</span>
+          </div>
+        </div>
+
+        <div class="sheet-footer">
+          <div class="submit">保 存</div>
+        </div>
+        <div class="home-ind"><i></i></div>
+      </div>
+    </div>
+    <div class="col-note">第 2 页（医疗 → 其他）。每页高度完全一样，左右滑时面板高度不跳；编辑老记录会直接停在该分类所在页。</div>
+  </div>
+
+  <!-- ========== ③ 收入（浅色） ========== -->
+  <div class="col">
+    <div class="col-label">③ 收入 · 浅色（8 类正好一页，不出小点）</div>
+    <div class="frame light">
+      <div class="header">收支 <span class="right">月报 · ＋ 记一笔</span></div>
+      <div class="content">
+        <div class="monthbar"><span class="ar">‹</span><span class="m">2026年12月</span><span class="ar">›</span></div>
+      </div>
+      <div class="dim-screen"></div>
+
+      <div class="sheet">
+        <div class="grab"></div>
+        <div class="sheet-head"><div class="t">记一笔</div><div class="x">✕</div></div>
+
+        <div class="sheet-body">
+          <div class="seg"><span>支出</span><span class="on">收入</span></div>
+
+          <div class="amount-box"><span class="cur">¥</span><span class="big zero">0.00</span></div>
+          <div class="preview txt-3">计入现金 · 招商银行 ¥12,345 → ¥12,345</div>
+
+          <div class="catgrid" data-sel="工资" data-cats="income"></div>
+
+          <div style="height:8px"></div>
+          <div class="field"><span class="txt-2">日期</span><span class="val">2026-12-29</span><span class="hint txt-3">点选</span></div>
+          <div style="height:8px"></div>
+          <div class="field"><span class="txt-2">备注</span><span class="hint txt-3">可选，最多 50 字</span></div>
+          <div style="height:8px"></div>
+          <div class="field" style="height:56px">
+            <div style="flex:1;min-width:0">
+              <div style="font-size:13px">计入家庭现金</div>
+              <div class="sub txt-3">记完后从「招商银行」自动加减</div>
+            </div>
+            <div class="sw"><b></b></div>
+          </div>
+          <div class="cashchips">
+            <span class="cashchip">老婆兴业银行</span><span class="cashchip">兴业银行</span><span class="cashchip on">招商银行</span>
+          </div>
+        </div>
+
+        <div class="sheet-footer">
+          <div class="submit">保 存</div>
+        </div>
+        <div class="home-ind"><i></i></div>
+      </div>
+    </div>
+    <div class="col-note">收入 8 类一页放完，不出现页码小点、不能滑；面板高度、保存按钮位置与支出完全一致。</div>
+  </div>
+
+  <!-- ========== ④ 支出第 1 页（深色） ========== -->
+  <div class="col">
+    <div class="col-label">④ 支出 · 第 1 页（深色）</div>
+    <div class="frame dark">
+      <div class="header">收支 <span class="right">月报 · ＋ 记一笔</span></div>
+      <div class="content">
+        <div class="monthbar"><span class="ar">‹</span><span class="m">2026年12月</span><span class="ar">›</span></div>
+      </div>
+      <div class="dim-screen"></div>
+
+      <div class="sheet">
+        <div class="grab"></div>
+        <div class="sheet-head"><div class="t">记一笔</div><div class="x">✕</div></div>
+
+        <div class="sheet-body">
+          <div class="seg"><span class="on">支出</span><span>收入</span></div>
+
+          <div class="amount-box"><span class="cur">¥</span><span class="big">86.50</span></div>
+          <div class="preview txt-3">计入现金 · 招商银行 ¥12,345 → ¥12,258.50</div>
+
+          <div class="catgrid" data-sel="餐饮" data-cats="page1"></div>
+          <div class="dots"><i class="dot on"></i><i class="dot"></i></div>
+
+          <div class="ownblock">
+            <div class="ownrow">
+              <span class="lb txt-2">这笔算谁的</span>
+              <div class="own-seg"><span class="on">自己</span><span>家庭</span></div>
+            </div>
+            <div class="own-hint txt-3">默认「自己」：亲情卡刷的也是你自己的支出</div>
+          </div>
+
+          <div style="height:8px"></div>
+          <div class="field"><span class="txt-2">日期</span><span class="val">2026-12-29</span><span class="hint txt-3">点选</span></div>
+          <div style="height:8px"></div>
+          <div class="field"><span class="txt-2">备注</span><span class="hint txt-3">可选，最多 50 字</span></div>
+          <div style="height:8px"></div>
+          <div class="field" style="height:56px">
+            <div style="flex:1;min-width:0">
+              <div style="font-size:13px">计入家庭现金</div>
+              <div class="sub txt-3">记完后从「招商银行」自动加减</div>
+            </div>
+            <div class="sw"><b></b></div>
+          </div>
+          <div class="cashchips">
+            <span class="cashchip">老婆兴业银行</span><span class="cashchip">兴业银行</span><span class="cashchip on">招商银行</span>
+          </div>
+        </div>
+
+        <div class="sheet-footer">
+          <div class="submit">保 存</div>
+        </div>
+        <div class="home-ind"><i></i></div>
+      </div>
+    </div>
+    <div class="col-note">深色同样：两行分类 + 页码小点，保存固定底部。</div>
+  </div>
+
+  <!-- ========== ⑤ 收入（深色） ========== -->
+  <div class="col">
+    <div class="col-label">⑤ 收入 · 深色</div>
+    <div class="frame dark">
+      <div class="header">收支 <span class="right">月报 · ＋ 记一笔</span></div>
+      <div class="content">
+        <div class="monthbar"><span class="ar">‹</span><span class="m">2026年12月</span><span class="ar">›</span></div>
+      </div>
+      <div class="dim-screen"></div>
+
+      <div class="sheet">
+        <div class="grab"></div>
+        <div class="sheet-head"><div class="t">记一笔</div><div class="x">✕</div></div>
+
+        <div class="sheet-body">
+          <div class="seg"><span>支出</span><span class="on">收入</span></div>
+
+          <div class="amount-box"><span class="cur">¥</span><span class="big zero">0.00</span></div>
+          <div class="preview txt-3">计入现金 · 招商银行 ¥12,345 → ¥12,345</div>
+
+          <div class="catgrid" data-sel="工资" data-cats="income"></div>
+
+          <div style="height:8px"></div>
+          <div class="field"><span class="txt-2">日期</span><span class="val">2026-12-29</span><span class="hint txt-3">点选</span></div>
+          <div style="height:8px"></div>
+          <div class="field"><span class="txt-2">备注</span><span class="hint txt-3">可选，最多 50 字</span></div>
+          <div style="height:8px"></div>
+          <div class="field" style="height:56px">
+            <div style="flex:1;min-width:0">
+              <div style="font-size:13px">计入家庭现金</div>
+              <div class="sub txt-3">记完后从「招商银行」自动加减</div>
+            </div>
+            <div class="sw"><b></b></div>
+          </div>
+          <div class="cashchips">
+            <span class="cashchip">老婆兴业银行</span><span class="cashchip">兴业银行</span><span class="cashchip on">招商银行</span>
+          </div>
+        </div>
+
+        <div class="sheet-footer">
+          <div class="submit">保 存</div>
+        </div>
+        <div class="home-ind"><i></i></div>
+      </div>
+    </div>
+    <div class="col-note">收入深色。五个画面：外框顶边同一条线，保存按钮同一条线。</div>
+  </div>
+
+<script>
+  const ICONS = {
+    "餐饮": "M3.6 11.2h16.8 M5.1 11.2a6.9 6.9 0 0 0 13.8 0 M9.2 7.8c0-1.2.9-1.7.9-2.8 M13.1 7.8c0-1.2.9-1.7.9-2.8",
+    "买菜": "M3.8 10.2h16.4l-1.4 8.2a1.9 1.9 0 0 1-1.9 1.6H7.1a1.9 1.9 0 0 1-1.9-1.6z M8.2 10.2a3.8 3.8 0 0 1 7.6 0 M9.4 13.6v3.2 M12 13.6v3.2 M14.6 13.6v3.2",
+    "交通": "M6.6 5.4 H17.4 A3 3 0 0 1 20.4 8.4 V14 A3 3 0 0 1 17.4 17 H6.6 A3 3 0 0 1 3.6 14 V8.4 A3 3 0 0 1 6.6 5.4 Z M3.6 12.6h16.8 M6.4 18 A1.4 1.4 0 1 0 9.2 18 A1.4 1.4 0 1 0 6.4 18 Z M14.8 18 A1.4 1.4 0 1 0 17.6 18 A1.4 1.4 0 1 0 14.8 18 Z",
+    "购物": "M5.6 8h12.8l-1.2 11.1a1.7 1.7 0 0 1-1.7 1.5H8.5a1.7 1.7 0 0 1-1.7-1.5z M9.1 8V6.7a2.9 2.9 0 0 1 5.8 0V8",
+    "日用": "M10.8 3.6 H13.2 A2.6 2.6 0 0 1 15.8 6.2 V17.8 A2.6 2.6 0 0 1 13.2 20.4 H10.8 A2.6 2.6 0 0 1 8.2 17.8 V6.2 A2.6 2.6 0 0 1 10.8 3.6 Z M8.2 8.6h7.6 M11 18.4h2",
+    "居住": "M4 10.6 12 4l8 6.6 M6 9.8V19a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9.8 M10.4 20v-4.8h3.2V20",
+    "服饰": "M9 4.6 12 6l3-1.4 3.4 2.5-1.7 2.6L15 9.6v10H9v-10l-1.7.1-1.7-2.6z",
+    "数码": "M9.6 3.6 H14.4 A2.6 2.6 0 0 1 17 6.2 V17.8 A2.6 2.6 0 0 1 14.4 20.4 H9.6 A2.6 2.6 0 0 1 7 17.8 V6.2 A2.6 2.6 0 0 1 9.6 3.6 Z M11 18.2h2",
+    "医疗": "M8.8 3.8 H15.2 A5 5 0 0 1 20.2 8.8 V15.2 A5 5 0 0 1 15.2 20.2 H8.8 A5 5 0 0 1 3.8 15.2 V8.8 A5 5 0 0 1 8.8 3.8 Z M12 8.4v7.2 M8.4 12h7.2",
+    "教育": "M12 6.6C10 5.2 7.7 4.8 4.6 5v13c3.1-.2 5.4.2 7.4 1.6 2-1.4 4.3-1.8 7.4-1.6V5c-3.1-.2-5.4.2-7.4 1.6z M12 6.6v13",
+    "娱乐": "M6.9 7 H17.1 A4 4 0 0 1 21.1 11 V13 A4 4 0 0 1 17.1 17 H6.9 A4 4 0 0 1 2.9 13 V11 A4 4 0 0 1 6.9 7 Z M7 10.2v3.6 M5.2 12h3.6 M14.9 11 A1 1 0 1 0 16.9 11 A1 1 0 1 0 14.9 11 Z M16.9 13.2 A1 1 0 1 0 18.9 13.2 A1 1 0 1 0 16.9 13.2 Z",
+    "旅行": "M21 4 3.4 11l5.8 2.3 1.8 4.9 2.9-4.4 6.6 2.4z M9.2 13.3 21 4",
+    "人情": "M5.4 9.6 H18.6 A1.8 1.8 0 0 1 20.4 11.4 V18.2 A1.8 1.8 0 0 1 18.6 20 H5.4 A1.8 1.8 0 0 1 3.6 18.2 V11.4 A1.8 1.8 0 0 1 5.4 9.6 Z M3.6 13.4h16.8 M12 9.6v10.4 M12 9.6C10.6 6.2 8.7 5.6 7.7 6.5c-1 1 .2 3 4.3 3.1 4.1-.1 5.3-2.1 4.3-3.1-1-.9-2.9-.3-4.3 3.1z",
+    "育儿": "M10.4 8 H13.6 A2 2 0 0 1 15.6 10 V18.4 A2 2 0 0 1 13.6 20.4 H10.4 A2 2 0 0 1 8.4 18.4 V10 A2 2 0 0 1 10.4 8 Z M10.2 8V6.2h3.6V8 M11 4h2 M8.4 12h7.2",
+    "宠物": "M5.2 10 A1.7 2.2 0 1 0 8.6 10 A1.7 2.2 0 1 0 5.2 10 Z M10.3 8.3 A1.7 2.2 0 1 0 13.7 8.3 A1.7 2.2 0 1 0 10.3 8.3 Z M15.4 10 A1.7 2.2 0 1 0 18.8 10 A1.7 2.2 0 1 0 15.4 10 Z M12 12.4c3 0 5.1 2 5.1 4 0 1.7-1.5 3-3.3 3-1 0-1.3-.4-1.8-.4s-.8.4-1.8.4c-1.8 0-3.3-1.3-3.3-3 0-2 2.1-4 5.1-4z",
+    "其他": "M3.6 12 A8.4 8.4 0 1 0 20.4 12 A8.4 8.4 0 1 0 3.6 12 Z M7.6 12 A1 1 0 1 0 9.6 12 A1 1 0 1 0 7.6 12 Z M11 12 A1 1 0 1 0 13 12 A1 1 0 1 0 11 12 Z M14.4 12 A1 1 0 1 0 16.4 12 A1 1 0 1 0 14.4 12 Z"
+  };
+  const INCOME_ICONS = {
+    "工资": "M5.3 6.6 H18.7 A2.4 2.4 0 0 1 21.1 9 V15 A2.4 2.4 0 0 1 18.7 17.4 H5.3 A2.4 2.4 0 0 1 2.9 15 V9 A2.4 2.4 0 0 1 5.3 6.6 Z M9.4 12 A2.6 2.6 0 1 0 14.6 12 A2.6 2.6 0 1 0 9.4 12 Z M6.2 9.6v4.8 M17.8 9.6v4.8",
+    "奖金": "M8 4.6h8v3.9a4 4 0 0 1-8 0z M8 6.2H5.6a2.4 2.4 0 0 0 2.4 2.4 M16 6.2h2.4A2.4 2.4 0 0 1 16 8.6 M12 12.5v3.4 M8.6 19.4h6.8 M10.4 15.9h3.2l.6 3.5h-4.4z",
+    "投资收益": "M3.4 20h17.2 M6.6 20v-5.8 M11 20V9.6 M15.4 20v-8.6 M19.8 20V6.2",
+    "红包": "M6 5.4 H18 A2.4 2.4 0 0 1 20.4 7.8 V16.2 A2.4 2.4 0 0 1 18 18.6 H6 A2.4 2.4 0 0 1 3.6 16.2 V7.8 A2.4 2.4 0 0 1 6 5.4 Z M3.6 6.4 12 13l8.4-6.6 M9.6 5.4c0 2.6 1 4 2.4 4s2.4-1.4 2.4-4",
+    "报销": "M6 3.6h12v16.8l-3-1.7-3 1.7-3-1.7-3 1.7z M9 8h6 M9 12h6",
+    "退款": "M4.6 11.4A7.8 7.8 0 1 1 7 17.6 M4.6 5.4v6h6",
+    "兼职": "M5.3 7.4 H18.7 A2.4 2.4 0 0 1 21.1 9.8 V16.8 A2.4 2.4 0 0 1 18.7 19.2 H5.3 A2.4 2.4 0 0 1 2.9 16.8 V9.8 A2.4 2.4 0 0 1 5.3 7.4 Z M9 7.4V6.2a1.8 1.8 0 0 1 1.8-1.8h2.4A1.8 1.8 0 0 1 15 6.2v1.2 M2.9 12.4h18.2",
+    "其他收入": "M3.6 12 A8.4 8.4 0 1 0 20.4 12 A8.4 8.4 0 1 0 3.6 12 Z M7.6 12 A1 1 0 1 0 9.6 12 A1 1 0 1 0 7.6 12 Z M11 12 A1 1 0 1 0 13 12 A1 1 0 1 0 11 12 Z M14.4 12 A1 1 0 1 0 16.4 12 A1 1 0 1 0 14.4 12 Z"
+  };
+  const CATS = ["餐饮","买菜","交通","购物","日用","居住","服饰","数码","医疗","教育","娱乐","旅行","人情","育儿","宠物","其他"];
+  const INCOME_CATS = ["工资","奖金","投资收益","红包","报销","退款","兼职","其他收入"];
+  const LISTS = { page1: CATS.slice(0, 8), page2: CATS.slice(8, 16), income: INCOME_CATS };
+  function iconSvg(name) {
+    const d = ICONS[name] || INCOME_ICONS[name] || ICONS["其他"];
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="' + d + '"/></svg>';
+  }
+  document.querySelectorAll('.catgrid').forEach(function (g) {
+    const sel = g.dataset.sel;
+    const list = LISTS[g.dataset.cats] || CATS;
+    g.innerHTML = list.map(function (n) {
+      return '<div class="catcell' + (n === sel ? ' on' : '') + '"><div class="circ">' + iconSvg(n) + '</div><div class="cname">' + n + '</div></div>';
+    }).join('');
+  });
+</script>
+</body>
+</html>

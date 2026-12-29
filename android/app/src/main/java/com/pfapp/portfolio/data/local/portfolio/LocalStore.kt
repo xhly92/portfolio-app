@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -36,9 +37,17 @@ data class LocalDataCounts(
     val familyMonths: Int = 0,
     val familyDays: Int = 0,
     val aiReports: Int = 0,
+    /** 日常收支流水条数 */
+    val cashTx: Int = 0,
 ) {
     val isEmpty: Boolean get() = portfolios == 0 && familyItems == 0 && aiReports == 0
 }
+
+/** 导入预检：目标组合库内已有记录的指纹集合（算法见 [ImportParser.txFingerprint] / [ImportParser.holdingFingerprint]）。 */
+data class ImportExisting(
+    val txKeys: Set<String> = emptySet(),
+    val holdingKeys: Set<String> = emptySet(),
+)
 
 /** 统一数值/时间格式：写入本地库和备份文件永远是 6 位小数字符串 + ISO8601 UTC。 */
 object LocalFormat {
@@ -104,12 +113,15 @@ data class LocalAssetInfo(
 class LocalStore @Inject constructor(
     private val db: PortfolioDatabase,
     private val settingsRepository: SettingsRepository,
+    private val changeBackupScheduler: com.pfapp.portfolio.data.backup.AutoBackupScheduler,
     @IoDispatcher private val io: CoroutineDispatcher,
 ) {
     private val dao get() = db.portfolioDao()
 
     private suspend fun touchModified() {
         runCatching { settingsRepository.markDataModified() }
+        // 改动即备份：只置标记并确保后台循环在跑，本身零耗时，绝不阻塞写库流程
+        runCatching { changeBackupScheduler.onDataChanged() }
     }
 
     /**
@@ -137,6 +149,7 @@ class LocalStore @Inject constructor(
             familyMonths = dao.familyMonths().size,
             familyDays = dao.familyDays().size,
             aiReports = dao.aiReports().size,
+            cashTx = dao.cashTx().size,
         )
     }
 
@@ -266,6 +279,8 @@ class LocalStore @Inject constructor(
         db.withTransaction {
             dao.clearTransactions()
             dao.clearOpenings()
+            dao.clearCashTx()
+            dao.clearPortfolioCashTxs()
             dao.clearHoldings()
             dao.clearDailySnapshots()
             dao.clearPortfolios()
@@ -364,6 +379,7 @@ class LocalStore @Inject constructor(
         db.withTransaction {
             dao.deleteTransactionsOf(id)
             dao.deleteOpeningsOf(id)
+            dao.deletePortfolioCashTxsOf(id)
             dao.deletePortfolio(id)
         }
         touchModified()
@@ -541,6 +557,8 @@ class LocalStore @Inject constructor(
         metalForm: String?,
         grams: BigDecimal?,
         unitPrice: BigDecimal?,
+        isKinship: Boolean = false,
+        cardNo: String? = null,
     ): String = withContext(io) {
         val now = LocalFormat.nowIso()
         val targetId = id ?: java.util.UUID.randomUUID().toString()
@@ -562,6 +580,8 @@ class LocalStore @Inject constructor(
                     metalForm = metalForm,
                     grams = grams?.let { LocalFormat.money(it.toPlainString()) },
                     unitPrice = unitPrice?.let { LocalFormat.money(it.toPlainString()) },
+                    isKinship = category == "cash" && isKinship,
+                    cardNo = if (category == "cash" && isKinship) cardNo?.trim()?.takeIf { it.isNotEmpty() } else null,
                     createdAt = old?.createdAt ?: now,
                     updatedAt = now,
                 ),
@@ -574,6 +594,174 @@ class LocalStore @Inject constructor(
     suspend fun deleteFamilyItem(id: String) = withContext(io) {
         dao.deleteFamilyItem(id)
         touchModified()
+    }
+
+    // ---------------- 日常收支（现金流水） ----------------
+
+    /** 一条可联动的现金条目（资产页「现金」分类下的一条），面板里让用户选「记完从哪扣」。 */
+    data class CashItem(
+        val id: String,
+        val name: String,
+        val balance: BigDecimal,
+        val currency: String,
+        /** 是否亲情卡条目：记账选中它时，这笔支出在明细里带「亲情卡」、月报单列小计 */
+        val isKinship: Boolean = false,
+    )
+
+    /** 本机现金条目（资产页 category=cash），按创建时间；面板里默认选第一条。 */
+    suspend fun cashItems(): List<CashItem> = withContext(io) {
+        dao.familyItems()
+            .filter { it.category == "cash" }
+            .map {
+                CashItem(
+                    id = it.id,
+                    name = it.name.ifBlank { "现金" },
+                    balance = it.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                    currency = it.currency,
+                    isKinship = it.isKinship,
+                )
+            }
+    }
+
+    /** 全部收支流水（日期倒序、同日新记的在前），收支页 / 月报 / 资产页卡片共用。 */
+    suspend fun cashTxs(): List<CashbookCalc.Tx> = withContext(io) {
+        dao.cashTx()
+            .map { it.toCashTx() }
+            .sortedWith(compareByDescending<CashbookCalc.Tx> { it.date }.thenByDescending { it.createdAt ?: "" })
+    }
+
+    private fun LocalCashTxEntity.toCashTx(): CashbookCalc.Tx = CashbookCalc.Tx(
+        id = id,
+        direction = direction,
+        amount = amount.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+        category = category,
+        date = runCatching { LocalDate.parse(txDate) }.getOrDefault(LocalDate.now()),
+        note = note,
+        cashItemId = cashItemId,
+        tag = CashbookCalc.canonicalTag(tag),
+        createdAt = createdAt,
+    )
+
+    private fun cashDeltaOf(direction: String, amount: BigDecimal): BigDecimal =
+        if (direction == CashbookCalc.DIRECTION_INCOME) amount else amount.negate()
+
+    /** 给某条家庭现金条目加减余额（条目被删了就当没联动，不阻止记账）。 */
+    private suspend fun adjustCashItem(itemId: String?, delta: BigDecimal) {
+        if (itemId.isNullOrBlank() || delta.signum() == 0) return
+        val item = dao.familyItem(itemId) ?: return
+        val next = (item.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO).add(delta)
+        dao.upsertFamilyItems(
+            listOf(
+                item.copy(
+                    amount = LocalFormat.money(next.toPlainString()),
+                    updatedAt = LocalFormat.nowIso(),
+                ),
+            ),
+        )
+    }
+
+    /**
+     * 记一笔收支。`cashItemId` 非空时同步加减该现金条目余额（收入加、支出减），
+     * 与流水写入放在同一个事务里，避免「记上了但现金没动」。
+     */
+    suspend fun addCashTx(
+        direction: String,
+        amount: BigDecimal,
+        category: String,
+        date: String,
+        note: String?,
+        cashItemId: String?,
+        tag: String = CashbookCalc.TAG_SELF,
+    ): String = withContext(io) {
+        val id = java.util.UUID.randomUUID().toString()
+        val now = LocalFormat.nowIso()
+        val normalizedTag = if (direction == CashbookCalc.DIRECTION_INCOME) CashbookCalc.TAG_SELF else CashbookCalc.canonicalTag(tag)
+        db.withTransaction {
+            dao.upsertCashTx(
+                listOf(
+                    LocalCashTxEntity(
+                        id = id,
+                        direction = direction,
+                        amount = LocalFormat.money(amount.toPlainString()),
+                        category = category,
+                        txDate = date,
+                        note = note?.trim()?.takeIf { it.isNotEmpty() },
+                        cashItemId = cashItemId,
+                        tag = normalizedTag,
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                ),
+            )
+            adjustCashItem(cashItemId, cashDeltaOf(direction, amount))
+        }
+        touchModified()
+        id
+    }
+
+    /** 改一笔：先把旧金额在旧现金条目上还原，再按新值扣到新现金条目上（改方向 / 改卡都不会算错）。 */
+    suspend fun updateCashTx(
+        id: String,
+        direction: String,
+        amount: BigDecimal,
+        category: String,
+        date: String,
+        note: String?,
+        cashItemId: String?,
+        tag: String = CashbookCalc.TAG_SELF,
+    ): Boolean = withContext(io) {
+        val cur = dao.cashTxById(id) ?: return@withContext false
+        val oldAmount = cur.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        val normalizedTag = if (direction == CashbookCalc.DIRECTION_INCOME) CashbookCalc.TAG_SELF else CashbookCalc.canonicalTag(tag)
+        db.withTransaction {
+            dao.upsertCashTx(
+                listOf(
+                    cur.copy(
+                        direction = direction,
+                        amount = LocalFormat.money(amount.toPlainString()),
+                        category = category,
+                        txDate = date,
+                        note = note?.trim()?.takeIf { it.isNotEmpty() },
+                        cashItemId = cashItemId,
+                        tag = normalizedTag,
+                        updatedAt = LocalFormat.nowIso(),
+                    ),
+                ),
+            )
+            adjustCashItem(cur.cashItemId, cashDeltaOf(cur.direction, oldAmount).negate())
+            adjustCashItem(cashItemId, cashDeltaOf(direction, amount))
+        }
+        touchModified()
+        true
+    }
+
+    /** 删一笔：现金条目按旧值还原，并留一份快照供 Snackbar 撤销。 */
+    suspend fun deleteCashTx(id: String): Boolean = withContext(io) {
+        val cur = dao.cashTxById(id) ?: return@withContext false
+        lastDeletedCash = cur
+        db.withTransaction {
+            dao.deleteCashTx(id)
+            adjustCashItem(cur.cashItemId, cashDeltaOf(cur.direction, cur.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO).negate())
+        }
+        touchModified()
+        true
+    }
+
+    /** 最近一次删除的收支（只存进程内存；再删一笔就覆盖）。 */
+    private var lastDeletedCash: LocalCashTxEntity? = null
+
+    /** 撤销最近一次删除：原 id / createdAt 原样插回，并把现金影响补回去。 */
+    suspend fun undoDeleteCashTx(id: String): Boolean = withContext(io) {
+        val snap = lastDeletedCash ?: return@withContext false
+        if (snap.id != id) return@withContext false
+        if (dao.cashTxById(id) != null) return@withContext false
+        db.withTransaction {
+            dao.upsertCashTx(listOf(snap))
+            adjustCashItem(snap.cashItemId, cashDeltaOf(snap.direction, snap.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO))
+        }
+        lastDeletedCash = null
+        touchModified()
+        true
     }
 
     // ---------------- 交易流水台账（记账与收益） ----------------
@@ -788,6 +976,9 @@ class LocalStore @Inject constructor(
                 }
                 val liveRecords = live.mapIndexed { index, tx ->
                     val step = steps.getOrNull(index)
+                    val dripSibling = if (tx.linkId != null) {
+                        list.firstOrNull { it.linkId == tx.linkId && it.id != tx.id && it.side == LedgerCalc.SIDE_BUY }
+                    } else null
                     TransactionRecord(
                         id = tx.id,
                         symbolKey = symbolKey,
@@ -804,6 +995,9 @@ class LocalStore @Inject constructor(
                         archived = false,
                         realizedDelta = step?.realizedDelta ?: BigDecimal.ZERO,
                         cashFlow = step?.cashFlow ?: BigDecimal.ZERO,
+                        dividendMode = tx.dividendMode,
+                        reinvestPrice = dripSibling?.price?.toBigDecimalOrNull(),
+                        autoGenerated = tx.side == LedgerCalc.SIDE_BUY && tx.linkId != null,
                     )
                 }
                 rows += liveRecords
@@ -943,37 +1137,343 @@ class LocalStore @Inject constructor(
         assetName: String? = null,
         assetType: String? = null,
         assetPrice: BigDecimal? = null,
+        /** 仅分红：CASH（现金到账）/ REINVEST（再投资）；null 等于 CASH */
+        dividendMode: String? = null,
+        /** 仅分红再投资：成交价（缺省用当前价）；填了就会自动生成一笔配对的买入流水 */
+        reinvestPrice: BigDecimal? = null,
     ): String = withContext(io) {
         val id = java.util.UUID.randomUUID().toString()
+        val mode = if (side == LedgerCalc.SIDE_DIVIDEND) {
+            if (dividendMode == PortfolioCashCalc.MODE_REINVEST) PortfolioCashCalc.MODE_REINVEST else PortfolioCashCalc.MODE_CASH
+        } else null
+        if (mode == PortfolioCashCalc.MODE_REINVEST) {
+            val net = PortfolioCashCalc.dividendNet(amount, fee)
+            require(PortfolioCashCalc.reinvestQuantity(net, reinvestPrice ?: BigDecimal.ZERO).signum() > 0) {
+                "再投资需要填写有效的成交价（且分红净额大于 0）"
+            }
+        }
         db.withTransaction {
             val now = LocalFormat.nowIso()
             ensurePortfolioOpening(portfolioId)
             ensureSymbolOpening(portfolioId, symbolKey)
             val asset = mergeAssetMeta(symbolKey, assetName, assetType, assetPrice, now)
-            dao.upsertTransactions(
-                listOf(
-                    LocalTransactionEntity(
-                        id = id,
+            val currency = asset?.currency?.takeIf { it.isNotBlank() }
+                ?: symbolCurrency(symbolKey, emptyMap())
+            val cleanNote = note?.trim()?.takeIf { it.isNotEmpty() }
+            val linkId = if (mode == PortfolioCashCalc.MODE_REINVEST) "drip-$id" else null
+            val orig = LocalTransactionEntity(
+                id = id,
+                portfolioId = portfolioId,
+                symbolKey = symbolKey,
+                side = side,
+                tradeDate = tradeDate,
+                quantity = LocalFormat.money(quantity.toPlainString()),
+                price = LocalFormat.money(price.toPlainString()),
+                amount = LocalFormat.money(amount.toPlainString()),
+                fee = LocalFormat.money(fee.toPlainString()),
+                currency = currency,
+                note = cleanNote,
+                dividendMode = mode,
+                linkId = linkId,
+                createdAt = now,
+                updatedAt = now,
+            )
+            val extra = mutableListOf<LocalTransactionEntity>()
+            when {
+                mode == PortfolioCashCalc.MODE_REINVEST -> {
+                    // 再投资（DRIP）：分红照常 +已实现，另生成一笔配对的买入（成本 = 分红净额，股数 = 净额 ÷ 成交价）
+                    val net = PortfolioCashCalc.dividendNet(amount, fee)
+                    val px = reinvestPrice ?: BigDecimal.ZERO
+                    val qty = PortfolioCashCalc.reinvestQuantity(net, px)
+                    extra += LocalTransactionEntity(
+                        id = "$id-buy",
                         portfolioId = portfolioId,
                         symbolKey = symbolKey,
-                        side = side,
+                        side = LedgerCalc.SIDE_BUY,
                         tradeDate = tradeDate,
-                        quantity = LocalFormat.money(quantity.toPlainString()),
-                        price = LocalFormat.money(price.toPlainString()),
-                        amount = LocalFormat.money(amount.toPlainString()),
-                        fee = LocalFormat.money(fee.toPlainString()),
-                        currency = asset?.currency?.takeIf { it.isNotBlank() }
-                            ?: symbolCurrency(symbolKey, emptyMap()),
+                        quantity = LocalFormat.money(qty.toPlainString()),
+                        price = LocalFormat.money(px.toPlainString()),
+                        amount = LocalFormat.money(net.toPlainString()),
+                        fee = LocalFormat.money("0"),
+                        currency = currency,
+                        note = "分红再投资",
+                        linkId = linkId,
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                }
+                mode == PortfolioCashCalc.MODE_CASH -> insertDividendCashTxLocked(
+                    portfolioId = portfolioId,
+                    symbolKey = symbolKey,
+                    txId = id,
+                    amount = amount,
+                    fee = fee,
+                    currency = currency,
+                    tradeDate = tradeDate,
+                    now = now,
+                )
+            }
+            dao.upsertTransactions(listOf(orig) + extra)
+            settlePortfolio(portfolioId, fx)
+        }
+        touchModified()
+        id
+    }
+
+    /** 分红现金到账：写一条 `local_portfolio_cash_tx`（净额 = 金额 − 费用，原币种；余额读取时再折基准币种）。 */
+    private suspend fun insertDividendCashTxLocked(
+        portfolioId: String,
+        symbolKey: String,
+        txId: String,
+        amount: BigDecimal,
+        fee: BigDecimal,
+        currency: String,
+        tradeDate: String,
+        now: String,
+    ) {
+        val net = PortfolioCashCalc.dividendNet(amount, fee)
+        if (net.signum() <= 0) return
+        dao.upsertPortfolioCashTxs(
+            listOf(
+                LocalPortfolioCashTxEntity(
+                    id = "div-$txId",
+                    portfolioId = portfolioId,
+                    kind = PortfolioCashCalc.KIND_DIVIDEND,
+                    amount = LocalFormat.money(net.toPlainString()),
+                    currency = currency,
+                    tradeDate = tradeDate,
+                    note = symbolKey,
+                    txId = txId,
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            ),
+        )
+    }
+
+    /**
+     * 改一笔流水后同步现金 / 再投资配对：
+     * - 先清掉旧的关联（配对买入 + 现金到账行）；
+     * - 再按新的去向重建（现金到账 → 现金流水；再投资 → 新配对买入；改成非分红 → 都不建）。
+     */
+    private suspend fun syncDividendLinksLocked(
+        cur: LocalTransactionEntity,
+        edited: LocalTransactionEntity,
+        mode: String?,
+        reinvestPrice: BigDecimal?,
+        now: String,
+    ) {
+        // 清旧
+        cur.linkId?.let { link ->
+            dao.transactionsOf(cur.portfolioId)
+                .filter { it.linkId == link && it.id != cur.id }
+                .forEach { dao.deleteTransaction(it.id) }
+        }
+        dao.deletePortfolioCashTxByTxId(cur.id)
+        if (edited.side != LedgerCalc.SIDE_DIVIDEND) return
+        val amount = edited.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        val fee = edited.fee.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        when (mode) {
+            PortfolioCashCalc.MODE_REINVEST -> {
+                val net = PortfolioCashCalc.dividendNet(amount, fee)
+                val px = reinvestPrice ?: BigDecimal.ZERO
+                val qty = PortfolioCashCalc.reinvestQuantity(net, px)
+                if (qty.signum() <= 0) return
+                val linkId = "drip-${edited.id}"
+                dao.upsertTransactions(
+                    listOf(
+                        edited.copy(linkId = linkId),
+                        LocalTransactionEntity(
+                            id = "${edited.id}-buy",
+                            portfolioId = edited.portfolioId,
+                            symbolKey = edited.symbolKey,
+                            side = LedgerCalc.SIDE_BUY,
+                            tradeDate = edited.tradeDate,
+                            quantity = LocalFormat.money(qty.toPlainString()),
+                            price = LocalFormat.money(px.toPlainString()),
+                            amount = LocalFormat.money(net.toPlainString()),
+                            fee = LocalFormat.money("0"),
+                            currency = edited.currency,
+                            note = "分红再投资",
+                            linkId = linkId,
+                            createdAt = now,
+                            updatedAt = now,
+                        ),
+                    ),
+                )
+            }
+            else -> {
+                dao.upsertTransactions(listOf(edited.copy(linkId = null)))
+                insertDividendCashTxLocked(
+                    portfolioId = edited.portfolioId,
+                    symbolKey = edited.symbolKey,
+                    txId = edited.id,
+                    amount = amount,
+                    fee = fee,
+                    currency = edited.currency,
+                    tradeDate = edited.tradeDate,
+                    now = now,
+                )
+            }
+        }
+    }
+
+    // ---------------- 组合现金：手动存入 / 取出 / 明细 ----------------
+
+    /** 现金明细页数据（金额已折成组合基准币种）。 */
+    data class PortfolioCashPage(
+        val portfolioId: String,
+        val portfolioName: String,
+        val baseCurrency: String,
+        val balance: BigDecimal = BigDecimal.ZERO,
+        /** 组合累计已实现盈亏（沿用流水口径，不受现金影响） */
+        val realized: BigDecimal = BigDecimal.ZERO,
+        /** 分红再投资累计（组合基准币种） */
+        val reinvested: BigDecimal = BigDecimal.ZERO,
+        val summary: PortfolioCashCalc.Summary = PortfolioCashCalc.Summary(),
+        /** 按日期倒序，金额为原币种（与 [PortfolioCashPage.baseCurrency] 不一致的会在读取时折算） */
+        val txs: List<PortfolioCashCalc.CashTx> = emptyList(),
+    )
+
+    private fun parseCashTx(e: LocalPortfolioCashTxEntity): PortfolioCashCalc.CashTx = PortfolioCashCalc.CashTx(
+        id = e.id,
+        kind = e.kind,
+        amount = e.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+        tradeDate = e.tradeDate,
+        note = e.note,
+        txId = e.txId,
+        currency = e.currency,
+        createdAt = e.createdAt,
+    )
+
+    /** 某组合的现金折算余额（组合基准币种）：每行按原币种 → 基准币种换算后求和。 */
+    private suspend fun cashBalanceOfLocked(portfolioId: String, base: String, fx: FxRates): BigDecimal =
+        PortfolioCashCalc.balance(
+            dao.portfolioCashTxsOf(portfolioId).map {
+                val tx = parseCashTx(it)
+                val amt = fx.convert(tx.amount, tx.currency.ifBlank { base }, base)
+                tx.copy(amount = amt)
+            },
+        )
+
+    suspend fun portfolioCashPage(portfolioId: String, fx: FxRates): PortfolioCashPage? = withContext(io) {
+        val pf = dao.portfolio(portfolioId) ?: return@withContext null
+        val base = pf.baseCurrency.ifBlank { "CNY" }
+        val rows = dao.portfolioCashTxsOf(portfolioId).map { e ->
+            val tx = parseCashTx(e)
+            val amt = fx.convert(tx.amount, tx.currency.ifBlank { base }, base)
+            tx.copy(amount = amt, currency = base)
+        }
+        val realized = pf.realizedPnl.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        // 已再投资 = 分红流水里去向=REINVEST 的净额合计（折基准币种）
+        val reinvested = dao.transactionsOf(portfolioId)
+            .filter { it.archived == 0 && it.side == LedgerCalc.SIDE_DIVIDEND && it.dividendMode == PortfolioCashCalc.MODE_REINVEST }
+            .fold(BigDecimal.ZERO) { acc, t ->
+                val net = PortfolioCashCalc.dividendNet(
+                    t.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                    t.fee.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                )
+                acc.add(fx.convert(net, t.currency.ifBlank { base }, base), MC)
+            }.setScale(6, RoundingMode.HALF_UP)
+        PortfolioCashPage(
+            portfolioId = portfolioId,
+            portfolioName = pf.name,
+            baseCurrency = base,
+            balance = PortfolioCashCalc.balance(rows),
+            realized = realized,
+            reinvested = reinvested,
+            summary = PortfolioCashCalc.summarize(rows),
+            txs = rows,
+        )
+    }
+
+    /** 手动存入（kind=DEPOSIT）/ 取出（kind=WITHDRAW），金额为组合基准币种；取出不能超过当前余额。 */
+    suspend fun addManualCashTx(
+        portfolioId: String,
+        kind: String,
+        amount: BigDecimal,
+        tradeDate: String,
+        note: String?,
+        fx: FxRates,
+    ): String = withContext(io) {
+        require(kind == PortfolioCashCalc.KIND_DEPOSIT || kind == PortfolioCashCalc.KIND_WITHDRAW) { "只支持存入 / 取出" }
+        val amt = amount.setScale(6, RoundingMode.HALF_UP)
+        require(amt.signum() > 0) { "金额要大于 0" }
+        val id = java.util.UUID.randomUUID().toString()
+        db.withTransaction {
+            val pf = dao.portfolio(portfolioId) ?: throw IllegalArgumentException("组合不存在")
+            val base = pf.baseCurrency.ifBlank { "CNY" }
+            if (kind == PortfolioCashCalc.KIND_WITHDRAW) {
+                val bal = cashBalanceOfLocked(portfolioId, base, fx)
+                require(bal >= amt) { "取出金额不能超过当前现金余额" }
+            }
+            val now = LocalFormat.nowIso()
+            dao.upsertPortfolioCashTxs(
+                listOf(
+                    LocalPortfolioCashTxEntity(
+                        id = id,
+                        portfolioId = portfolioId,
+                        kind = kind,
+                        amount = LocalFormat.money(amt.toPlainString()),
+                        currency = base,
+                        tradeDate = tradeDate,
                         note = note?.trim()?.takeIf { it.isNotEmpty() },
                         createdAt = now,
                         updatedAt = now,
                     ),
                 ),
             )
-            settlePortfolio(portfolioId, fx)
         }
         touchModified()
         id
+    }
+
+    /** 改手动存入 / 取出（分红行只能去流水页改那笔分红）。 */
+    suspend fun updateManualCashTx(
+        id: String,
+        kind: String,
+        amount: BigDecimal,
+        tradeDate: String,
+        note: String?,
+        fx: FxRates,
+    ): Boolean = withContext(io) {
+        val cur = dao.portfolioCashTx(id) ?: return@withContext false
+        if (cur.kind == PortfolioCashCalc.KIND_DIVIDEND) return@withContext false
+        val amt = amount.setScale(6, RoundingMode.HALF_UP)
+        require(amt.signum() > 0) { "金额要大于 0" }
+        val pf = dao.portfolio(cur.portfolioId) ?: return@withContext false
+        val base = pf.baseCurrency.ifBlank { "CNY" }
+        if (kind == PortfolioCashCalc.KIND_WITHDRAW) {
+            val others = dao.portfolioCashTxsOf(cur.portfolioId).filter { it.id != cur.id }.map { e ->
+                val tx = parseCashTx(e)
+                tx.copy(amount = fx.convert(tx.amount, tx.currency.ifBlank { base }, base))
+            }
+            require(PortfolioCashCalc.balance(others) >= amt) { "取出金额不能超过当前现金余额" }
+        }
+        db.withTransaction {
+            dao.upsertPortfolioCashTxs(
+                listOf(
+                    cur.copy(
+                        kind = kind,
+                        amount = LocalFormat.money(amt.toPlainString()),
+                        tradeDate = tradeDate,
+                        note = note?.trim()?.takeIf { it.isNotEmpty() },
+                        updatedAt = LocalFormat.nowIso(),
+                    ),
+                ),
+            )
+        }
+        touchModified()
+        true
+    }
+
+    /** 删手动存入 / 取出（分红到账行只能通过改 / 删那笔分红联动删除）。 */
+    suspend fun deleteManualCashTx(id: String): Boolean = withContext(io) {
+        val cur = dao.portfolioCashTx(id) ?: return@withContext false
+        if (cur.kind == PortfolioCashCalc.KIND_DIVIDEND) return@withContext false
+        dao.deletePortfolioCashTx(id)
+        touchModified()
+        true
     }
 
     /**
@@ -1033,39 +1533,126 @@ class LocalStore @Inject constructor(
         fee: BigDecimal,
         note: String?,
         fx: FxRates,
+        dividendMode: String? = null,
+        reinvestPrice: BigDecimal? = null,
     ): Boolean = withContext(io) {
         val cur = dao.transaction(id) ?: return@withContext false
         if (cur.archived == 1) return@withContext false
+        // 分红再投资自动生成的买入行跟着分红那笔走，不单独改
+        if (cur.side == LedgerCalc.SIDE_BUY && cur.linkId != null) return@withContext false
+        val mode = if (side == LedgerCalc.SIDE_DIVIDEND) {
+            if (dividendMode == PortfolioCashCalc.MODE_REINVEST) PortfolioCashCalc.MODE_REINVEST else PortfolioCashCalc.MODE_CASH
+        } else null
+        if (mode == PortfolioCashCalc.MODE_REINVEST) {
+            val net = PortfolioCashCalc.dividendNet(amount, fee)
+            require(PortfolioCashCalc.reinvestQuantity(net, reinvestPrice ?: BigDecimal.ZERO).signum() > 0) {
+                "再投资需要填写有效的成交价（且分红净额大于 0）"
+            }
+        }
         db.withTransaction {
-            dao.upsertTransactions(
-                listOf(
-                    cur.copy(
-                        side = side,
-                        tradeDate = tradeDate,
-                        quantity = LocalFormat.money(quantity.toPlainString()),
-                        price = LocalFormat.money(price.toPlainString()),
-                        amount = LocalFormat.money(amount.toPlainString()),
-                        fee = LocalFormat.money(fee.toPlainString()),
-                        note = note?.trim()?.takeIf { it.isNotEmpty() },
-                        updatedAt = LocalFormat.nowIso(),
-                    ),
-                ),
+            val now = LocalFormat.nowIso()
+            val edited = cur.copy(
+                side = side,
+                tradeDate = tradeDate,
+                quantity = LocalFormat.money(quantity.toPlainString()),
+                price = LocalFormat.money(price.toPlainString()),
+                amount = LocalFormat.money(amount.toPlainString()),
+                fee = LocalFormat.money(fee.toPlainString()),
+                note = note?.trim()?.takeIf { it.isNotEmpty() },
+                dividendMode = mode,
+                updatedAt = now,
             )
+            syncDividendLinksLocked(cur, edited, mode, reinvestPrice, now)
             settlePortfolio(cur.portfolioId, fx)
         }
         touchModified()
         true
     }
 
-    /** 删一笔：同样从期初重放，保证删完的状态与手算一致。 */
+    /** 删一笔：同样从期初重放，保证删完的状态与手算一致；分红再投资 / 现金到账同行删除。 */
     suspend fun deleteTransaction(id: String, fx: FxRates): Boolean = withContext(io) {
         val cur = dao.transaction(id) ?: return@withContext false
+        if (cur.side == LedgerCalc.SIDE_BUY && cur.linkId != null) return@withContext false
+        // 留一份「删除前快照」供 Snackbar 撤销：原 id / createdAt 原样插回，同日排序不变
+        val open = dao.opening(cur.portfolioId, cur.symbolKey)
+        val sibling = cur.linkId?.let { link ->
+            dao.transactionsOf(cur.portfolioId).firstOrNull { it.linkId == link && it.id != cur.id }
+        }
+        val cash = dao.portfolioCashTxByTxId(cur.id)
+        lastDeleted = DeletedSnapshot(cur, open?.openQuantity, open?.openAvgCost, sibling, cash)
         db.withTransaction {
+            sibling?.let { dao.deleteTransaction(it.id) }
+            dao.deletePortfolioCashTxByTxId(cur.id)
             dao.deleteTransaction(id)
             settlePortfolio(cur.portfolioId, fx)
         }
         touchModified()
         true
+    }
+
+    /** 最近一次删除的流水 + 当时该标的的期初（只存进程内存，不落盘；再删一笔就覆盖）。 */
+    private var lastDeleted: DeletedSnapshot? = null
+
+    private data class DeletedSnapshot(
+        val entity: LocalTransactionEntity,
+        val openQuantity: String?,
+        val openAvgCost: String?,
+        /** 再投资配对的另一笔（分红 ↔ 买入），一并恢复 */
+        val sibling: LocalTransactionEntity? = null,
+        /** 分红现金到账行 */
+        val cash: LocalPortfolioCashTxEntity? = null,
+    )
+
+    /**
+     * 撤销最近一次删除：原样插回（id / createdAt / archived 都不变）再重新结算。
+     * 只允许撤销「最近删的那一笔」；期间组合被删、流水已存在、或该标的期初变过
+     * （手改持仓会把流水折进期初）都拒绝，避免把旧账叠到新期初上。
+     */
+    suspend fun undoDeleteTransaction(id: String, fx: FxRates): Boolean = withContext(io) {
+        val snap = lastDeleted ?: return@withContext false
+        val e = snap.entity
+        if (e.id != id) return@withContext false
+        if (dao.portfolio(e.portfolioId) == null) return@withContext false
+        if (dao.transaction(e.id) != null) return@withContext false
+        val open = dao.opening(e.portfolioId, e.symbolKey)
+        if (open?.openQuantity != snap.openQuantity || open?.openAvgCost != snap.openAvgCost) {
+            return@withContext false
+        }
+        db.withTransaction {
+            dao.upsertTransactions(listOf(e))
+            snap.sibling?.let { dao.upsertTransactions(listOf(it)) }
+            snap.cash?.let { dao.upsertPortfolioCashTxs(listOf(it)) }
+            settlePortfolio(e.portfolioId, fx)
+        }
+        lastDeleted = null
+        touchModified()
+        true
+    }
+
+    /** 导入预检用：目标组合库内已有的流水 / 持仓指纹（含已归档流水），判断「疑似已存在」。 */
+    suspend fun importExisting(portfolioId: String): ImportExisting = withContext(io) {
+        val txs = dao.transactionsOf(portfolioId)
+        val holdings = dao.holdingsOf(portfolioId)
+        ImportExisting(
+            txKeys = txs.map {
+                ImportParser.txFingerprint(
+                    symbolKey = it.symbolKey,
+                    side = it.side,
+                    tradeDate = it.tradeDate,
+                    quantity = it.quantity.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                    price = it.price.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                    amount = it.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                    fee = it.fee.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                )
+            }.toSet(),
+            holdingKeys = holdings.map {
+                ImportParser.holdingFingerprint(
+                    symbolKey = it.symbolKey,
+                    quantity = it.quantity.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                    avgCost = it.avgCost.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                )
+            }.toSet(),
+        )
     }
 
     /**

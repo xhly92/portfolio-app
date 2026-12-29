@@ -37,6 +37,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -50,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -61,6 +64,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -184,6 +188,14 @@ fun itemSubtitle(item: FamilyAssetItem): String? {
             }
             if (parts.isNotEmpty()) lines += parts.joinToString(" · ")
         }
+        FamilyAssetCategory.CASH -> {
+            // 亲情卡条目：副标题「亲情卡 · 尾号 8888」（卡号只露尾号，完整卡号只存本机）
+            if (item.isKinship) {
+                val digits = item.cardNo?.filter { it.isDigit() }.orEmpty()
+                val tail = if (digits.length >= 4) digits.takeLast(4) else item.cardNo?.trim().orEmpty()
+                lines += if (tail.isNotEmpty()) "亲情卡 · 尾号 $tail" else "亲情卡"
+            }
+        }
         else -> Unit
     }
     item.note?.takeIf { it.isNotBlank() }?.let { lines += it }
@@ -251,10 +263,15 @@ fun NetWorthHeroCard(
         Spacer(Modifier.height(3.dp))
         HeroNetWorthBalance(summary = summary, hidden = hidden)
         Spacer(Modifier.height(1.dp))
-        // 底部一行：左侧更新时间，右侧汇率（纯文字，无胶囊底色；汇率来自组合页最近一次的缓存）
+        // 底部一行：左侧口径/更新时间，右侧汇率（纯文字，无胶囊底色；汇率来自组合页最近一次的缓存）
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val leftText = if (empty) {
+                "还没有盘点过"
+            } else {
+                "投资按实时市值 · 随组合行情同步刷新"
+            }
             Text(
-                text = if (empty) "还没有盘点过" else "更新于 ${formatMonthLabel(summary!!.monthLabel)}",
+                text = leftText,
                 color = TextTertiary,
                 fontSize = 11.sp,
                 maxLines = 1,
@@ -402,6 +419,18 @@ fun AssetCompositionCard(summary: FamilyAssetSummary, hidden: Boolean, modifier:
  * 环厚 15dp（旧版是实心饼）、扇区间留 2.2° 呼吸缝、底部先铺 7% 墨色细轨道；
  * 引导线 1dp（灰 45%）+ 4dp 彩色端点，标签与环之间留白，百分比不再压进扇区里。
  */
+private data class PieLabelLayout(
+    val index: Int,
+    val right: Boolean,
+    val y: Float,
+    val nameLayout: TextLayoutResult,
+    val pctLayout: TextLayoutResult,
+    val amtLayout: TextLayoutResult,
+    val lineW: Float,
+    val blockW: Float,
+    val blockH: Float,
+)
+
 @Composable
 private fun CompositionPie(assets: List<FamilyAssetCategorySummary>, hidden: Boolean) {
     val sliceColors = assets.map { categoryColor(it.key) }
@@ -414,172 +443,197 @@ private fun CompositionPie(assets: List<FamilyAssetCategorySummary>, hidden: Boo
     val trackColor = DividerColor
     val centerTitleColor = TextTertiary
     val centerValueColor = TextPrimary
-    Canvas(
+    // v1.48.6：把文字测量、标签布局与避让计算全部放进 drawWithCache 的缓存构建阶段。
+    // 原来全写在 Canvas 的 draw 块里，滚动时（资产页挂了 Haze 内容源后整块会重放绘制）每帧要重新 measure
+    // 十几个 TextLayout，单帧可达 30~40ms；现在只有尺寸/数据变化才重算，滚动期间只重放轻量的绘制指令。
+    Spacer(
         Modifier
             .fillMaxWidth()
-            .height(156.dp),
-    ) {
-        if (total.signum() <= 0) return@Canvas
-        val w = size.width
-        val h = size.height
-        val cx = w / 2f
-        val cy = h / 2f
-        val strokePx = 15.dp.toPx()
-        val sideSpace = 104.dp.toPx()
-        val radius = minOf(w * 0.5f - sideSpace, h * 0.5f - 14.dp.toPx()).coerceAtLeast(46.dp.toPx())
-        val topLeft = Offset(cx - radius, cy - radius)
-        val arcSize = Size(radius * 2f, radius * 2f)
-        val totalD = total.toDouble()
-        val sweeps = assets.map { cat -> ((cat.value.toDouble() / totalD) * 360.0).toFloat().coerceAtLeast(0f) }
-        val gapDeg = if (assets.size > 1) 2.2f else 0f
+            .height(156.dp)
+            .drawWithCache {
+                if (total.signum() <= 0) {
+                    onDrawBehind { }
+                } else {
+                    val w = size.width
+                    val h = size.height
+                    val cx = w / 2f
+                    val cy = h / 2f
+                    val strokePx = 15.dp.toPx()
+                    val sideSpace = 104.dp.toPx()
+                    val radius = minOf(w * 0.5f - sideSpace, h * 0.5f - 14.dp.toPx()).coerceAtLeast(46.dp.toPx())
+                    val topLeft = Offset(cx - radius, cy - radius)
+                    val arcSize = Size(radius * 2f, radius * 2f)
+                    val totalD = total.toDouble()
+                    val sweeps = assets.map { cat -> ((cat.value.toDouble() / totalD) * 360.0).toFloat().coerceAtLeast(0f) }
+                    val gapDeg = if (assets.size > 1) 2.2f else 0f
 
-        // 1) 细轨道 + 扇区弧
-        drawArc(
-            color = trackColor,
-            startAngle = 0f,
-            sweepAngle = 360f,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = strokePx, cap = StrokeCap.Butt),
-        )
-        var start = -90f
-        sweeps.forEachIndexed { index, sweep ->
-            if (sweep > gapDeg) {
-                drawArc(
-                    color = sliceColors[index],
-                    startAngle = start + gapDeg / 2f,
-                    sweepAngle = sweep - gapDeg,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokePx, cap = StrokeCap.Butt),
-                )
-            }
-            start += sweep
-        }
+                    // 圆心：总资产 + 金额
+                    val titleLayout = measurer.measure(
+                        "总资产",
+                        TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.Normal, color = centerTitleColor),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    val valueLayout = measurer.measure(
+                        maskAmountIf(hidden, formatCompactCny(total)),
+                        TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = centerValueColor),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    val centerBlockH = titleLayout.size.height + 3.dp.toPx() + valueLayout.size.height
 
-        // 2) 圆心：总资产 + 金额（环内留白足够，字不压环）
-        run {
-            val titleLayout = measurer.measure(
-                "总资产",
-                TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.Normal, color = centerTitleColor),
-                maxLines = 1,
-                softWrap = false,
-            )
-            val valueLayout = measurer.measure(
-                maskAmountIf(hidden, formatCompactCny(total)),
-                TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = centerValueColor),
-                maxLines = 1,
-                softWrap = false,
-            )
-            val blockH = titleLayout.size.height + 3.dp.toPx() + valueLayout.size.height
-            val topY = cy - blockH / 2f
-            drawText(titleLayout, topLeft = Offset(cx - titleLayout.size.width / 2f, topY))
-            drawText(
-                valueLayout,
-                topLeft = Offset(cx - valueLayout.size.width / 2f, topY + titleLayout.size.height + 3.dp.toPx()),
-            )
-        }
+                    // 外侧标签：先按与原来一致的规则做两侧避让，再一次性测量每个标签的文字宽度
+                    val outerR = radius + strokePx / 2f
+                    val labelLayouts: List<PieLabelLayout> = if (assets.size > 1) {
+                        val minGap = 42.dp.toPx()
+                        val halfBlock = 18.dp.toPx()
+                        val specs = mutableListOf<PieLabelSpec>()
+                        var a0 = -90f
+                        sweeps.forEachIndexed { index, sweep ->
+                            val mid = a0 + sweep / 2f
+                            a0 += sweep
+                            if (sweep < 6f) return@forEachIndexed
+                            val rad = Math.toRadians(mid.toDouble())
+                            val right = cos(rad) >= 0f
+                            val y = (cy + sin(rad).toFloat() * outerR)
+                                .coerceIn(halfBlock + 2.dp.toPx(), h - halfBlock - 2.dp.toPx())
+                            specs += PieLabelSpec(
+                                index = index,
+                                right = right,
+                                y = y,
+                                name = assets[index].label,
+                                amount = maskAmountIf(hidden, formatCompactCny(assets[index].value)),
+                            )
+                        }
+                        listOf(true, false).forEach { isRight ->
+                            val side = specs.filter { it.right == isRight }.sortedBy { it.y }
+                            for (i in 1 until side.size) {
+                                if (side[i].y < side[i - 1].y + minGap) side[i].y = side[i - 1].y + minGap
+                            }
+                            if (side.isNotEmpty() && side.last().y > h - halfBlock - 2.dp.toPx()) {
+                                var limit = h - halfBlock - 2.dp.toPx()
+                                for (i in side.indices.reversed()) {
+                                    if (side[i].y > limit) side[i].y = limit
+                                    limit = side[i].y - minGap
+                                }
+                            }
+                        }
+                        val maxLabelW = (w * 0.5f - outerR - 8.dp.toPx()).coerceAtLeast(48.dp.toPx())
+                        val namePctGap = 4.dp.toPx()
+                        val gapPx = 4.dp.toPx()
+                        specs.map { spec ->
+                            val pctText = formatSlicePct(assets[spec.index].weight)
+                            // 先量百分比（预算 50%），再用剩下的宽度量类别名，保证「48.7%」完整显示
+                            val pctLayout = measurer.measure(
+                                pctText, pctStyle, maxLines = 1, overflow = TextOverflow.Visible, softWrap = false,
+                                constraints = androidx.compose.ui.unit.Constraints(
+                                    maxWidth = (maxLabelW - 22.dp.toPx()).coerceAtLeast(30.dp.toPx()).toInt(),
+                                ),
+                            )
+                            val nameMaxW = (maxLabelW - pctLayout.size.width - namePctGap).coerceAtLeast(20.dp.toPx())
+                            val nameLayout = measurer.measure(
+                                spec.name, nameStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false,
+                                constraints = androidx.compose.ui.unit.Constraints(maxWidth = nameMaxW.toInt()),
+                            )
+                            val amtLayout = measurer.measure(
+                                spec.amount, amtStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false,
+                                constraints = androidx.compose.ui.unit.Constraints(maxWidth = maxLabelW.toInt()),
+                            )
+                            val lineW = nameLayout.size.width + gapPx + pctLayout.size.width
+                            val blockW = maxOf(lineW, amtLayout.size.width.toFloat())
+                            val blockH = nameLayout.size.height + 3.dp.toPx() + amtLayout.size.height
+                            PieLabelLayout(
+                                index = spec.index,
+                                right = spec.right,
+                                y = spec.y,
+                                nameLayout = nameLayout,
+                                pctLayout = pctLayout,
+                                amtLayout = amtLayout,
+                                lineW = lineW,
+                                blockW = blockW,
+                                blockH = blockH,
+                            )
+                        }
+                    } else {
+                        emptyList()
+                    }
 
-        // 3) 外侧标签：引导线 + 彩色端点 + 「类别 百分比 / 金额」（左右两侧各自避让重叠）
-        if (assets.size > 1) {
-            val outerR = radius + strokePx / 2f
-            val minGap = 42.dp.toPx()
-            val halfBlock = 18.dp.toPx()
-            val specs = mutableListOf<PieLabelSpec>()
-            var a0 = -90f
-            sweeps.forEachIndexed { index, sweep ->
-                val mid = a0 + sweep / 2f
-                a0 += sweep
-                if (sweep < 6f) return@forEachIndexed
-                val rad = Math.toRadians(mid.toDouble())
-                val right = cos(rad) >= 0f
-                val y = (cy + sin(rad).toFloat() * outerR)
-                    .coerceIn(halfBlock + 2.dp.toPx(), h - halfBlock - 2.dp.toPx())
-                specs += PieLabelSpec(
-                    index = index,
-                    right = right,
-                    y = y,
-                    name = assets[index].label,
-                    amount = maskAmountIf(hidden, formatCompactCny(assets[index].value)),
-                )
-            }
-            listOf(true, false).forEach { isRight ->
-                val side = specs.filter { it.right == isRight }.sortedBy { it.y }
-                for (i in 1 until side.size) {
-                    if (side[i].y < side[i - 1].y + minGap) side[i].y = side[i - 1].y + minGap
-                }
-                if (side.isNotEmpty() && side.last().y > h - halfBlock - 2.dp.toPx()) {
-                    var limit = h - halfBlock - 2.dp.toPx()
-                    for (i in side.indices.reversed()) {
-                        if (side[i].y > limit) side[i].y = limit
-                        limit = side[i].y - minGap
+                    onDrawBehind {
+                        // 1) 细轨道 + 扇区弧
+                        drawArc(
+                            color = trackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Butt),
+                        )
+                        var start = -90f
+                        sweeps.forEachIndexed { index, sweep ->
+                            if (sweep > gapDeg) {
+                                drawArc(
+                                    color = sliceColors[index],
+                                    startAngle = start + gapDeg / 2f,
+                                    sweepAngle = sweep - gapDeg,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = Stroke(width = strokePx, cap = StrokeCap.Butt),
+                                )
+                            }
+                            start += sweep
+                        }
+
+                        // 2) 圆心：总资产 + 金额
+                        val topY = cy - centerBlockH / 2f
+                        drawText(titleLayout, topLeft = Offset(cx - titleLayout.size.width / 2f, topY))
+                        drawText(
+                            valueLayout,
+                            topLeft = Offset(cx - valueLayout.size.width / 2f, topY + titleLayout.size.height + 3.dp.toPx()),
+                        )
+
+                        // 3) 外侧标签：引导线 + 彩色端点 + 「类别 百分比 / 金额」
+                        labelLayouts.forEach { label ->
+                            val dy = label.y - cy
+                            if (kotlin.math.abs(dy) >= outerR - 1f) return@forEach
+                            val edgeDx = kotlin.math.sqrt(outerR * outerR - dy * dy)
+                            val topYLabel = label.y - label.blockH / 2f
+                            val color = sliceColors[label.index]
+                            val dotR = 4.dp.toPx()
+                            if (label.right) {
+                                val lineStart = w - label.lineW
+                                drawText(label.nameLayout, topLeft = Offset(lineStart, topYLabel))
+                                drawText(label.pctLayout, topLeft = Offset(lineStart + label.nameLayout.size.width + 4.dp.toPx(), topYLabel), color = color)
+                                drawText(label.amtLayout, topLeft = Offset(w - label.amtLayout.size.width, topYLabel + label.nameLayout.size.height + 3.dp.toPx()))
+                                val dotX = w - label.blockW - 10.dp.toPx()
+                                drawLine(
+                                    color = lineColor,
+                                    start = Offset(cx + edgeDx + dotR, label.y),
+                                    end = Offset(dotX, label.y),
+                                    strokeWidth = 1.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                )
+                                drawCircle(color, dotR, Offset(cx + edgeDx, label.y))
+                            } else {
+                                drawText(label.nameLayout, topLeft = Offset(0f, topYLabel))
+                                drawText(label.pctLayout, topLeft = Offset(label.nameLayout.size.width + 4.dp.toPx(), topYLabel), color = color)
+                                drawText(label.amtLayout, topLeft = Offset(0f, topYLabel + label.nameLayout.size.height + 3.dp.toPx()))
+                                val dotX = label.blockW + 10.dp.toPx()
+                                drawLine(
+                                    color = lineColor,
+                                    start = Offset(dotX, label.y),
+                                    end = Offset(cx - edgeDx - dotR, label.y),
+                                    strokeWidth = 1.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                )
+                                drawCircle(color, dotR, Offset(cx - edgeDx, label.y))
+                            }
+                        }
                     }
                 }
-            }
-            val maxLabelW = (w * 0.5f - outerR - 8.dp.toPx()).coerceAtLeast(48.dp.toPx())
-            val namePctGap = 4.dp.toPx()
-            specs.forEach { spec ->
-                val pctText = formatSlicePct(assets[spec.index].weight)
-                // 先量百分比（预算 50%），再用剩下的宽度量类别名：
-                // 这样「48.7%」这类百分比一定能完整显示，超长类别名才会 ellipsis。
-                val pctLayout = measurer.measure(
-                    pctText, pctStyle, maxLines = 1, overflow = TextOverflow.Visible, softWrap = false,
-                    constraints = androidx.compose.ui.unit.Constraints(
-                        maxWidth = (maxLabelW - 22.dp.toPx()).coerceAtLeast(30.dp.toPx()).toInt(),
-                    ),
-                )
-                val nameMaxW = (maxLabelW - pctLayout.size.width - namePctGap).coerceAtLeast(20.dp.toPx())
-                val nameLayout = measurer.measure(
-                    spec.name, nameStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false,
-                    constraints = androidx.compose.ui.unit.Constraints(maxWidth = nameMaxW.toInt()),
-                )
-                val amtLayout = measurer.measure(
-                    spec.amount, amtStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false,
-                    constraints = androidx.compose.ui.unit.Constraints(maxWidth = maxLabelW.toInt()),
-                )
-                val gapPx = 4.dp.toPx()
-                val lineW = nameLayout.size.width + gapPx + pctLayout.size.width
-                val blockW = maxOf(lineW, amtLayout.size.width.toFloat())
-                val blockH = nameLayout.size.height + 3.dp.toPx() + amtLayout.size.height
-                val topY = spec.y - blockH / 2f
-                val color = sliceColors[spec.index]
-                val dotR = 4.dp.toPx()
-                val dy = spec.y - cy
-                if (kotlin.math.abs(dy) >= outerR - 1f) return@forEach
-                val edgeDx = kotlin.math.sqrt(outerR * outerR - dy * dy)
-                if (spec.right) {
-                    val lineStart = w - lineW
-                    drawText(nameLayout, topLeft = Offset(lineStart, topY))
-                    drawText(pctLayout, topLeft = Offset(lineStart + nameLayout.size.width + gapPx, topY), color = color)
-                    drawText(amtLayout, topLeft = Offset(w - amtLayout.size.width, topY + nameLayout.size.height + 3.dp.toPx()))
-                    val dotX = w - blockW - 10.dp.toPx()
-                    drawLine(
-                        color = lineColor,
-                        start = Offset(cx + edgeDx + dotR, spec.y),
-                        end = Offset(dotX, spec.y),
-                        strokeWidth = 1.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                    drawCircle(color, dotR, Offset(cx + edgeDx, spec.y))
-                } else {
-                    drawText(nameLayout, topLeft = Offset(0f, topY))
-                    drawText(pctLayout, topLeft = Offset(nameLayout.size.width + gapPx, topY), color = color)
-                    drawText(amtLayout, topLeft = Offset(0f, topY + nameLayout.size.height + 3.dp.toPx()))
-                    val dotX = blockW + 10.dp.toPx()
-                    drawLine(
-                        color = lineColor,
-                        start = Offset(dotX, spec.y),
-                        end = Offset(cx - edgeDx - dotR, spec.y),
-                        strokeWidth = 1.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                    drawCircle(color, dotR, Offset(cx - edgeDx, spec.y))
-                }
-            }
-        }
-    }
+            },
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -840,39 +894,52 @@ fun TrendEntryCard(
             if (points.isEmpty()) {
                 Text("每月第一次修改时自动记录一条快照，满两个月后这里会显示走势", fontSize = 12.sp, color = TextSecondary)
             } else {
-                Canvas(Modifier.fillMaxWidth().height(76.dp)) {
-                    val values = points.map { it.netWorth.toFloat() }
-                    val maxV = (values.maxOrNull() ?: 1f).coerceAtLeast(1f)
-                    val labelH = 18.dp.toPx()
-                    val chartH = size.height - labelH - 6.dp.toPx()
-                    // 两条浅网格线
-                    for (i in 0..1) {
-                        val y = chartH * i / 1f
-                        drawLine(gridColor.copy(alpha = 0.6f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
-                    }
-                    val n = points.size
-                    val slotW = size.width / n
-                    val barW = minOf(slotW * 0.42f, 22.dp.toPx())
-                    points.forEachIndexed { i, p ->
-                        val h = (p.netWorth.toFloat() / maxV).coerceIn(0.06f, 1f) * chartH
-                        val left = slotW * i + (slotW - barW) / 2f
-                        val top = chartH - h
-                        val brush = Brush.verticalGradient(
-                            listOf(barColors[0], barColors[1]),
-                            startY = top,
-                            endY = chartH,
-                        )
-                        drawRoundRect(
-                            brush = brush,
-                            topLeft = Offset(left, top),
-                            size = Size(barW, h),
-                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                        )
-                        val month = p.month.substringAfter("-").trimStart('0') + "月"
-                        val layout = measurer.measure(month, TextStyle(fontSize = 11.sp, color = labelColor))
-                        drawText(layout, topLeft = Offset(slotW * i + (slotW - layout.size.width) / 2f, chartH + 4.dp.toPx()))
-                    }
-                }
+Spacer(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(76.dp)
+                        .drawWithCache {
+                            val values = points.map { it.netWorth.toFloat() }
+                            val maxV = (values.maxOrNull() ?: 1f).coerceAtLeast(1f)
+                            val labelH = 18.dp.toPx()
+                            val chartH = size.height - labelH - 6.dp.toPx()
+                            val n = points.size
+                            val slotW = size.width / n
+                            val barW = minOf(slotW * 0.42f, 22.dp.toPx())
+                            val cornerR = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                            val labelStyle = TextStyle(fontSize = 11.sp, color = labelColor)
+                            // v1.48.6：柱体几何、渐变 Brush、月份文字测量一次算好并缓存，滚动重绘时不再重复 measure
+                            val monthLayouts = points.map { p ->
+                                measurer.measure(p.month.substringAfter("-").trimStart('0') + "月", labelStyle)
+                            }
+                            val bars = points.mapIndexed { i, p ->
+                                val h = (p.netWorth.toFloat() / maxV).coerceIn(0.06f, 1f) * chartH
+                                val left = slotW * i + (slotW - barW) / 2f
+                                val top = chartH - h
+                                Triple(
+                                    Offset(left, top),
+                                    Size(barW, h),
+                                    Brush.verticalGradient(
+                                        listOf(barColors[0], barColors[1]),
+                                        startY = top,
+                                        endY = chartH,
+                                    ),
+                                )
+                            }
+                            onDrawBehind {
+                                // 两条浅网格线
+                                for (i in 0..1) {
+                                    val y = chartH * i / 1f
+                                    drawLine(gridColor.copy(alpha = 0.6f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+                                }
+                                bars.forEachIndexed { i, (pos, sz, brush) ->
+                                    drawRoundRect(brush = brush, topLeft = pos, size = sz, cornerRadius = cornerR)
+                                    val layout = monthLayouts[i]
+                                    drawText(layout, topLeft = Offset(slotW * i + (slotW - layout.size.width) / 2f, chartH + 4.dp.toPx()))
+                                }
+                            }
+                        },
+                )
             }
         }
     }
@@ -1019,6 +1086,9 @@ fun FamilyAssetEditSheet(
     var priceText by remember(initial?.id) {
         mutableStateOf(initial?.unitPrice?.stripTrailingZeros()?.toPlainString() ?: "")
     }
+    // 现金条目 · 亲情卡：父母刷卡、钱从这张卡扣；记账选它时支出算自己的
+    var isKinship by remember(initial?.id) { mutableStateOf(initial?.isKinship ?: false) }
+    var cardNo by remember(initial?.id) { mutableStateOf(initial?.cardNo ?: "") }
     var showDatePicker by remember { mutableStateOf(false) }
     var showStartPicker by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -1151,6 +1221,12 @@ fun FamilyAssetEditSheet(
                         metalForm = if (category == FamilyAssetCategory.METAL) metalForm else null,
                         grams = if (category == FamilyAssetCategory.METAL) gramsValue else null,
                         unitPrice = if (category == FamilyAssetCategory.METAL) priceValue else null,
+                        isKinship = category == FamilyAssetCategory.CASH && isKinship,
+                        cardNo = if (category == FamilyAssetCategory.CASH && isKinship) {
+                            cardNo.trim().ifEmpty { null }
+                        } else {
+                            null
+                        },
                     ),
                 )
             }
@@ -1320,6 +1396,57 @@ fun FamilyAssetEditSheet(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SmallPill("CNY 人民币", currency == "CNY") { currency = "CNY" }
                                 SmallPill("USD 美元", currency == "USD") { currency = "USD" }
+                            }
+
+                            // 现金 · 亲情卡：开关 + 绑定卡号（选填）
+                            if (category == FamilyAssetCategory.CASH) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp)
+                                        .height(0.6.dp)
+                                        .background(DividerColor),
+                                )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("亲情卡", fontSize = 13.sp, color = TextPrimary)
+                                        Text(
+                                            "父母刷卡、钱从这张卡扣；记账时选它，支出算自己的",
+                                            fontSize = 11.sp,
+                                            color = TextTertiary,
+                                            lineHeight = 15.sp,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = isKinship,
+                                        onCheckedChange = { isKinship = it },
+                                        colors = SwitchDefaults.colors(
+                                            checkedTrackColor = if (LocalAppColors.current.isDark) ChipSelectedBg else ChipDark,
+                                            checkedThumbColor = OnChipDark,
+                                        ),
+                                    )
+                                }
+                                if (isKinship) {
+                                    Spacer(Modifier.height(10.dp))
+                                    SheetField(
+                                        value = cardNo,
+                                        onValueChange = { input ->
+                                            cardNo = input.filter { it.isDigit() || it == ' ' }.take(32)
+                                        },
+                                        placeholder = "绑定卡号（选填）",
+                                        keyboardType = KeyboardType.Number,
+                                        maxLength = 32,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        "只存在本机，列表只显示尾号",
+                                        fontSize = 11.sp,
+                                        color = TextTertiary,
+                                    )
+                                }
                             }
 
                             if (category == FamilyAssetCategory.FIXED) {

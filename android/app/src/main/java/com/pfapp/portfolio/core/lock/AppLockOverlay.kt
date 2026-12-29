@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -55,7 +56,15 @@ fun AppLockOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(PageBg),
+            .background(PageBg)
+            // 遮罩下方会预组合 App 页面，这里吞掉全部触摸事件，避免锁定时误触底层内容
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         AmbientAuroraBackground(modifier = Modifier.matchParentSize())

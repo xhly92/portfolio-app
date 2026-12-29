@@ -168,6 +168,10 @@ object ImportParser {
                 errors += ParseError(lineNo, raw, "第一列不是可识别的日期（2026-12-01 / 2026/12/01 / 20261201）")
                 return@forEach
             }
+            if (date > today) {
+                errors += ParseError(lineNo, raw, "成交日期 $date 晚于今天，请检查")
+                return@forEach
+            }
             val body = cells.drop(1)
             val sideIdx = body.indexOfFirst { SIDE_WORDS[it.uppercase()] != null }
             if (sideIdx < 0) {
@@ -403,4 +407,30 @@ object ImportParser {
         symbolKey.startsWith("HK:") -> "HK" to "HKD"
         else -> "US" to "USD"
     }
+
+    // ---------------- 导入去重指纹 ----------------
+
+    /** 数值统一成 6 位小数字符串，`2` 与 `2.000000` 视为同一个数。 */
+    private fun norm(v: BigDecimal): String = v.setScale(6, java.math.RoundingMode.HALF_UP).toPlainString()
+
+    /**
+     * 流水指纹：标的 + 方向 + 日期 + 数量 + 价格 + 金额 + 费用完全一致才算「疑似已存在」。
+     * 库内已有流水与待导入行用同一个函数算指纹，口径不会漂。
+     */
+    fun txFingerprint(
+        symbolKey: String,
+        side: String,
+        tradeDate: String,
+        quantity: BigDecimal,
+        price: BigDecimal,
+        amount: BigDecimal,
+        fee: BigDecimal,
+    ): String = listOf(
+        symbolKey.uppercase(), side, tradeDate,
+        norm(quantity), norm(price), norm(amount), norm(fee),
+    ).joinToString("|")
+
+    /** 持仓指纹：标的 + 数量 + 成本价完全一致（导入会按加权加仓，重复导同一份会翻倍）。 */
+    fun holdingFingerprint(symbolKey: String, quantity: BigDecimal, avgCost: BigDecimal): String =
+        listOf(symbolKey.uppercase(), norm(quantity), norm(avgCost)).joinToString("|")
 }

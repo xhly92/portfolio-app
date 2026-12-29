@@ -1,12 +1,5 @@
 package com.pfapp.portfolio.data.mapper
 
-import com.pfapp.portfolio.data.api.AiDiagnosisStateOutDto
-import com.pfapp.portfolio.data.api.AiDimensionOutDto
-import com.pfapp.portfolio.data.api.AiQuotaOutDto
-import com.pfapp.portfolio.data.api.AiReportOutDto
-import com.pfapp.portfolio.data.api.AiRiskItemOutDto
-import com.pfapp.portfolio.data.api.AiRiskOutDto
-import com.pfapp.portfolio.data.api.AiSuggestionOutDto
 import com.pfapp.portfolio.data.api.AlertOutDto
 import com.pfapp.portfolio.data.api.AllocationItemOutDto
 import com.pfapp.portfolio.data.api.AllocationOutDto
@@ -48,13 +41,6 @@ import com.pfapp.portfolio.data.api.SentimentOutDto
 import com.pfapp.portfolio.data.api.SnapshotPointOutDto
 import com.pfapp.portfolio.data.api.TodayPnlOutDto
 import com.pfapp.portfolio.data.api.WarningOutDto
-import com.pfapp.portfolio.domain.model.AiDiagnosisState
-import com.pfapp.portfolio.domain.model.AiDimension
-import com.pfapp.portfolio.domain.model.AiQuota
-import com.pfapp.portfolio.domain.model.AiReport
-import com.pfapp.portfolio.domain.model.AiRisk
-import com.pfapp.portfolio.domain.model.AiRiskItem
-import com.pfapp.portfolio.domain.model.AiSuggestion
 import com.pfapp.portfolio.domain.model.Alert
 import com.pfapp.portfolio.domain.model.Allocation
 import com.pfapp.portfolio.domain.model.AllocationSlice
@@ -576,50 +562,4 @@ fun PerformanceCurveOutDto.toDomain(): PerformanceCurve = PerformanceCurve(
     startDate = startDate,
     endDate = endDate,
     estimated = estimated,
-)
-
-// ---------- AI 诊断 ----------
-
-fun AiRiskOutDto.toDomain(): AiRisk = AiRisk(level = level, title = title, detail = detail)
-
-fun AiSuggestionOutDto.toDomain(): AiSuggestion = AiSuggestion(title = title, detail = detail, stage = stage)
-
-fun AiDimensionOutDto.toDomain(): AiDimension = AiDimension(
-    id = id, name = name, score = score, weight = weight, weighted = weighted,
-    status = status, problems = problems, basis = basis, infoGap = infoGap,
-)
-
-fun AiRiskItemOutDto.toDomain(): AiRiskItem = AiRiskItem(priority = priority, risk = risk, impact = impact, trigger = trigger)
-
-fun AiReportOutDto.toDomain(): AiReport = AiReport(
-    id = id,
-    headline = headline,
-    summary = summary,
-    risks = risks.map { it.toDomain() },
-    suggestions = suggestions.map { it.toDomain() },
-    watch = watch,
-    disclaimer = disclaimer,
-    healthScore = healthScore,
-    model = model,
-    createdAt = createdAt.instantOrNull(),
-    overview = overview,
-    totalScore = totalScore,
-    grade = grade,
-    dimensions = dimensions.map { it.toDomain() },
-    riskList = riskList.map { it.toDomain() },
-    infoGaps = infoGaps,
-)
-
-fun AiQuotaOutDto.toDomain(): AiQuota = AiQuota(limit = limit, used = used, remaining = remaining)
-
-fun AiDiagnosisStateOutDto.toDomain(): AiDiagnosisState = AiDiagnosisState(
-    enabled = enabled,
-    scope = scope,
-    portfolioName = portfolioName,
-    canGenerate = canGenerate,
-    reason = reason,
-    isCached = isCached,
-    isStale = isStale,
-    report = report?.toDomain(),
-    quota = quota.toDomain(),
 )

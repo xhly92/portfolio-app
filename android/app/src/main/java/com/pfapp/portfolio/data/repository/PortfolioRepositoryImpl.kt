@@ -2,13 +2,10 @@ package com.pfapp.portfolio.data.repository
 
 import com.pfapp.portfolio.core.event.AuthEventBus
 import com.pfapp.portfolio.core.event.DataChangeBus
-import com.pfapp.portfolio.core.network.AiDiagnosisApi
 import com.pfapp.portfolio.core.network.AppError
 import com.pfapp.portfolio.core.network.ErrorMapper
 import com.pfapp.portfolio.core.network.PortfolioApi
 import com.pfapp.portfolio.core.network.userMessage
-import com.pfapp.portfolio.data.api.AiAnalyzeInDto
-import com.pfapp.portfolio.data.api.AiReportOutDto
 import com.pfapp.portfolio.data.api.ContentFeedInDto
 import com.pfapp.portfolio.data.api.FeedOutDto
 import com.pfapp.portfolio.data.api.FxDto
@@ -26,8 +23,6 @@ import com.pfapp.portfolio.core.settings.SettingsStore
 import com.pfapp.portfolio.core.market.DirectQuoteClient
 import com.pfapp.portfolio.core.market.FxRates
 import com.pfapp.portfolio.core.market.FxRefreshPolicy
-import com.pfapp.portfolio.data.local.portfolio.AiPayloadBuilder
-import com.pfapp.portfolio.data.local.portfolio.LocalAiReportEntity
 import com.pfapp.portfolio.data.local.portfolio.LocalCalc
 import com.pfapp.portfolio.data.local.portfolio.LocalFormat
 import com.pfapp.portfolio.data.local.portfolio.LocalReadModel
@@ -36,9 +31,6 @@ import com.pfapp.portfolio.data.local.portfolio.LocalStore
 import com.pfapp.portfolio.data.local.portfolio.toQuoteUpdate
 import com.pfapp.portfolio.data.mapper.toDomain
 import com.pfapp.portfolio.data.mapper.toDto
-import com.pfapp.portfolio.domain.model.AiDiagnosisState
-import com.pfapp.portfolio.domain.model.AiQuota
-import com.pfapp.portfolio.domain.model.AiReport
 import com.pfapp.portfolio.domain.model.Allocation
 import com.pfapp.portfolio.domain.model.AssetOption
 import com.pfapp.portfolio.domain.model.Cached
@@ -72,12 +64,10 @@ import javax.inject.Singleton
 @Singleton
 class PortfolioRepositoryImpl @Inject constructor(
     private val api: PortfolioApi,
-    private val aiApi: AiDiagnosisApi,
     private val cache: PayloadCache,
     private val localStore: LocalStore,
     private val localReadModel: LocalReadModel,
     private val localSnapshots: LocalSnapshots,
-    private val aiPayloadBuilder: AiPayloadBuilder,
     private val directQuoteClient: DirectQuoteClient,
     private val settingsStore: SettingsStore,
     private val json: Json,
@@ -226,7 +216,7 @@ class PortfolioRepositoryImpl @Inject constructor(
         }
     }
 
-    /** 本地概览：只保留「组合清单 + 合计」够用的字段，健康分/风险交给 AI 诊断接口，不在这里伪造 */
+    /** 本地概览：只保留「组合清单 + 合计」够用的字段 */
     private suspend fun localOverview(currency: String, localBriefs: List<PortfolioBrief>): Overview {
         val sum = localBriefs.fold(BigDecimal.ZERO) { acc, b -> acc.add(b.totalValue) }
         val cost = localBriefs.fold(BigDecimal.ZERO) { acc, b -> acc.add(b.totalCost) }
@@ -322,11 +312,13 @@ class PortfolioRepositoryImpl @Inject constructor(
         lastSyncAt = now
 
         var ok = false
+        var quotesApplied = false
         val keys = runCatching { localReadModel.symbolKeys(portfolioId) }.getOrDefault(emptyList())
         if (keys.isNotEmpty()) {
             val quotes = runCatching { directQuoteClient.quotes(keys) }.getOrDefault(emptyMap())
             if (quotes.isNotEmpty()) {
                 runCatching { localStore.applyQuotes(quotes.values.map { it.toQuoteUpdate() }) }
+                quotesApplied = true
                 ok = true
             }
         }
@@ -348,6 +340,8 @@ class PortfolioRepositoryImpl @Inject constructor(
         }
         lastSyncOk = ok
         if (ok) lastSyncMillis = System.currentTimeMillis()
+        // 行情真的更新了才广播：资产页（总资产里的「投资」）收到后静默重算，与首页组合市值同步刷新
+        if (quotesApplied) dataChangeBus.notifyQuotesUpdated()
         return ok
     }
 
@@ -398,6 +392,8 @@ class PortfolioRepositoryImpl @Inject constructor(
 
     override suspend fun performanceCurve(portfolioId: String?, range: String, currency: String): PerformanceCurve =
         withContext(io) {
+            // 读之前先把今天各组合的净值刷成最新（当天有改动时，曲线上「今天」不再是旧数）
+            runCatching { localSnapshots.samplePortfolios(localFxRates(), force = true) }
             // 纯本机曲线：没攒到点位就返回空曲线，界面提示「还没有足够的历史点位」，不再等服务端
             localSnapshots.portfolioCurve(portfolioId, range, currency, localFxRates())
         }
@@ -408,6 +404,7 @@ class PortfolioRepositoryImpl @Inject constructor(
         runCatching { settingsStore.markLocalDataOwned() }
         cache.deleteByPrefix("overview:")
         cache.deleteByPrefix("portfolios:")
+        runCatching { localSnapshots.refreshToday(localFxRates()) }
         dataChangeBus.notifyChanged()
         Unit
     }
@@ -418,6 +415,7 @@ class PortfolioRepositoryImpl @Inject constructor(
         cache.deleteByPrefix("summary:$id:")
         cache.deleteByPrefix("overview:")
         cache.deleteByPrefix("portfolios:")
+        runCatching { localSnapshots.refreshToday(localFxRates()) }
         dataChangeBus.notifyChanged()
         Unit
     }
@@ -427,6 +425,7 @@ class PortfolioRepositoryImpl @Inject constructor(
         cache.deleteByPrefix("summary:$id:")
         cache.deleteByPrefix("overview:")
         cache.deleteByPrefix("portfolios:")
+        runCatching { localSnapshots.refreshToday(localFxRates()) }
         dataChangeBus.notifyChanged()
         Unit
     }
@@ -449,6 +448,7 @@ class PortfolioRepositoryImpl @Inject constructor(
                 )
                 runCatching { settingsStore.markLocalDataOwned() }
                 invalidateHoldingCaches(portfolioId)
+                runCatching { localSnapshots.refreshToday(localFxRates()) }
                 dataChangeBus.notifyChanged()
             } catch (e: Exception) {
                 dataChangeBus.notifyMessage("保存失败：${e.message ?: "本机写入异常"}")
@@ -475,6 +475,7 @@ class PortfolioRepositoryImpl @Inject constructor(
                 )
                 invalidateHoldingCaches(portfolioId)
                 if (!ok) dataChangeBus.notifyMessage("这条持仓已经不存在了，下拉刷新后可重试")
+                runCatching { localSnapshots.refreshToday(localFxRates()) }
                 dataChangeBus.notifyChanged()
             } catch (e: Exception) {
                 dataChangeBus.notifyMessage("保存失败：${e.message ?: "本机写入异常"}")
@@ -521,6 +522,7 @@ class PortfolioRepositoryImpl @Inject constructor(
             cache.deleteByPrefix("portfolios:")
             cache.deleteByPrefix("feed:")
             if (!ok) throw AppError.NotFound("这条持仓已经不存在了，下拉刷新后可重试")
+            runCatching { localSnapshots.refreshToday(localFxRates()) }
             dataChangeBus.notifyChanged()
         }
     }
@@ -629,95 +631,4 @@ class PortfolioRepositoryImpl @Inject constructor(
 
     private fun feedKey(item: FeedItem): String =
         item.id.ifBlank { "${item.kind}|${item.url}|${item.title}" }
-
-    /** 读本地最新一份 AI 报告（服务端不再存报告，首页与 AI 页都从本机同一个地方读）。 */
-    override suspend fun aiDiagnosis(portfolioId: String?): AiDiagnosisState = withContext(io) {
-        val scopeKey = aiScopeKey(portfolioId)
-        val row = localStore.latestAiReport(scopeKey)
-        val report = row?.let { decodeAiReport(it.reportJson) }
-        AiDiagnosisState(
-            enabled = true,
-            scope = if (portfolioId == null) "overview" else "portfolio",
-            portfolioName = localReadModel.portfolioName(portfolioId),
-            canGenerate = true,
-            reason = null,
-            isCached = report != null,
-            isStale = false,
-            report = report,
-            // 本地化后不限次数，配额恒为 0（AI 页按 limit<=0 显示「不限次数」）
-            quota = AiQuota(limit = 0, used = 0, remaining = 0),
-        )
-    }
-
-    override suspend fun generateAiDiagnosis(portfolioId: String?, force: Boolean): AiDiagnosisState =
-        withContext(io) {
-            val fx = localFxRates()
-            val built = aiPayloadBuilder.build(portfolioId, fx)
-                ?: throw AppError.Validation("这个范围里还没有持仓，先添加持仓再做 AI 体检")
-
-            // 结构没变就不重复调用大模型：直接复用本地报告
-            if (!force) {
-                val cached = localStore.latestAiReport(built.scopeKey)
-                val report = cached?.takeIf { it.inputHash == built.inputHash }?.let { decodeAiReport(it.reportJson) }
-                if (report != null) {
-                    return@withContext AiDiagnosisState(
-                        enabled = true,
-                        scope = built.scope,
-                        portfolioName = built.portfolioName,
-                        canGenerate = true,
-                        reason = null,
-                        isCached = true,
-                        isStale = false,
-                        report = report,
-                        quota = AiQuota(limit = 0, used = 0, remaining = 0),
-                    )
-                }
-            }
-
-            val out = call { aiApi.analyze(AiAnalyzeInDto(payload = built.payload, scope = built.scope)) }
-            val now = LocalFormat.nowIso()
-            // analyze 接口不返回 id / created_at（服务端不落库），在手机上补齐，界面上要显示「生成时间」
-            val stored = out.report.copy(
-                id = out.report.id.ifBlank { UUID.randomUUID().toString() },
-                createdAt = out.report.createdAt ?: now,
-            )
-            val report = stored.toDomain()
-            runCatching {
-                localStore.saveAiReport(
-                    LocalAiReportEntity(
-                        id = UUID.randomUUID().toString(),
-                        scopeKey = built.scopeKey,
-                        portfolioId = portfolioId,
-                        inputHash = built.inputHash,
-                        inputJson = built.payload.toString(),
-                        reportJson = json.encodeToString(AiReportOutDto.serializer(), stored),
-                        healthScore = stored.healthScore,
-                        model = out.model,
-                        promptVersion = out.promptVersion,
-                        tokensIn = out.tokensIn,
-                        tokensOut = out.tokensOut,
-                        createdAt = now,
-                    ),
-                )
-                markOwned()
-            }
-
-            AiDiagnosisState(
-                enabled = true,
-                scope = built.scope,
-                portfolioName = built.portfolioName,
-                canGenerate = true,
-                reason = null,
-                isCached = false,
-                isStale = false,
-                report = report,
-                quota = AiQuota(limit = 0, used = 0, remaining = 0),
-            )
-        }
-
-    private fun aiScopeKey(portfolioId: String?): String =
-        if (portfolioId == null) "overview" else "portfolio:$portfolioId"
-
-    private fun decodeAiReport(raw: String): AiReport? =
-        runCatching { json.decodeFromString(AiReportOutDto.serializer(), raw).toDomain() }.getOrNull()
 }

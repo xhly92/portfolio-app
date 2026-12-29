@@ -148,4 +148,41 @@ class ImportParserTest {
         assertEquals("HK:00700", r.txs.single().symbolKey)
         assertEquals(0, r.txs.single().quantity.compareTo(d("100")))
     }
+
+    @Test
+    fun `流水：晚于今天的成交日进 errors`() {
+        val r = ImportParser.parse(
+            """
+            2026-12-28,买入,600519,100,1500
+            2026-12-27,买入,600519,100,1500
+            """.trimIndent(),
+            today,
+        )
+        // 今天当天可以记，明天不行
+        assertEquals(1, r.txs.size)
+        assertEquals("2026-12-27", r.txs.single().tradeDate)
+        assertEquals(1, r.errors.size)
+        assertTrue(r.errors.single().reason.contains("晚于今天"))
+    }
+
+    @Test
+    fun `去重指纹：数值口径统一，整数与六位小数视为相同`() {
+        val a = ImportParser.txFingerprint("CN:600519", "BUY", "2026-12-01", d("100"), d("1500"), d("0"), d("5"))
+        val b = ImportParser.txFingerprint("cn:600519", "BUY", "2026-12-01", d("100.000000"), d("1500.00"), d("0.00"), d("5.000"))
+        assertEquals(a, b)
+        // 日期 / 方向 / 数量任一不同就不是同一条
+        val c = ImportParser.txFingerprint("CN:600519", "BUY", "2026-12-02", d("100"), d("1500"), d("0"), d("5"))
+        val e = ImportParser.txFingerprint("CN:600519", "SELL", "2026-12-01", d("100"), d("1500"), d("0"), d("5"))
+        val f = ImportParser.txFingerprint("CN:600519", "BUY", "2026-12-01", d("101"), d("1500"), d("0"), d("5"))
+        assertTrue(a != c && a != e && a != f)
+        // 持仓指纹同理
+        assertEquals(
+            ImportParser.holdingFingerprint("US:NVDA", d("10"), d("120.5")),
+            ImportParser.holdingFingerprint("us:nvda", d("10.000000"), d("120.50")),
+        )
+        assertTrue(
+            ImportParser.holdingFingerprint("US:NVDA", d("10"), d("120.5")) !=
+                ImportParser.holdingFingerprint("US:NVDA", d("20"), d("120.5")),
+        )
+    }
 }

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pfapp.portfolio.core.network.AppError
 import com.pfapp.portfolio.core.network.userMessage
+import com.pfapp.portfolio.core.settings.SettingsRepository
 import com.pfapp.portfolio.domain.model.AssetDetail
 import com.pfapp.portfolio.domain.model.Insights
 import com.pfapp.portfolio.domain.repository.AssetRepository
@@ -28,11 +29,14 @@ data class AssetDetailUiState(
     val insights: Insights? = null,
     val insightsLoading: Boolean = false,
     val insightsError: String? = null,
+    /** 极简记账模式：不展示资讯洞察（也不发那次请求） */
+    val minimalMode: Boolean = false,
 )
 
 @HiltViewModel
 class AssetDetailViewModel @Inject constructor(
     private val assetRepository: AssetRepository,
+    private val settingsRepository: SettingsRepository,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -44,7 +48,19 @@ class AssetDetailViewModel @Inject constructor(
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages: Flow<String> = _messages.receiveAsFlow()
 
+    /** 资讯洞察是否已经请求过（同一实例只自动补一次） */
+    private var insightsRequested = false
+
     init {
+        viewModelScope.launch {
+            // 极简记账模式：关掉资讯区，也不再打那一次洞察请求
+            settingsRepository.settings.collect { s ->
+                if (!s.loaded) return@collect
+                val wasMinimal = _uiState.value.minimalMode
+                _uiState.update { it.copy(minimalMode = s.minimalMode) }
+                if (!s.minimalMode && (!insightsRequested || wasMinimal)) loadInsights()
+            }
+        }
         load()
     }
 
@@ -58,12 +74,16 @@ class AssetDetailViewModel @Inject constructor(
                 _uiState.update { it.copy(loading = false, errorMessage = e.userMessage()) }
             }
         }
-        loadInsights()
+        // 极简记账模式不请求资讯；设置还没从 DataStore 读出来时也先等一等，
+        // 等 settings 读到「已加载 + 非极简」再由上面那个 collect 补这一次（避免开极简后仍打一次 /insights）
+        val s = settingsRepository.settings.value
+        if (s.loaded && !s.minimalMode) loadInsights()
     }
 
     /** 拉取该标的的评级 / 分红 / 新闻 / 风险提示；失败只在洞察区显示重试，不影响上方行情与标的信息 */
     fun loadInsights() {
         if (symbolKey.isBlank()) return
+        insightsRequested = true
         viewModelScope.launch {
             _uiState.update { it.copy(insightsLoading = true, insightsError = null) }
             try {

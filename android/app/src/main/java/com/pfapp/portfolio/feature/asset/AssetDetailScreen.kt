@@ -136,14 +136,16 @@ fun AssetDetailScreen(
                             InfoRow("行情来源", d.priceSource ?: "—")
                         }
                     }
-                    // ---- 风险提示 / 机构评级 / 分红 / 相关新闻 ----
-                    InsightsSections(
-                        insights = state.insights,
-                        loading = state.insightsLoading,
-                        error = state.insightsError,
-                        onRetry = { vm.loadInsights() },
-                        onOpenUrl = onOpenArticle,
-                    )
+                    // ---- 风险提示 / 机构评级 / 分红 / 相关新闻（极简记账模式整块隐藏）----
+                    if (!state.minimalMode) {
+                        InsightsSections(
+                            insights = state.insights,
+                            loading = state.insightsLoading,
+                            error = state.insightsError,
+                            onRetry = { vm.loadInsights() },
+                            onOpenUrl = onOpenArticle,
+                        )
+                    }
                     Button(
                         onClick = { showSector = true },
                         enabled = !state.busy,

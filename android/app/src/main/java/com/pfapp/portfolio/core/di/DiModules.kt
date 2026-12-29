@@ -1,6 +1,5 @@
 package com.pfapp.portfolio.core.di
 
-import com.pfapp.portfolio.core.network.AiDiagnosisApi
 import com.pfapp.portfolio.core.network.AuthInterceptor
 import com.pfapp.portfolio.core.network.DynamicBaseUrlInterceptor
 import com.pfapp.portfolio.core.network.PortfolioApi
@@ -102,30 +101,6 @@ object NetworkModule {
     @Provides
     @Singleton
     fun providePortfolioApi(retrofit: Retrofit): PortfolioApi = retrofit.create(PortfolioApi::class.java)
-
-
-    /** AI 诊断专用：七维详细报告生成较慢（20~60s），单独放宽读超时到 120s */
-    @Provides
-    @Singleton
-    @Named("ai")
-    fun provideAiOkHttpClient(base: OkHttpClient): OkHttpClient = base.newBuilder()
-        .readTimeout(120, TimeUnit.SECONDS)
-        .callTimeout(150, TimeUnit.SECONDS)
-        .build()
-
-    @Provides
-    @Singleton
-    @Named("ai")
-    fun provideAiRetrofit(@Named("ai") client: OkHttpClient, json: Json): Retrofit = Retrofit.Builder()
-        .baseUrl("http://localhost/")
-        .client(client)
-        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-        .build()
-
-    @Provides
-    @Singleton
-    fun provideAiDiagnosisApi(@Named("ai") retrofit: Retrofit): AiDiagnosisApi =
-        retrofit.create(AiDiagnosisApi::class.java)
 }
 
 @Module
@@ -156,6 +131,10 @@ object DatabaseModule {
         ).addMigrations(
             com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase.MIGRATION_1_2,
             com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase.MIGRATION_2_3,
+            com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase.MIGRATION_3_4,
+            com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase.MIGRATION_4_5,
+            com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase.MIGRATION_5_6,
+            com.pfapp.portfolio.data.local.portfolio.PortfolioDatabase.MIGRATION_6_7,
         ).build()
 }
 
@@ -183,5 +162,11 @@ abstract class RepositoryModule {
     abstract fun bindLedgerRepository(
         impl: com.pfapp.portfolio.data.repository.LedgerRepositoryImpl,
     ): com.pfapp.portfolio.domain.repository.LedgerRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindCashbookRepository(
+        impl: com.pfapp.portfolio.data.repository.CashbookRepositoryImpl,
+    ): com.pfapp.portfolio.domain.repository.CashbookRepository
 
 }

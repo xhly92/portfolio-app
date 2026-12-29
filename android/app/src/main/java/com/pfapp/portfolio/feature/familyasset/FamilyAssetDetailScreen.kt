@@ -131,7 +131,7 @@ fun FamilyAssetDetailScreen(
                     }
                     item(key = "footnote") {
                         Text(
-                            text = "点任意条目可修改或删除；负债填剩余本金。",
+                            text = "点任意条目可修改或删除；负债填剩余本金。投资组合里的现金已计入「投资」分类，在组合页「现金 明细」里改。",
                             fontSize = 11.sp,
                             color = TextTertiary,
                             modifier = Modifier.padding(horizontal = 4.dp),
@@ -212,7 +212,11 @@ private fun CategoryGroupCard(
                 }
             } else {
                 items.forEach { item ->
-                    ItemRow(item = item, isLiability = category.isLiability, onClick = { onEdit(item) })
+                    ItemRow(
+                        item = item,
+                        isLiability = category.isLiability,
+                        onClick = { onEdit(item) },
+                    )
                 }
             }
         }
@@ -289,7 +293,7 @@ private fun InvestmentGroupCard(
                 Text("投资", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "来自投资组合 · ${summary.investmentPortfoliosCount} 个组合",
+                    text = "来自投资组合（含现金）· ${summary.investmentPortfoliosCount} 个组合",
                     fontSize = 12.sp,
                     color = TextSecondary,
                 )

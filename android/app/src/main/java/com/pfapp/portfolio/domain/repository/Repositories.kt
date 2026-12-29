@@ -1,7 +1,6 @@
 package com.pfapp.portfolio.domain.repository
 
 import com.pfapp.portfolio.domain.model.AssetDetail
-import com.pfapp.portfolio.domain.model.AiDiagnosisState
 import com.pfapp.portfolio.domain.model.AssetOption
 import com.pfapp.portfolio.domain.model.Cached
 import com.pfapp.portfolio.domain.model.FamilyAssetCategory
@@ -22,7 +21,9 @@ import com.pfapp.portfolio.domain.model.PortfolioSummary
 import com.pfapp.portfolio.domain.model.SnapshotPoint
 import com.pfapp.portfolio.domain.model.TransactionDraft
 import com.pfapp.portfolio.domain.model.TransactionsPage
+import com.pfapp.portfolio.data.local.portfolio.CashbookCalc
 import java.math.BigDecimal
+import java.time.LocalDate
 
 interface PortfolioRepository {
     /** 全部资产视图；网络失败回退缓存，无缓存抛 AppError */
@@ -96,12 +97,6 @@ interface PortfolioRepository {
      * 首页进页面先拿它秒出内容，再按需静默刷新；没有缓存返回 null。
      */
     suspend fun cachedFeed(portfolioId: String?, limit: Int = 20): Cached<Feed>?
-
-    /** AI 诊断状态与当前报告（GET，不消耗次数）；portfolioId=null 表示全部资产 */
-    suspend fun aiDiagnosis(portfolioId: String?): AiDiagnosisState
-
-    /** 生成 AI 诊断（POST）；同结构缓存命中不扣次数，force=true 强制重写并扣次数 */
-    suspend fun generateAiDiagnosis(portfolioId: String?, force: Boolean = false): AiDiagnosisState
 }
 
 /** 记账与收益：交易流水台账（买入 / 卖出 / 分红 / 费用）与流水页数据 */
@@ -125,9 +120,77 @@ interface LedgerRepository {
 
     suspend fun deleteTransaction(id: String)
 
+    /** 撤销最近一次删除（原样插回并重算）；期间数据已变动时返回 false，界面提示手动补记 */
+    suspend fun undoDeleteTransaction(id: String): Boolean
+
     /** 改「期初已实现盈亏」（启用流水之前手填的历史盈亏） */
     suspend fun setLedgerOpening(portfolioId: String, realized: BigDecimal)
+
+    // ---- 组合现金（每个组合自带一笔现金，余额按现金流水实时汇总） ----
+
+    /** 现金明细页数据：余额 / 已实现 / 已再投资 / 流水列表 */
+    suspend fun cashPage(portfolioId: String): com.pfapp.portfolio.data.local.portfolio.LocalStore.PortfolioCashPage
+
+    /** 手动存入（kind=DEPOSIT）/ 取出（kind=WITHDRAW），金额为组合基准币种；取出不能超过余额 */
+    suspend fun addCashEntry(portfolioId: String, kind: String, amount: BigDecimal, tradeDate: String, note: String?): String
+
+    suspend fun updateCashEntry(id: String, kind: String, amount: BigDecimal, tradeDate: String, note: String?): Boolean
+
+    suspend fun deleteCashEntry(id: String): Boolean
 }
+
+/**
+ * 日常收支（现金流水）：一本收支账，可选联动家庭资产里的现金条目。
+ *
+ * 与 [LedgerRepository] 彻底分开：买卖 / 分红 / 手续费不进这里，收支也不进投资台账的统计。
+ */
+interface CashbookRepository {
+    /** 全部收支流水（日期倒序），第一次进入页面时读一次即可 */
+    suspend fun transactions(): List<CashbookCalc.Tx>
+
+    /** 可联动的现金条目（资产页「现金」分类下的条目） */
+    suspend fun cashItems(): List<CashAccount>
+
+    /** 记一笔；返回新记录 id。[cashItemId] 非空时同步加减该现金条目余额 */
+    suspend fun add(
+        direction: String,
+        amount: BigDecimal,
+        category: String,
+        date: LocalDate,
+        note: String?,
+        cashItemId: String?,
+        tag: String = CashbookCalc.TAG_SELF,
+    ): String
+
+    suspend fun update(
+        id: String,
+        direction: String,
+        amount: BigDecimal,
+        category: String,
+        date: LocalDate,
+        note: String?,
+        cashItemId: String?,
+        tag: String = CashbookCalc.TAG_SELF,
+    ): Boolean
+
+    /** 删一笔（现金条目同步还原）；成功后可用 [undoDelete] 撤销最近一笔 */
+    suspend fun delete(id: String): Boolean
+
+    suspend fun undoDelete(id: String): Boolean
+
+    /** 某个月的月报（本月 + 上月 + 分类排行） */
+    suspend fun report(year: Int, month: Int): CashbookCalc.MonthReport
+}
+
+/** 一条可被收支联动的现金条目 */
+data class CashAccount(
+    val id: String,
+    val name: String,
+    val balance: BigDecimal,
+    val currency: String = "CNY",
+    /** 是否亲情卡条目：记账联动它时这笔支出算自己的、并在月报单列「其中亲情卡」小计 */
+    val isKinship: Boolean = false,
+)
 
 interface AssetRepository {
     suspend fun search(q: String, limit: Int = 20): List<AssetOption>
@@ -151,8 +214,8 @@ interface MarketRepository {
 
 /** 家庭资产（资产负债表）：汇总 + 条目 CRUD + 月度快照 */
 interface FamilyAssetRepository {
-    /** GET summary；网络失败回退缓存，无缓存抛 AppError（401 不回退） */
-    suspend fun summary(): Cached<FamilyAssetSummary>
+    /** GET summary；网络失败回退缓存，无缓存抛 AppError（401 不回退）。[force] = 跳过行情 1 分钟节流（下拉刷新），且刷新成功后广播行情更新 */
+    suspend fun summary(force: Boolean = false): Cached<FamilyAssetSummary>
 
     /** 同步读本地缓存（不发起网络），用于切回页面秒显 */
     suspend fun cachedSummary(): FamilyAssetSummary?

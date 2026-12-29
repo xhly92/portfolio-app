@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 
 /** 个人业务库的读写入口。写侧统一用 REPLACE 语义（备份导入 = upsert）。 */
 @Dao
@@ -16,7 +17,15 @@ interface PortfolioDao {
     @Query("SELECT * FROM local_portfolios WHERE id = :id")
     suspend fun portfolio(id: String): LocalPortfolioEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    /**
+     * 组合写回：**必须用 @Upsert（INSERT→冲突则 UPDATE），不能用 @Insert(onConflict = REPLACE)**。
+     *
+     * 原因：local_holdings / local_transactions / local_ledger_openings 都带
+     * `FOREIGN KEY(portfolioId) REFERENCES local_portfolios(id) ON DELETE CASCADE`。
+     * SQLite 的 INSERT OR REPLACE 遇到主键冲突会先 DELETE 旧行再 INSERT，级联把该组合的
+     * 持仓、流水、期初全部删光（记一笔分红/卖出改了已实现盈亏、改组合名/币种/已实现盈亏都会触发）。
+     */
+    @Upsert
     suspend fun upsertPortfolios(items: List<LocalPortfolioEntity>)
 
     @Query("DELETE FROM local_portfolios WHERE id = :id")
@@ -161,6 +170,50 @@ interface PortfolioDao {
     /** 删组合时显式清理期初（与外键 CASCADE 同义，兜底旧库） */
     @Query("DELETE FROM local_ledger_openings WHERE portfolioId = :portfolioId")
     suspend fun deleteOpeningsOf(portfolioId: String)
+
+    // ---------------- 日常收支（现金流水） ----------------
+    @Query("SELECT * FROM local_cash_tx ORDER BY txDate DESC, createdAt DESC, id")
+    suspend fun cashTx(): List<LocalCashTxEntity>
+
+    @Query("SELECT * FROM local_cash_tx WHERE id = :id")
+    suspend fun cashTxById(id: String): LocalCashTxEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCashTx(items: List<LocalCashTxEntity>)
+
+    @Query("DELETE FROM local_cash_tx WHERE id = :id")
+    suspend fun deleteCashTx(id: String)
+
+    @Query("DELETE FROM local_cash_tx")
+    suspend fun clearCashTx()
+
+    // ---------------- 组合现金流水 ----------------
+    @Query("SELECT * FROM local_portfolio_cash_tx ORDER BY tradeDate, createdAt, id")
+    suspend fun portfolioCashTxs(): List<LocalPortfolioCashTxEntity>
+
+    @Query("SELECT * FROM local_portfolio_cash_tx WHERE portfolioId = :portfolioId ORDER BY tradeDate DESC, createdAt DESC, id DESC")
+    suspend fun portfolioCashTxsOf(portfolioId: String): List<LocalPortfolioCashTxEntity>
+
+    @Query("SELECT * FROM local_portfolio_cash_tx WHERE id = :id")
+    suspend fun portfolioCashTx(id: String): LocalPortfolioCashTxEntity?
+
+    @Query("SELECT * FROM local_portfolio_cash_tx WHERE txId = :txId LIMIT 1")
+    suspend fun portfolioCashTxByTxId(txId: String): LocalPortfolioCashTxEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPortfolioCashTxs(items: List<LocalPortfolioCashTxEntity>)
+
+    @Query("DELETE FROM local_portfolio_cash_tx WHERE id = :id")
+    suspend fun deletePortfolioCashTx(id: String)
+
+    @Query("DELETE FROM local_portfolio_cash_tx WHERE txId = :txId")
+    suspend fun deletePortfolioCashTxByTxId(txId: String)
+
+    @Query("DELETE FROM local_portfolio_cash_tx WHERE portfolioId = :portfolioId")
+    suspend fun deletePortfolioCashTxsOf(portfolioId: String)
+
+    @Query("DELETE FROM local_portfolio_cash_tx")
+    suspend fun clearPortfolioCashTxs()
 
     // ---------------- AI 报告 ----------------
     @Query("SELECT * FROM local_ai_reports ORDER BY createdAt DESC")

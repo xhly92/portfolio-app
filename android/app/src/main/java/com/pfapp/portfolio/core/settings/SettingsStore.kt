@@ -30,6 +30,12 @@ data class StoredSettings(
     val appLockGraceSeconds: Int = 30,
     /** 极简记账模式：首页不展示持仓动态 / AI 入口，持仓详情不展示资讯洞察，底栏去掉 AI */
     val minimalMode: Boolean = false,
+    /** 收支默认联动家庭现金：开=记一笔默认从选中的现金条目加减，关=只记账不动资产（面板里仍可单笔临时改） */
+    val cashbookLinkCash: Boolean = true,
+    /** 上次记账用过的现金条目 id：下次打开「记一笔」默认选中它（条目已被删就当没记过） */
+    val cashbookLastCashId: String? = null,
+    /** 诊断性能日志采集开关（默认关）：开启后记录切页/掉帧/初始化耗时，用于排查卡顿 */
+    val perfLogEnabled: Boolean = false,
 )
 
 @Singleton
@@ -54,6 +60,14 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     val LAST_FX_AT = longPreferencesKey("last_fx_at")
     /** 本机是否已经是个人数据的唯一事实源（一旦写过/导入过本地数据就置 true，之后不再从服务端拉个人数据） */
     val LOCAL_OWNED = booleanPreferencesKey("local_data_owned")
+    /** 收支默认是否联动家庭现金 */
+    val CASHBOOK_LINK_CASH = booleanPreferencesKey("cashbook_link_cash")
+    /** 上次记账用过的现金条目 id */
+    val CASHBOOK_LAST_CASH_ID = stringPreferencesKey("cashbook_last_cash_id")
+    /** 上次分红选的去向：CASH / REINVEST（记一笔面板默认记住） */
+    val DIVIDEND_MODE = stringPreferencesKey("dividend_mode")
+    /** 诊断性能日志采集开关 */
+    val PERF_LOG_ENABLED = booleanPreferencesKey("perf_log_enabled")
     }
 
     val data: Flow<StoredSettings> = context.dataStore.data.map { p ->
@@ -67,6 +81,9 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
             appLockEnabled = p[Keys.APP_LOCK_ENABLED] ?: false,
             appLockGraceSeconds = p[Keys.APP_LOCK_GRACE_SECONDS] ?: 30,
             minimalMode = p[Keys.MINIMAL_MODE] ?: false,
+            cashbookLinkCash = p[Keys.CASHBOOK_LINK_CASH] ?: true,
+            cashbookLastCashId = p[Keys.CASHBOOK_LAST_CASH_ID]?.ifBlank { null },
+            perfLogEnabled = p[Keys.PERF_LOG_ENABLED] ?: false,
         )
     }
 
@@ -104,6 +121,28 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
 
     suspend fun setMinimalMode(value: Boolean) {
         context.dataStore.edit { it[Keys.MINIMAL_MODE] = value }
+    }
+
+    suspend fun setCashbookLinkCash(value: Boolean) {
+        context.dataStore.edit { it[Keys.CASHBOOK_LINK_CASH] = value }
+    }
+
+    suspend fun setPerfLogEnabled(value: Boolean) {
+        context.dataStore.edit { it[Keys.PERF_LOG_ENABLED] = value }
+    }
+
+    /** 记住「上次记账用的现金条目」：下次记一笔默认选中它；传 null 清掉 */
+    suspend fun setCashbookLastCashId(value: String?) {
+        context.dataStore.edit {
+            if (value.isNullOrBlank()) it.remove(Keys.CASHBOOK_LAST_CASH_ID) else it[Keys.CASHBOOK_LAST_CASH_ID] = value
+        }
+    }
+
+    suspend fun lastDividendMode(): String =
+        context.dataStore.data.map { it[Keys.DIVIDEND_MODE] ?: com.pfapp.portfolio.data.local.portfolio.PortfolioCashCalc.MODE_CASH }.first()
+
+    suspend fun setDividendMode(value: String) {
+        context.dataStore.edit { it[Keys.DIVIDEND_MODE] = value }
     }
 
     suspend fun lastFxUsdCny(): String? = context.dataStore.data.map { it[Keys.LAST_FX] }.first()

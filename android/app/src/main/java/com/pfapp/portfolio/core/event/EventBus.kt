@@ -1,5 +1,6 @@
 package com.pfapp.portfolio.core.event
 
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -33,8 +34,22 @@ class DataChangeBus @Inject constructor() {
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    /**
+     * 行情已刷新（首页下拉 / 盘中轮询 / 资产页下拉）：投资市值与家庭总资产共用同一份本机行情，
+     * 任一页刷新完都广播一次，另一页静默重算，保证「投资」与「总资产」同步刷新。
+     */
+    private val _quoteUpdates = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val quoteUpdates: SharedFlow<Unit> = _quoteUpdates.asSharedFlow()
+
     fun notifyChanged() {
         _events.tryEmit(Unit)
+    }
+
+    fun notifyQuotesUpdated() {
+        _quoteUpdates.tryEmit(Unit)
     }
 
     fun notifyMessage(text: String) {

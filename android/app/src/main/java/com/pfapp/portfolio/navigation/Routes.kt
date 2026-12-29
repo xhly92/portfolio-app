@@ -5,10 +5,11 @@ import android.net.Uri
 object Routes {
     const val HOME = "home"
     const val ASSETS = "assets"
+    /** 日常收支（现金流水）Tab */
+    const val CASHBOOK = "cashbook"
     const val ASSET_DETAIL = "assets/detail"
     const val ASSET_TREND = "assets/trend"
     const val ASSET_ALLOCATION = "assets/allocation"
-    const val AI = "ai"
     const val SETTINGS = "settings"
     /** CSV / 券商持仓文本批量导入 */
     const val IMPORT = "import"
@@ -20,8 +21,16 @@ object Routes {
     const val ARTICLE_PATTERN = "article?url={url}&title={title}"
     const val PERFORMANCE_PATTERN = "performance?portfolioId={portfolioId}"
     const val TRANSACTIONS_PATTERN = "transactions?portfolioId={portfolioId}&symbolKey={symbolKey}&side={side}"
+    /** 收支月报：年 / 月由收支页传入 */
+    const val CASHBOOK_REPORT = "cashbook/report?year={year}&month={month}"
+    /** 组合现金明细（首页「现金 明细 ›」进入） */
+    const val CASH_PATTERN = "cash?portfolioId={portfolioId}"
 
-    val bottomTabRoutes = setOf(HOME, ASSETS, AI, SETTINGS)
+    val bottomTabRoutes = setOf(HOME, ASSETS, CASHBOOK, SETTINGS)
+
+    fun cashbookReport(year: Int, month: Int): String = "cashbook/report?year=$year&month=$month"
+
+    fun cashDetail(portfolioId: String): String = "cash?portfolioId=${Uri.encode(portfolioId)}"
 
     fun addHolding(portfolioId: String?): String =
         if (portfolioId.isNullOrBlank()) "addHolding" else "addHolding?portfolioId=${Uri.encode(portfolioId)}"

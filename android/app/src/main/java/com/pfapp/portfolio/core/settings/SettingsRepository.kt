@@ -49,6 +49,9 @@ class SettingsRepository @Inject constructor(
                         appLockEnabled = stored.appLockEnabled,
                         appLockGraceSeconds = stored.appLockGraceSeconds,
                         minimalMode = stored.minimalMode,
+                        cashbookLinkCash = stored.cashbookLinkCash,
+                        cashbookLastCashId = stored.cashbookLastCashId,
+                        perfLogEnabled = stored.perfLogEnabled,
                     )
                 }
             }
@@ -101,5 +104,23 @@ class SettingsRepository @Inject constructor(
     suspend fun setMinimalMode(enabled: Boolean) {
         _settings.update { it.copy(minimalMode = enabled) }
         settingsStore.setMinimalMode(enabled)
+    }
+
+    /** 收支默认是否联动家庭现金（记一笔面板里的开关只影响当笔，这个是默认值） */
+    suspend fun setCashbookLinkCash(enabled: Boolean) {
+        _settings.update { it.copy(cashbookLinkCash = enabled) }
+        settingsStore.setCashbookLinkCash(enabled)
+    }
+
+    /** 记住上次记账用过的现金条目 id：下次打开「记一笔」默认选中它 */
+    suspend fun setCashbookLastCashId(itemId: String?) {
+        _settings.update { it.copy(cashbookLastCashId = itemId?.ifBlank { null }) }
+        settingsStore.setCashbookLastCashId(itemId)
+    }
+
+    /** 诊断性能日志采集开关（默认关）：PerfLogger 订阅 settings 后会立即开始/停止采集 */
+    suspend fun setPerfLogEnabled(enabled: Boolean) {
+        _settings.update { it.copy(perfLogEnabled = enabled) }
+        settingsStore.setPerfLogEnabled(enabled)
     }
 }

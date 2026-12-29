@@ -8,10 +8,12 @@ import com.pfapp.portfolio.core.format.MoneyFormatter
 import com.pfapp.portfolio.core.lock.AppLockManager
 import com.pfapp.portfolio.core.network.AppError
 import com.pfapp.portfolio.core.network.userMessage
+import com.pfapp.portfolio.core.perf.PerfLogger
 import com.pfapp.portfolio.core.settings.SettingsRepository
 import com.pfapp.portfolio.data.backup.AutoBackupConfig
 import com.pfapp.portfolio.data.backup.AutoBackupConfigStore
 import com.pfapp.portfolio.data.backup.AutoBackupManager
+import com.pfapp.portfolio.data.backup.AutoBackupScheduler
 import com.pfapp.portfolio.data.backup.BackupException
 import com.pfapp.portfolio.data.backup.BackupPreview
 import com.pfapp.portfolio.data.backup.BackupReminderPolicy
@@ -47,6 +49,10 @@ data class SettingsUiState(
     val appLockEnabled: Boolean = false,
     val appLockGraceSeconds: Int = 30,
     val minimalMode: Boolean = false,
+    /** 收支默认联动家庭现金 */
+    val cashbookLinkCash: Boolean = true,
+    /** 诊断性能日志采集开关 */
+    val perfLogEnabled: Boolean = false,
     val testing: Boolean = false,
     val testOk: Boolean? = null,
     val testMessage: String? = null,
@@ -83,9 +89,11 @@ class SettingsViewModel @Inject constructor(
     private val backupRepository: BackupRepository,
     private val autoBackupConfigStore: AutoBackupConfigStore,
     private val autoBackupManager: AutoBackupManager,
+    private val autoBackupScheduler: AutoBackupScheduler,
     private val webDavClient: WebDavClient,
     private val appLockManager: AppLockManager,
     private val dataChangeBus: DataChangeBus,
+    private val perfLogger: PerfLogger,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -102,6 +110,7 @@ class SettingsViewModel @Inject constructor(
     private var pendingWebDavFile: String? = null
 
     init {
+        perfLogger.log("SettingsVM init")
         viewModelScope.launch {
             settingsRepository.settings.collect { s -> onSettings(s) }
         }
@@ -137,6 +146,8 @@ class SettingsViewModel @Inject constructor(
                 appLockEnabled = s.appLockEnabled,
                 appLockGraceSeconds = s.appLockGraceSeconds,
                 minimalMode = s.minimalMode,
+                cashbookLinkCash = s.cashbookLinkCash,
+                perfLogEnabled = s.perfLogEnabled,
                 lastBackupAt = s.lastBackupAt,
                 lastDataModifiedAt = s.lastDataModifiedAt,
                 backupReminder = computeReminder(st.localCounts, s.lastBackupAt, s.lastDataModifiedAt),
@@ -173,6 +184,14 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             settingsRepository.setMinimalMode(enabled)
             _messages.trySend(if (enabled) "已开启极简记账模式" else "已关闭极简记账模式")
+        }
+    }
+
+    /** 收支默认是否联动家庭现金 */
+    fun setCashbookLinkCash(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setCashbookLinkCash(enabled)
+            _messages.trySend(if (enabled) "记收支会同步加减现金" else "记收支不动现金余额了")
         }
     }
 
@@ -263,7 +282,9 @@ class SettingsViewModel @Inject constructor(
 
     fun refreshLocalCounts() {
         viewModelScope.launch {
-            val counts = runCatching { backupRepository.localCounts() }.getOrNull() ?: return@launch
+            val counts = perfLogger.traceSuspend("Settings.localCounts") {
+                runCatching { backupRepository.localCounts() }.getOrNull()
+            } ?: return@launch
             _uiState.update {
                 it.copy(
                     localCounts = counts,
@@ -272,6 +293,17 @@ class SettingsViewModel @Inject constructor(
             }
         }
     }
+
+    /** 诊断日志采集开关：打开后 PerfLogger 立即开始记录，复现卡顿后可在设置页分享日志 */
+    fun setPerfLogEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setPerfLogEnabled(enabled)
+            _messages.trySend(if (enabled) "诊断日志采集已开启，复现卡顿后可在下方分享日志" else "诊断日志采集已关闭")
+        }
+    }
+
+    /** 最近一次采集的日志文件（用于设置页分享） */
+    fun latestPerfLogFile(): java.io.File? = perfLogger.latestLogFile()
 
     fun onExportClick() {
         _uiState.update { it.copy(showExportDialog = true) }
@@ -536,6 +568,8 @@ class SettingsViewModel @Inject constructor(
                 _uiState.update { it.copy(backupBusy = false, importPreview = null, localCounts = counts) }
                 portfolioRepository.invalidateAll()
                 dataChangeBus.notifyChanged()
+                // 导入恢复整体完成后再触发一次改动即备份（导入过程中不逐笔触发）
+                runCatching { autoBackupScheduler.onDataChanged() }
                 _messages.trySend("导入完成：${counts.portfolios} 个组合 / ${counts.holdings} 条持仓 / ${counts.familyItems} 项家庭资产")
             } catch (e: BackupException) {
                 _uiState.update { it.copy(backupBusy = false) }

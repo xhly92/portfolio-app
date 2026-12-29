@@ -83,7 +83,7 @@ class LocalReadModel @Inject constructor(
     suspend fun calcInput(displayCurrency: String, fx: FxRates): LocalCalcInput =
         withContext(io) { snapshot(displayCurrency, fx) }
 
-    /** 组合名（AI 报告的标题用）；传 null 表示「全部资产」，[LocalCalc.ALL_PORTFOLIO_ID] 表示「全部组合」。 */
+    /** 组合名（组装概览用）；传 null 表示「全部资产」，[LocalCalc.ALL_PORTFOLIO_ID] 表示「全部组合」。 */
     suspend fun portfolioName(portfolioId: String?): String = withContext(io) {
         if (portfolioId == null) "全部资产"
         else if (portfolioId == LocalCalc.ALL_PORTFOLIO_ID) LocalCalc.ALL_PORTFOLIO_NAME
@@ -148,9 +148,29 @@ class LocalReadModel @Inject constructor(
                 metalForm = it.metalForm,
                 grams = dec(it.grams),
                 unitPrice = dec(it.unitPrice),
+                isKinship = it.isKinship,
+                cardNo = it.cardNo,
                 updatedAt = it.updatedAt,
             )
         }
+        // 组合现金：每行现金流水按原币种折到所属组合的基准币种后汇总（余额实时算，不存字段）
+        val pfBase = portfolios.associate { it.id to it.baseCurrency }
+        val portfolioCash = dao.portfolioCashTxs()
+            .groupBy { it.portfolioId }
+            .mapValues { (pid, rows) ->
+                val base = pfBase[pid] ?: "USD"
+                PortfolioCashCalc.balance(
+                    rows.map { e ->
+                        val cur = e.currency.ifBlank { base }
+                        PortfolioCashCalc.CashTx(
+                            kind = e.kind,
+                            amount = fx.convert(dec(e.amount).orZero(), cur, base),
+                        )
+                    },
+                )
+            }
+            .filterKeys { it in pfBase }
+
         return LocalCalcInput(
             portfolios = portfolios,
             holdings = holdings,
@@ -159,6 +179,7 @@ class LocalReadModel @Inject constructor(
             displayCurrency = displayCurrency,
             fx = fx,
             prevMonthNetWorthCny = previousMonthNetWorth(),
+            portfolioCash = portfolioCash,
         )
     }
 

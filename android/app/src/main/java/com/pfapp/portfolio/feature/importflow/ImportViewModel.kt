@@ -9,6 +9,7 @@ import com.pfapp.portfolio.core.market.FxRates
 import com.pfapp.portfolio.core.settings.SettingsRepository
 import com.pfapp.portfolio.core.settings.SettingsStore
 import com.pfapp.portfolio.data.local.portfolio.ImportParser
+import com.pfapp.portfolio.data.local.portfolio.LocalSnapshots
 import com.pfapp.portfolio.data.local.portfolio.LocalStore
 import com.pfapp.portfolio.domain.model.PortfolioBrief
 import com.pfapp.portfolio.domain.repository.PortfolioRepository
@@ -45,9 +46,22 @@ data class ImportUiState(
     val importedHoldings: Int = 0,
     val importedTxs: Int = 0,
     val failed: List<String> = emptyList(),
+    /** 与库内已有流水完全相同的行号（默认跳过，防同一份 CSV 导两遍翻倍） */
+    val duplicateTxLines: Set<Int> = emptySet(),
+    /** 与库内已有持仓「数量 + 成本」完全相同的标的（导入会加权加仓，重复导会翻倍） */
+    val duplicateHoldingKeys: Set<String> = emptySet(),
+    /** 勾选后疑似重复也一并导入 */
+    val includeDuplicates: Boolean = false,
+    /** 上一次导入实际跳过的疑似重复条数 */
+    val skippedDuplicates: Int = 0,
 ) {
     val parsedCount: Int get() = result?.total ?: 0
-    val canImport: Boolean get() = parsedCount > 0 && !importing && !parsing
+    val duplicateCount: Int
+        get() = (result?.txs?.count { it.line in duplicateTxLines } ?: 0) +
+            (result?.holdings?.count { it.symbolKey in duplicateHoldingKeys } ?: 0)
+    /** 实际会写入的条数（默认不含疑似重复） */
+    val effectiveCount: Int get() = if (includeDuplicates) parsedCount else parsedCount - duplicateCount
+    val canImport: Boolean get() = effectiveCount > 0 && !importing && !parsing
 }
 
 /**
@@ -61,6 +75,7 @@ data class ImportUiState(
 class ImportViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val localStore: LocalStore,
+    private val localSnapshots: LocalSnapshots,
     private val portfolioRepository: PortfolioRepository,
     private val settingsRepository: SettingsRepository,
     private val settingsStore: SettingsStore,
@@ -83,15 +98,52 @@ class ImportViewModel @Inject constructor(
     }
 
     fun onTextChange(text: String) {
-        _uiState.update { it.copy(text = text, result = null, importedHoldings = 0, importedTxs = 0, failed = emptyList()) }
+        _uiState.update {
+            it.copy(
+                text = text, result = null, importedHoldings = 0, importedTxs = 0, failed = emptyList(),
+                duplicateTxLines = emptySet(), duplicateHoldingKeys = emptySet(), skippedDuplicates = 0,
+            )
+        }
     }
 
     fun onKindChange(kind: ImportKind) {
-        _uiState.update { it.copy(kind = kind, result = null) }
+        _uiState.update { it.copy(kind = kind, result = null, duplicateTxLines = emptySet(), duplicateHoldingKeys = emptySet()) }
     }
 
     fun selectPortfolio(id: String) {
         _uiState.update { it.copy(portfolioId = id) }
+        // 换了目标组合，疑似重复要按新组合的库内记录重新比对
+        val result = _uiState.value.result ?: return
+        viewModelScope.launch { markDuplicates(result, id) }
+    }
+
+    fun toggleIncludeDuplicates() {
+        _uiState.update { it.copy(includeDuplicates = !it.includeDuplicates) }
+    }
+
+    /** 预检时与目标组合库内已有记录比对，标出「疑似已存在」（完全一致才算，保守不猜）。 */
+    private suspend fun markDuplicates(result: ImportParser.Result, portfolioId: String?) {
+        if (portfolioId.isNullOrBlank()) {
+            _uiState.update { it.copy(duplicateTxLines = emptySet(), duplicateHoldingKeys = emptySet()) }
+            return
+        }
+        val existing = runCatching { localStore.importExisting(portfolioId) }.getOrNull()
+        if (existing == null) {
+            _uiState.update { it.copy(duplicateTxLines = emptySet(), duplicateHoldingKeys = emptySet()) }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                duplicateTxLines = result.txs.filter { row ->
+                    ImportParser.txFingerprint(
+                        row.symbolKey, row.side, row.tradeDate, row.quantity, row.price, row.amount, row.fee,
+                    ) in existing.txKeys
+                }.map { it.line }.toSet(),
+                duplicateHoldingKeys = result.holdings.filter { row ->
+                    ImportParser.holdingFingerprint(row.symbolKey, row.quantity, row.avgCost) in existing.holdingKeys
+                }.map { it.symbolKey }.toSet(),
+            )
+        }
     }
 
     /** 读 CSV 文件（SAF）：只读取文本内容，授权只在这一次读取里用到 */
@@ -127,6 +179,7 @@ class ImportViewModel @Inject constructor(
             }
             val result = withContext(Dispatchers.Default) { ImportParser.parse(s.text, forceMode = force) }
             _uiState.update { it.copy(parsing = false, result = result) }
+            markDuplicates(result, s.portfolioId)
             if (!result.ok) _messages.trySend("没解析出可导入的行，看看下面的错误说明")
         }
     }
@@ -141,13 +194,21 @@ class ImportViewModel @Inject constructor(
         }
         if (result.total == 0 || s.importing) return
         viewModelScope.launch {
-            _uiState.update { it.copy(importing = true, failed = emptyList()) }
+            _uiState.update { it.copy(importing = true, failed = emptyList(), skippedDuplicates = 0) }
             var holdings = 0
             var txs = 0
+            var skipped = 0
             val failed = mutableListOf<String>()
+            // 疑似重复默认跳过（勾选「包含疑似重复」才写入）
+            val dupTxLines = if (s.includeDuplicates) emptySet() else s.duplicateTxLines
+            val dupHoldingKeys = if (s.includeDuplicates) emptySet() else s.duplicateHoldingKeys
             // 用本机记住的最新汇率结算：否则往人民币组合导美股/港股流水时，已实现盈亏要等下次打开流水页才折算对
             val fx = latestFx()
             result.holdings.forEach { row ->
+                if (row.symbolKey in dupHoldingKeys) {
+                    skipped++
+                    return@forEach
+                }
                 runCatching {
                     localStore.addHolding(
                         portfolioId = portfolioId,
@@ -166,6 +227,10 @@ class ImportViewModel @Inject constructor(
                     .onFailure { failed += "第 ${row.line} 行 ${row.symbolKey}：${it.message ?: "写入失败"}" }
             }
             result.txs.sortedWith(compareBy({ it.tradeDate }, { it.line })).forEach { row ->
+                if (row.line in dupTxLines) {
+                    skipped++
+                    return@forEach
+                }
                 // 按「日期 + 原文行号」升序写：券商导出的 CSV 常是时间倒序，同日买卖的先后顺序不能乱
                 runCatching {
                     localStore.addTransaction(
@@ -189,11 +254,20 @@ class ImportViewModel @Inject constructor(
                     importedHoldings = holdings,
                     importedTxs = txs,
                     failed = failed,
+                    skippedDuplicates = skipped,
                 )
             }
             if (holdings + txs > 0) {
+                // 当天导入了新数据：立刻把今天这条净资产 / 组合净值点位刷成导入后的最新值
+                runCatching { localSnapshots.refreshToday(fx) }
                 dataChangeBus.notifyChanged()
-                _messages.trySend("已导入 $holdings 条持仓、$txs 笔流水")
+                _messages.trySend(
+                    "已导入 $holdings 条持仓、$txs 笔流水" + if (skipped > 0) "，跳过 $skipped 条疑似重复" else "",
+                )
+                // 写完重新比对：再点一次「确认导入」时，刚写进去的行会被标成疑似重复，默认不会导第二遍
+                markDuplicates(result, portfolioId)
+            } else if (skipped > 0) {
+                _messages.trySend("这 $skipped 条都疑似已存在，没有导入；确要重复导入请勾选「包含疑似重复」")
             }
             if (failed.isNotEmpty()) _messages.trySend("有 ${failed.size} 行没写进去，见下方说明")
         }
